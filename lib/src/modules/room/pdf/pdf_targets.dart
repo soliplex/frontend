@@ -1,5 +1,5 @@
 import 'package:soliplex_client/soliplex_client.dart'
-    show ServedFile, SoliplexApi;
+    show ServedFile, SoliplexApi, SourceReference;
 
 import '../../../shared/pdf/pdf_source.dart';
 import '../file_source.dart';
@@ -20,14 +20,14 @@ PdfOpenTarget pdfTargetFor(FileSource source, ServedFile file) =>
     };
 
 /// The list [target]'s file is in, so the viewer's download of it is its
-/// row's; null for a link, which no list holds.
+/// row's; null for a link or a cited document, which no list holds.
 FileSource? fileSourceOf(PdfOpenTarget target) => switch (target) {
       RoomUploadPdf(:final roomId) => RoomUploadSource(roomId: roomId),
       ThreadUploadPdf(:final roomId, :final threadId) =>
         ThreadUploadSource(roomId: roomId, threadId: threadId),
       WorkdirPdf(:final roomId, :final threadId) =>
         WorkspaceFileSource(roomId: roomId, threadId: threadId),
-      LinkPdf() => null,
+      LinkPdf() || CitationPdfTarget() => null,
     };
 
 /// How the viewer opens [target]: room files through [api], with this
@@ -57,6 +57,19 @@ PdfViewerSource pdfViewerSourceFor(PdfOpenTarget target, SoliplexApi api) =>
           sizeBytes: file.sizeBytes,
           load: PdfLoadBytes(
             () => api.getThreadWorkdirFile(roomId, threadId, file.filename),
+          ),
+        ),
+      CitationPdfTarget(:final roomId, :final documentId, :final database) =>
+        PdfViewerSource(
+          title: target.title,
+          origin: 'Cited document',
+          cacheKey: target.key,
+          load: PdfLoadBytes(
+            () => api.getRagDocumentFile(
+              roomId,
+              documentId,
+              database: database,
+            ),
           ),
         ),
       LinkPdf(:final uri) => PdfViewerSource(
@@ -130,4 +143,27 @@ PdfOpenTarget? resolveQuoteTarget(
     }
   }
   return null;
+}
+
+/// [cited]'s document, opened at it, with every other citation of the same
+/// document in [threadCitations] to step through: in order, each chunk once.
+CitationPdfTarget citationTargetFor(
+  SourceReference cited,
+  Iterable<SourceReference> threadCitations, {
+  required String roomId,
+}) {
+  final citations = <SourceReference>[];
+  final seen = <String>{};
+  for (final ref in [...threadCitations, cited]) {
+    if (ref.documentId == cited.documentId &&
+        ref.database == cited.database &&
+        seen.add(ref.chunkId)) {
+      citations.add(ref);
+    }
+  }
+  return CitationPdfTarget(
+    roomId: roomId,
+    citations: citations,
+    active: citations.indexWhere((ref) => ref.chunkId == cited.chunkId),
+  );
 }

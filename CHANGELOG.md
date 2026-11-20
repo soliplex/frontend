@@ -8,6 +8,17 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 
 ## [Unreleased]
 
+### Added
+
+- **View source PDF** on a citation opens the cited document itself in the
+  PDF viewer, at the cited passage: the cited chunks' paragraphs are
+  highlighted and outlined, over a fainter wash on the rest of the context the
+  answer drew on. A strip names the citation and steps between the thread's
+  other citations of the same document. The passage is marked a paragraph or
+  block at a time, never finer. This needs a server with the document file
+  and boxes routes; a document the server has no file for (one not ingested
+  from a file on the server) shows its rendered pages, as before.
+
 ### Changed
 
 - The client speaks AG-UI protocol 1.0, through the `ag_ui` 1.0 SDK, and
