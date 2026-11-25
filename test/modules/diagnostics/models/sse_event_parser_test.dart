@@ -70,6 +70,14 @@ void main() {
       expect(sseEventSummary(event), 'short result');
     });
 
+    test('summarises TOOL_CALL_RESULT content given as parts', () {
+      final event = parseSseEvents(
+        'data: {"type":"TOOL_CALL_RESULT",'
+        '"content":[{"type":"text","text":"hi"}]}\n',
+      ).events.single;
+      expect(sseEventSummary(event), '[{"type":"text","text":"hi"}]');
+    });
+
     test('returns delta for THINKING_CONTENT', () {
       const event = SseEvent(
         type: 'THINKING_CONTENT',

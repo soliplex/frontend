@@ -27,7 +27,7 @@ String sseEventSummary(SseEvent event) {
     'TOOL_CALL_START' => payload['toolCallName'] as String? ?? '?',
     'TOOL_CALL_ARGS' => payload['delta'] as String? ?? '',
     'TOOL_CALL_END' => 'toolCallId: ${payload['toolCallId'] ?? '?'}',
-    'TOOL_CALL_RESULT' => _truncate(payload['content'] as String? ?? '', 50),
+    'TOOL_CALL_RESULT' => _truncate(toolResultContent(payload), 50),
     'THINKING_CONTENT' => payload['delta'] as String? ?? '',
     'STATE_SNAPSHOT' || 'STATE_DELTA' => '(object)',
     'RUN_STARTED' || 'RUN_FINISHED' => '',
@@ -35,6 +35,17 @@ String sseEventSummary(SseEvent event) {
     _ => '',
   };
 }
+
+/// The `content` of a `TOOL_CALL_RESULT` payload as text: a string as it is,
+/// and anything else as its JSON, so nothing the result carried is hidden.
+/// AG-UI allows only a string or a list of parts; any other shape is shown as
+/// it arrived.
+String toolResultContent(Map<String, dynamic> payload) =>
+    switch (payload['content']) {
+      final String text => text,
+      null => '',
+      final Object other => jsonEncode(other),
+    };
 
 String _truncate(String text, int maxLength) {
   if (text.length <= maxLength) return text;

@@ -139,7 +139,7 @@ AccumulatedRun accumulateEvents(List<SseEvent> events) {
       case 'TOOL_CALL_RESULT':
         entries.add(ToolResultEntry(
           toolCallId: event.payload['toolCallId'] as String? ?? '',
-          content: event.payload['content'] as String? ?? '',
+          content: toolResultContent(event.payload),
         ));
       case 'THINKING_START':
         inThinking = true;
