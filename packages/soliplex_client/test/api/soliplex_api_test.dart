@@ -9666,6 +9666,133 @@ void main() {
         expect(describe(history), ['user u1']);
       });
 
+      group('a tool result given as parts', () {
+        final parts = [
+          {'type': 'text', 'text': 'chart:'},
+          {
+            'type': 'image',
+            'source': {'type': 'url', 'value': 'https://example.com/c.png'},
+          },
+        ];
+        List<Object?> toolContents(ThreadHistory history) => [
+              for (final m in history.transcript.messages)
+                if (m is ToolMessage) m.toJson()['content'],
+            ];
+
+        test('keeps the parts a run streamed', () async {
+          stubThread({'run-1': listed('run-1', '2026-01-07T01:00:00.000Z')});
+          stubRun(
+            'run-1',
+            runInput: {
+              'messages': [userMessage('u1', 'Chart it')],
+            },
+            events: [
+              event(
+                'RUN_STARTED',
+                {'threadId': 'thread-456', 'runId': 'run-1'},
+              ),
+              event(
+                'TEXT_MESSAGE_START',
+                {'messageId': 'p1', 'role': 'assistant'},
+              ),
+              event('TEXT_MESSAGE_END', {'messageId': 'p1'}),
+              event('TOOL_CALL_START', {
+                'toolCallId': 'call_0',
+                'toolCallName': 'chart',
+                'parentMessageId': 'p1',
+              }),
+              event('TOOL_CALL_END', {'toolCallId': 'call_0'}),
+              event('TOOL_CALL_RESULT', {
+                'messageId': 'r1',
+                'toolCallId': 'call_0',
+                'content': parts,
+              }),
+              event(
+                'RUN_FINISHED',
+                {'threadId': 'thread-456', 'runId': 'run-1'},
+              ),
+            ],
+          );
+
+          final history = await api.getThreadHistory('room-123', 'thread-456');
+
+          expect(toolContents(history), [parts]);
+        });
+
+        test('keeps the parts a run was sent', () async {
+          stubThread({
+            'run-1': listed('run-1', '2026-01-07T01:00:00.000Z'),
+            'run-2': listed('run-2', '2026-01-07T01:01:00.000Z'),
+          });
+          stubRun(
+            'run-1',
+            runInput: {
+              'messages': [userMessage('u1', 'Chart it')],
+            },
+            events: [
+              event(
+                'RUN_STARTED',
+                {'threadId': 'thread-456', 'runId': 'run-1'},
+              ),
+              event(
+                'TEXT_MESSAGE_START',
+                {'messageId': 'p1', 'role': 'assistant'},
+              ),
+              event('TEXT_MESSAGE_END', {'messageId': 'p1'}),
+              event('TOOL_CALL_START', {
+                'toolCallId': 'call_0',
+                'toolCallName': 'chart',
+                'parentMessageId': 'p1',
+              }),
+              event('TOOL_CALL_END', {'toolCallId': 'call_0'}),
+              event(
+                'RUN_FINISHED',
+                {'threadId': 'thread-456', 'runId': 'run-1'},
+              ),
+            ],
+          );
+          stubRun(
+            'run-2',
+            runInput: {
+              'messages': [
+                userMessage('u1', 'Chart it'),
+                {
+                  'id': 'p1',
+                  'role': 'assistant',
+                  'toolCalls': [
+                    {
+                      'id': 'call_0',
+                      'type': 'function',
+                      'function': {'name': 'chart', 'arguments': '{}'},
+                    },
+                  ],
+                },
+                {
+                  'id': 'r1',
+                  'role': 'tool',
+                  'toolCallId': 'call_0',
+                  'content': parts,
+                },
+              ],
+            },
+            events: [
+              event(
+                'RUN_STARTED',
+                {'threadId': 'thread-456', 'runId': 'run-2'},
+              ),
+              event(
+                'RUN_FINISHED',
+                {'threadId': 'thread-456', 'runId': 'run-2'},
+              ),
+            ],
+          );
+
+          final history = await api.getThreadHistory('room-123', 'thread-456');
+
+          expect(toolContents(history), [parts]);
+        });
+      });
+
       test('replays every run in order, results after their calls', () async {
         // run-1: a server tool with its result, its events naming a parent
         // no event opened, as an older pydantic-ai stored them. run-2: a
