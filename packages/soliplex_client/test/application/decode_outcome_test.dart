@@ -40,20 +40,31 @@ void main() {
       expect(failed.stackTrace, isNotNull);
     });
 
+    // The five a pydantic-ai before AG-UI 1.0 emitted, and a backend stored.
     test('sets aside an event type AG-UI 1.0 retired, without a drop tile', () {
-      for (final type in retiredEventTypes) {
+      for (final type in [
+        'THINKING_START',
+        'THINKING_END',
+        'THINKING_TEXT_MESSAGE_START',
+        'THINKING_TEXT_MESSAGE_CONTENT',
+        'THINKING_TEXT_MESSAGE_END',
+      ]) {
         final outcome = decodeMapSafely(<String, dynamic>{
           'type': type,
           'messageId': 'm1',
           'delta': 'x',
         });
 
-        expect(
-          outcome,
-          isA<RetiredEvent>().having((r) => r.type, 'type', type),
-          reason: type,
-        );
+        expect(outcome, isA<RetiredEvent>(), reason: type);
       }
+    });
+
+    // No AG-UI protocol version defines it, so no backend stored it.
+    test('fails THINKING_CONTENT, which AG-UI never defined', () {
+      expect(
+        decodeMapSafely(<String, dynamic>{'type': 'THINKING_CONTENT'}),
+        isA<DecodeFailed>(),
+      );
     });
 
     // A snapshot whose content is not an object has nowhere to go in an

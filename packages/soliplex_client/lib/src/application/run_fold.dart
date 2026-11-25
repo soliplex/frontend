@@ -54,6 +54,7 @@ class RunFold {
       eventIndex: 0,
       runCreated: runCreated,
       lastEventTime: null,
+      skippedRetired: false,
     );
   }
 
@@ -68,12 +69,14 @@ class RunFold {
     required int eventIndex,
     required DateTime? runCreated,
     required DateTime? lastEventTime,
+    required bool skippedRetired,
   })  : _userMessageId = userMessageId,
         _sentTranscript = sentTranscript,
         _unreadable = unreadable,
         _eventIndex = eventIndex,
         _runCreated = runCreated,
-        _lastEventTime = lastEventTime;
+        _lastEventTime = lastEventTime,
+        _skippedRetired = skippedRetired;
 
   /// The conversation with every event so far folded in.
   final Conversation conversation;
@@ -116,6 +119,10 @@ class RunFold {
   /// The server time of the latest event that carried a usable one.
   final DateTime? _lastEventTime;
 
+  /// Whether a retired `THINKING_*` event was skipped, so the warning that
+  /// says so is logged once per run rather than once per event.
+  final bool _skippedRetired;
+
   /// The time a row without one of its own resolves to: the latest event so
   /// far that carried a time, or the run's start before any did. The run's
   /// start alone would sort a row minted at the end of the run above the reply
@@ -130,6 +137,7 @@ class RunFold {
     bool? unreadable,
     int? eventIndex,
     DateTime? lastEventTime,
+    bool? skippedRetired,
   }) =>
       RunFold._(
         conversation: conversation ?? this.conversation,
@@ -142,6 +150,7 @@ class RunFold {
         eventIndex: eventIndex ?? _eventIndex,
         runCreated: _runCreated,
         lastEventTime: lastEventTime ?? _lastEventTime,
+        skippedRetired: skippedRetired ?? _skippedRetired,
       );
 
   /// This fold paused on a client tool: the outcome its `RUN_FINISHED` parked
@@ -162,7 +171,13 @@ class RunFold {
     final next = _copyWith(eventIndex: index + 1);
     switch (outcome) {
       case RetiredEvent():
-        return (fold: next, processed: null);
+        if (!_skippedRetired) {
+          _logger.warning(
+            'Skipping retired THINKING_* events on run $runId: the reasoning '
+            'they carry is not shown',
+          );
+        }
+        return (fold: next._copyWith(skippedRetired: true), processed: null);
       case DecodeFailed(:final error, :final rawData, :final stackTrace):
         return (
           fold: next._dropped(

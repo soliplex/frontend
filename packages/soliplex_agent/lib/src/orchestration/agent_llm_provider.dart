@@ -6,10 +6,11 @@ import 'package:soliplex_client/soliplex_client.dart';
 ///
 /// Returned by [AgentLlmProvider.startRun] and
 /// [AgentLlmProvider.followRun]. The [events] stream yields
-/// [DecodeOutcome]s — `DecodedEvent` for structurally-valid AG-UI events
-/// and `DecodeFailed` for payloads the live decoder couldn't parse.
-/// Backends that synthesize events in-process emit only `DecodedEvent`s;
-/// the AG-UI backend can emit either as it parses the SSE stream.
+/// [DecodeOutcome]s — `DecodedEvent` for structurally-valid AG-UI events,
+/// `RetiredEvent` for a retired `THINKING_*` type, and `DecodeFailed` for
+/// payloads the live decoder couldn't parse. Backends that synthesize events
+/// in-process emit only `DecodedEvent`s; the AG-UI backend can emit any of
+/// them as it parses the SSE stream.
 @immutable
 class LlmRunHandle {
   /// Creates an [LlmRunHandle].
@@ -24,7 +25,8 @@ class LlmRunHandle {
   /// or `RunErrorEvent` on failure. The stream may also end without a
   /// terminal event (network loss), which `RunOrchestrator` handles as a
   /// failure. `DecodeFailed` arrivals surface as drop tiles in the
-  /// conversation; the run continues processing subsequent events.
+  /// conversation, and `RetiredEvent` arrivals are skipped; either way the
+  /// run continues processing subsequent events.
   final Stream<DecodeOutcome> events;
 }
 
