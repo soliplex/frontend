@@ -1310,6 +1310,52 @@ void main() {
           expect(tc.result, equals('Server result'));
         });
 
+        test('shows the text of a result given as parts and reports its media',
+            () {
+          final sink = MemorySink();
+          LogManager.instance.addSink(sink);
+          addTearDown(() => LogManager.instance.removeSink(sink));
+          final started = processEvent(
+            conversation,
+            streaming,
+            const ToolCallStartEvent(toolCallId: 'tc-1', toolCallName: 'chart'),
+            createdAt: null,
+          );
+
+          final result = processEvent(
+            started.conversation,
+            started.streaming,
+            ToolCallResultEvent.fromJson({
+              'type': 'TOOL_CALL_RESULT',
+              'messageId': 'msg-1',
+              'toolCallId': 'tc-1',
+              'content': [
+                {'type': 'text', 'text': 'chart:'},
+                {
+                  'type': 'image',
+                  'source': {
+                    'type': 'url',
+                    'value': 'https://example.com/c.png',
+                  },
+                },
+              ],
+            }),
+            createdAt: null,
+          );
+
+          final tc = result.conversation.toolCalls.single;
+          expect(tc.status, equals(ToolCallStatus.completed));
+          expect(tc.result, equals('chart:'));
+          final record = sink.records.singleWhere(
+            (r) => r.loggerName == 'soliplex_client.event_processor',
+          );
+          expect(record.level, LogLevel.warning);
+          expect(record.attributes, {
+            'toolCallId': 'tc-1',
+            'parts': ['text', 'image'],
+          });
+        });
+
         test('does not affect already-completed tools', () {
           final conversationWithCompletedTool = conversation.withToolCall(
             const ToolCallInfo(

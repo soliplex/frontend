@@ -8,6 +8,7 @@ import 'package:soliplex_client/soliplex_client.dart'
         AssistantMessage,
         DeveloperMessage,
         Message,
+        MessageContent,
         MultimodalContent,
         ReasoningMessage,
         SystemMessage,
@@ -30,20 +31,11 @@ int estimateTranscriptTokens(Iterable<Message> messages) {
 ///
 /// Everything the request carries for it is counted: a tool call's name and
 /// arguments, a tool result's content and error, a pydantic-ai activity as
-/// the JSON it travels as, and each part of a user message that is not text
-/// (image, audio, video or document, all of which pydantic-ai sends to the
-/// model) at a flat per-image cost.
+/// the JSON it travels as, and each part of a user message or tool result
+/// that is not text (image, audio, video or document, all of which
+/// pydantic-ai sends to the model) at a flat per-image cost.
 int estimateMessageTokens(Message message) => switch (message) {
-      UserMessage(:final messageContent) => switch (messageContent) {
-          TextContent(:final text) => estimateDraftTokens(text),
-          MultimodalContent(:final parts) => estimateDraftTokens(
-              [
-                for (final part in parts)
-                  if (part is AguiTextPart) part.text,
-              ].join('\n'),
-              images: parts.where((part) => part is! AguiTextPart).length,
-            ),
-        },
+      UserMessage(:final messageContent) => _estimateContent(messageContent),
       AssistantMessage(:final content, :final toolCalls) => estimateDraftTokens(
           [
             if (content != null && content.isNotEmpty) content,
@@ -51,8 +43,8 @@ int estimateMessageTokens(Message message) => switch (message) {
               '${call.function.name} ${call.function.arguments}',
           ].join('\n'),
         ),
-      ToolMessage(:final content, :final error) =>
-        estimateDraftTokens(error == null ? content : '$content\n$error'),
+      ToolMessage(:final messageContent, :final error) =>
+        _estimateContent(messageContent, error: error),
       // pydantic-ai's AG-UI adapter turns only its own reserved activity
       // types into model input; every other activity is dropped before the
       // model sees it, so it costs the request nothing.
@@ -64,3 +56,20 @@ int estimateMessageTokens(Message message) => switch (message) {
       SystemMessage(:final content) => estimateDraftTokens(content),
       DeveloperMessage(:final content) => estimateDraftTokens(content),
     };
+
+int _estimateContent(MessageContent content, {String? error}) {
+  final (text, images) = switch (content) {
+    TextContent(:final text) => (text, 0),
+    MultimodalContent(:final parts) => (
+        [
+          for (final part in parts)
+            if (part is AguiTextPart) part.text,
+        ].join('\n'),
+        parts.where((part) => part is! AguiTextPart).length,
+      ),
+  };
+  return estimateDraftTokens(
+    error == null ? text : '$text\n$error',
+    images: images,
+  );
+}
