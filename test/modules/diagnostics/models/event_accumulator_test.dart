@@ -91,6 +91,32 @@ void main() {
       expect(results[0].toolCallId, 'tc1');
     });
 
+    test('captures a tool result given as parts as its JSON', () {
+      final events = [
+        const SseEvent(type: 'TOOL_CALL_RESULT', payload: {
+          'type': 'TOOL_CALL_RESULT',
+          'messageId': 'm2',
+          'toolCallId': 'tc1',
+          'content': [
+            {'type': 'text', 'text': 'chart:'},
+            {
+              'type': 'image',
+              'source': {'type': 'url', 'value': 'https://example.com/c.png'},
+            },
+          ],
+          'role': 'tool',
+        }),
+      ];
+      final run = accumulateEvents(events);
+      final results = run.entries.whereType<ToolResultEntry>().toList();
+      expect(
+        results.single.content,
+        '[{"type":"text","text":"chart:"},'
+        '{"type":"image","source":'
+        '{"type":"url","value":"https://example.com/c.png"}}]',
+      );
+    });
+
     test('accumulates thinking deltas', () {
       final events = [
         const SseEvent(
