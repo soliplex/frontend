@@ -9793,6 +9793,42 @@ void main() {
         });
       });
 
+      // A run a pydantic-ai before AG-UI 1.0 streamed, its reasoning in the
+      // THINKING_* events that protocol 1.0 retired.
+      test('replays a run stored with retired events without a drop tile',
+          () async {
+        stubThread({'run-1': listed('run-1', '2026-01-07T01:00:00.000Z')});
+        stubRun(
+          'run-1',
+          runInput: {
+            'messages': [userMessage('u1', 'Why?')],
+          },
+          events: [
+            event('RUN_STARTED', {'threadId': 'thread-456', 'runId': 'run-1'}),
+            event('THINKING_START'),
+            event('THINKING_TEXT_MESSAGE_START'),
+            event('THINKING_TEXT_MESSAGE_CONTENT', {'delta': 'Because'}),
+            event('THINKING_TEXT_MESSAGE_END'),
+            event('THINKING_END'),
+            event(
+              'TEXT_MESSAGE_START',
+              {'messageId': 'a1', 'role': 'assistant'},
+            ),
+            event('TEXT_MESSAGE_CONTENT', {'messageId': 'a1', 'delta': 'So.'}),
+            event('TEXT_MESSAGE_END', {'messageId': 'a1'}),
+            event('RUN_FINISHED', {'threadId': 'thread-456', 'runId': 'run-1'}),
+          ],
+        );
+
+        final history = await api.getThreadHistory('room-123', 'thread-456');
+
+        expect(history.messages.whereType<DroppedEventMessage>(), isEmpty);
+        expect(
+          history.messages.whereType<TextMessage>().map((m) => m.text),
+          ['Why?', 'So.'],
+        );
+      });
+
       test('replays every run in order, results after their calls', () async {
         // run-1: a server tool with its result, its events naming a parent
         // no event opened, as an older pydantic-ai stored them. run-2: a

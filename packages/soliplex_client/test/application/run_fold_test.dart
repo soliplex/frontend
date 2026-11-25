@@ -162,6 +162,34 @@ void main() {
     });
   });
 
+  group('RunFold.apply a retired event', () {
+    test('skips it without a drop tile', () {
+      final fold = _applyAll(_start(), _partialReply(1));
+
+      final applied = fold.apply(decodeMapSafely({'type': 'THINKING_START'}));
+
+      expect(applied.processed, isNull);
+      expect(applied.fold.conversation, fold.conversation);
+      expect(applied.fold.streaming, fold.streaming);
+    });
+
+    test('warns once per run that its reasoning is not shown', () {
+      final sink = _RecordingSink();
+      LogManager.instance.addSink(sink);
+      addTearDown(() => LogManager.instance.removeSink(sink));
+
+      _start()
+          .apply(decodeMapSafely({'type': 'THINKING_START'}))
+          .fold
+          .apply(decodeMapSafely({'type': 'THINKING_END'}));
+
+      final record = sink.records.single;
+      expect(record.level, LogLevel.warning);
+      expect(record.message, contains('run-1'));
+      expect(record.message, contains('THINKING_*'));
+    });
+  });
+
   group('RunFold.apply a tool result given as parts', () {
     test('keeps the parts for the next request', () {
       final parts = [

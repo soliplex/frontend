@@ -5,7 +5,8 @@ import 'package:meta/meta.dart';
 ///
 /// Used at both the live SSE boundary (`AgUiStreamClient`) and the replay
 /// boundary (`replayThreadHistory`) so a malformed or unrecognized event
-/// surfaces as a tile in the conversation rather than aborting the run.
+/// surfaces as a tile in the conversation rather than aborting the run. A
+/// [RetiredEvent] is the one payload set aside without a tile.
 @immutable
 sealed class DecodeOutcome {
   const DecodeOutcome();
@@ -53,42 +54,31 @@ class DecodeFailed extends DecodeOutcome {
   final StackTrace? stackTrace;
 }
 
-/// A payload naming an event type AG-UI 1.0 retired, read and set aside.
+/// A payload naming one of the five `THINKING_*` event types, which AG-UI 1.0
+/// replaced with `REASONING_*` and `ag_ui` 1.0 does not decode.
 ///
-/// The five `THINKING_*` events were replaced by `REASONING_*`; `ag_ui` 1.0
-/// no longer decodes them. No supported backend emits them live, but a thread
-/// an older backend stored can still replay them. This client never showed
-/// their content, so they are skipped without a drop tile, as they were
-/// before.
+/// No supported backend emits them live, but a thread a pydantic-ai before
+/// AG-UI 1.0 streamed can replay them. This client does not show their
+/// content, so they are skipped without a drop tile.
 @immutable
 class RetiredEvent extends DecodeOutcome {
-  /// Records that a payload of the retired [type] was skipped.
-  const RetiredEvent(this.type);
-
-  /// The payload's `type`, such as `THINKING_START`.
-  final String type;
+  /// Marks a payload of a retired type as skipped.
+  const RetiredEvent();
 }
 
-/// The `type` values AG-UI 1.0 retired, which [decodeMapSafely] reads as a
-/// [RetiredEvent].
-const Set<String> retiredEventTypes = {
+const Set<String> _retiredEventTypes = {
   'THINKING_START',
   'THINKING_END',
   'THINKING_TEXT_MESSAGE_START',
   'THINKING_TEXT_MESSAGE_CONTENT',
   'THINKING_TEXT_MESSAGE_END',
-  // Never part of the protocol; an earlier `ag_ui` decoded it.
-  'THINKING_CONTENT',
 };
 
 /// Decodes a single JSON object into a [DecodeOutcome]. Captures the
 /// stack trace alongside the error so the drop-tile log carries a
 /// breadcrumb back to the throwing decoder arm.
 DecodeOutcome decodeMapSafely(Map<String, dynamic> map) {
-  final type = map['type'];
-  if (type is String && retiredEventTypes.contains(type)) {
-    return RetiredEvent(type);
-  }
+  if (_retiredEventTypes.contains(map['type'])) return const RetiredEvent();
   try {
     // The AG-UI schema allows a `RUN_ERROR` with an empty `message`, and the
     // backend sends one for an error whose text is empty, but `ag_ui`'s

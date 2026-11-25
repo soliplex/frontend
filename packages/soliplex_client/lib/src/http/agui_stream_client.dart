@@ -72,8 +72,9 @@ class AgUiStreamClient {
   ///
   /// Posts [input] to [endpoint] and parses each SSE `data:` line into a
   /// sequence of [DecodeOutcome]s — [DecodedEvent] for items the decoder
-  /// accepts and [DecodeFailed] for malformed JSON, unknown event types,
-  /// or non-object scalars. The endpoint is relative to the base URL
+  /// accepts, [RetiredEvent] for a retired `THINKING_*` type, and
+  /// [DecodeFailed] for malformed JSON, unknown event types, or non-object
+  /// scalars. The endpoint is relative to the base URL
   /// (e.g. `'rooms/my-room/agui/thread-1/run-1'`).
   ///
   /// Reconnect lifecycle is reported through [onReconnectStatus] (a
