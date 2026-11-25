@@ -162,6 +162,42 @@ void main() {
     });
   });
 
+  group('RunFold.apply a tool result given as parts', () {
+    test('keeps the parts for the next request', () {
+      final parts = [
+        {'type': 'text', 'text': 'chart:'},
+        {
+          'type': 'image',
+          'source': {'type': 'url', 'value': 'https://example.com/c.png'},
+        },
+      ];
+      final called = _applyAll(_start(), [
+        TextMessageStartEvent(messageId: 'p', timestamp: _at(1)),
+        TextMessageEndEvent(messageId: 'p', timestamp: _at(1)),
+        ToolCallStartEvent(
+          toolCallId: 'call-chart',
+          toolCallName: 'chart',
+          parentMessageId: 'p',
+          timestamp: _at(2),
+        ),
+        ToolCallEndEvent(toolCallId: 'call-chart', timestamp: _at(2)),
+      ]);
+
+      final applied = called.apply(
+        decodeMapSafely({
+          'type': 'TOOL_CALL_RESULT',
+          'messageId': 'r',
+          'toolCallId': 'call-chart',
+          'content': parts,
+          'timestamp': _at(3),
+        }),
+      );
+
+      final result = applied.fold.conversation.transcript.messages.last;
+      expect(result.toJson()['content'], parts);
+    });
+  });
+
   group('RunFold.resolveTurn', () {
     test('records nothing for a run with no user message', () {
       final fold = RunFold.start(
