@@ -78,6 +78,25 @@ void main() {
         estimateDraftTokens('evidence\npartial'),
       );
     });
+
+    test('a tool result given as parts costs its text, media and error', () {
+      const message = ToolMessage.fromContent(
+        id: 'r1',
+        toolCallId: 'call_0',
+        messageContent: MultimodalContent([
+          AguiTextPart('chart:'),
+          AguiImagePart(
+            source: DataSource(value: 'AAAA', mimeType: 'image/png'),
+          ),
+        ]),
+        error: 'partial',
+      );
+
+      expect(
+        estimateMessageTokens(message),
+        estimateDraftTokens('chart:\npartial', images: 1),
+      );
+    });
   });
 
   group('an activity', () {

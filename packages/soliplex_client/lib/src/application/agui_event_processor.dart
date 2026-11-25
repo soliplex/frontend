@@ -166,8 +166,13 @@ EventProcessingResult _processForDisplay(
         streaming,
         toolCallId,
       ),
-    ToolCallResultEvent(:final toolCallId, :final content) =>
-      _processToolCallResult(conversation, streaming, toolCallId, content),
+    ToolCallResultEvent(:final toolCallId, :final messageContent) =>
+      _processToolCallResult(
+        conversation,
+        streaming,
+        toolCallId,
+        messageContent,
+      ),
 
     // State events - apply to conversation.aguiState
     StateSnapshotEvent(:final snapshot) =>
@@ -476,13 +481,27 @@ EventProcessingResult _processToolCallResult(
   Conversation conversation,
   StreamingState streaming,
   String toolCallId,
-  String content,
+  MessageContent content,
 ) {
+  // The tool call shows its result as text; the transcript keeps the media
+  // and sends it back.
+  if (content case MultimodalContent(hasMedia: true, :final parts)) {
+    _logger.warning(
+      'tool result carries media the tool call does not show',
+      attributes: {
+        'toolCallId': toolCallId,
+        'parts': [for (final part in parts) part.type],
+      },
+    );
+  }
   final updatedToolCalls = conversation.toolCalls.map((tc) {
     if (tc.id == toolCallId &&
         (tc.status == ToolCallStatus.pending ||
             tc.status == ToolCallStatus.streaming)) {
-      return tc.copyWith(status: ToolCallStatus.completed, result: content);
+      return tc.copyWith(
+        status: ToolCallStatus.completed,
+        result: content.text,
+      );
     }
     return tc;
   }).toList();
