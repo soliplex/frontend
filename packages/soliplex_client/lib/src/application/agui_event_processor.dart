@@ -111,8 +111,8 @@ EventProcessingResult _processForDisplay(
       _processThinkingContent(conversation, streaming, delta),
 
     // Text message streaming events
-    // AG-UI 1.0 gives the role no default; absent reads as the assistant, as
-    // it did when the protocol defaulted it.
+    // AG-UI 1.0 gives the role no default; an absent one reads as the
+    // assistant, the only role pydantic-ai sends.
     TextMessageStartEvent(:final messageId, :final role) => _processTextStart(
         conversation,
         streaming,

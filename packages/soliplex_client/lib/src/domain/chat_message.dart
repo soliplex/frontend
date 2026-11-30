@@ -82,12 +82,12 @@ enum MissingAttachmentReason {
   /// describe, invalid base64, or a valid encoding of nothing.
   undecodable,
 
-  /// A kind of content this domain has no part for: audio, video, a document,
-  /// or opaque binary.
+  /// A kind of content this domain has no part for: audio, video, or a
+  /// document.
   unsupportedType,
 
-  /// Held somewhere else rather than sent inline, as a URL this client does
-  /// not fetch.
+  /// Held somewhere else rather than sent inline: a URL this client does not
+  /// fetch, or a file stored with the model provider.
   remoteSource,
 }
 

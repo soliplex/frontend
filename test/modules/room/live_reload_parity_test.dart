@@ -1067,8 +1067,8 @@ void main() {
   // the room, one run posted with the prompt its input holds, and the run read
   // back once the backend marked it finished. The events it stored were the
   // ones it streamed, so the live path is fed them too. Only the ids of the
-  // thread and the run are swapped for this file's, so that the two paths
-  // agree on them; everything else reaches the client as sent.
+  // thread and the run are swapped for the ones this test uses, so that the
+  // two paths agree on them; everything else reaches the client as sent.
   group('as recorded from a backend on AG-UI 1.0', () {
     _expectRecordingsAgree(Directory('test/fixtures/agui_1_0'));
   });
