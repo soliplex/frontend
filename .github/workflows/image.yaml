@@ -132,7 +132,7 @@ jobs:
 
       - name: Notify Slack on failure
         if: failure() && env.SLACK_NOTIFY_URL != ''
-        uses: slackapi/slack-github-action@v3.0.3
+        uses: slackapi/slack-github-action@v4.1.0
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
