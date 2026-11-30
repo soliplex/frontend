@@ -7811,6 +7811,39 @@ void main() {
         expect(missing.mimeType, equals('image/png'));
       });
 
+      test('marks a provider-file image source as a missing attachment',
+          () async {
+        final message = await hydrateUserMessage([
+          {'type': 'text', 'text': 'look at this'},
+          {
+            'type': 'image',
+            'source': {
+              'type': 'file',
+              'value': 'file-abc',
+              'mimeType': 'image/png',
+            },
+          },
+        ]);
+
+        expect(message.text, equals('look at this'));
+        final missing = message.parts![1] as MissingAttachmentPart;
+        expect(missing.reason, equals(MissingAttachmentReason.remoteSource));
+        expect(missing.mimeType, equals('image/png'));
+      });
+
+      // AG-UI 1.0 does not describe a `binary` part, so it fails to decode;
+      // the part beside it is read on its own and survives.
+      test('marks a binary part as undecodable in its own slot', () async {
+        final message = await hydrateUserMessage([
+          {'type': 'text', 'text': 'look at this'},
+          {'type': 'binary', 'mimeType': 'image/png', 'data': 'aGk='},
+        ]);
+
+        expect(message.text, equals('look at this'));
+        final missing = message.parts![1] as MissingAttachmentPart;
+        expect(missing.reason, equals(MissingAttachmentReason.undecodable));
+      });
+
       // base64Decode throws FormatException, and _fetchRunEvents is awaited
       // inside a Future.wait that only catches network errors — so an escaping
       // throw would take out the whole thread's history, not just this run.
