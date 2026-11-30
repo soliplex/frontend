@@ -25,6 +25,8 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 - The retired `THINKING_*` events are skipped rather than decoded. A thread
   an older backend stored with them replays without them, as before, since
   their reasoning was never shown, and logs one warning per run.
+- The PDF viewer shows that a PDF is opening until it is ready to read,
+  including while a linked PDF downloads, rather than a blank pane.
 
 ## [0.120.0+110] - 2026-11-24
 

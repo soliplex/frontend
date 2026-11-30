@@ -113,7 +113,7 @@ void main() {
       isWeb: false,
     );
     quotes = PendingQuotesRegistry(servers: servers);
-    views = FakePdfDocumentViews();
+    views = FakePdfDocumentViews(readyOnBuild: true);
   });
 
   tearDown(() async {

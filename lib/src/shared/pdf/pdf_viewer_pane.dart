@@ -402,10 +402,7 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
   Widget _buildBody(BuildContext context) {
     final title = widget.source.title;
     return switch (_phase) {
-      _Fetching() => _Message(
-          leading: const CircularProgressIndicator(),
-          title: 'Opening $title…',
-        ),
+      _Fetching() => _Opening(title: title),
       _TooLarge(:final sizeBytes) => _Message(
           leading: const Icon(Icons.picture_as_pdf_outlined),
           title: 'Too large to open here',
@@ -507,6 +504,16 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
     return Stack(
       children: [
         KeyedSubtree(key: ValueKey(generation), child: view),
+        // The viewer paints nothing until it has parsed and laid out the
+        // document — and, for a link, downloaded it — so the fetch's
+        // message stays over it until then.
+        if (document == null)
+          Positioned.fill(
+            child: ColoredBox(
+              color: Theme.of(context).colorScheme.surface,
+              child: _Opening(title: widget.source.title),
+            ),
+          ),
         // Offered for as long as text is selected, so the action is there
         // without the context menu — which a mouse opens only on a right
         // click.
@@ -736,6 +743,20 @@ class _SearchBar extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Shown from the start of the fetch until the viewer reports the document
+/// open.
+class _Opening extends StatelessWidget {
+  const _Opening({required this.title});
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) => _Message(
+        leading: const CircularProgressIndicator(),
+        title: 'Opening $title…',
+      );
 }
 
 class _Message extends StatelessWidget {
