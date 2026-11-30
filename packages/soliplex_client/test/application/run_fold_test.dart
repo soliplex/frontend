@@ -23,6 +23,14 @@ class _RecordingSink implements LogSink {
   Future<void> close() async {}
 }
 
+/// Records the run fold's log records for the rest of the calling test.
+_RecordingSink _recordLogs() {
+  final sink = _RecordingSink();
+  LogManager.instance.addSink(sink);
+  addTearDown(() => LogManager.instance.removeSink(sink));
+  return sink;
+}
+
 final _runStart = DateTime.utc(2026, 1, 7, 1);
 
 /// The server time [seconds] into the run.
@@ -93,9 +101,7 @@ List<String?> _transcriptIds(Conversation conversation) =>
 void main() {
   group('RunFold.apply', () {
     test('logs a drop without the payload its failure carries', () {
-      final sink = _RecordingSink();
-      LogManager.instance.addSink(sink);
-      addTearDown(() => LogManager.instance.removeSink(sink));
+      final sink = _recordLogs();
 
       _start().apply(
         const DecodeFailed(
@@ -110,9 +116,7 @@ void main() {
     });
 
     test('logs the type of an event that would not decode', () {
-      final sink = _RecordingSink();
-      LogManager.instance.addSink(sink);
-      addTearDown(() => LogManager.instance.removeSink(sink));
+      final sink = _recordLogs();
 
       _start().apply(
         decodeMapSafely({'type': 'STATE_DELTA', 'delta': 'not a patch'}),
@@ -146,9 +150,7 @@ void main() {
     test(
         'ends a run completed when its RUN_FINISHED carries a time no date '
         'can hold, dated at the last event before it', () {
-      final sink = _RecordingSink();
-      LogManager.instance.addSink(sink);
-      addTearDown(() => LogManager.instance.removeSink(sink));
+      final sink = _recordLogs();
       // One past the largest epoch-millisecond value a DateTime can hold.
       const outOfRange = 8640000000000001;
 
@@ -186,9 +188,7 @@ void main() {
     });
 
     test('warns once per run that its reasoning is not shown', () {
-      final sink = _RecordingSink();
-      LogManager.instance.addSink(sink);
-      addTearDown(() => LogManager.instance.removeSink(sink));
+      final sink = _recordLogs();
 
       _start()
           .apply(decodeMapSafely({'type': 'THINKING_START'}))
@@ -204,9 +204,7 @@ void main() {
 
   group('RunFold.apply an encrypted value', () {
     test('warns once per run when it names a message the transcript drops', () {
-      final sink = _RecordingSink();
-      LogManager.instance.addSink(sink);
-      addTearDown(() => LogManager.instance.removeSink(sink));
+      final sink = _recordLogs();
 
       _applyAll(_start(), [
         ReasoningStartEvent(messageId: 'r1', timestamp: _at(1)),
@@ -233,9 +231,7 @@ void main() {
     });
 
     test('does not warn when it names a tool result, which keeps it', () {
-      final sink = _RecordingSink();
-      LogManager.instance.addSink(sink);
-      addTearDown(() => LogManager.instance.removeSink(sink));
+      final sink = _recordLogs();
 
       _applyAll(_start(), [
         TextMessageStartEvent(messageId: 'p', timestamp: _at(1)),
