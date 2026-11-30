@@ -194,10 +194,10 @@ void _dropLabelFor(
 /// images alike — intact. Content the domain cannot hold becomes a
 /// [MissingAttachmentPart] in the slot it occupied: a URL or provider-file
 /// image source, audio, video, a document, or bytes that will not decode. A
-/// legacy `binary` part, which protocol 1.0 no longer describes, does not
-/// decode at all and takes the same slot. The
-/// message keeps its shape and reports the gap, rather than dropping the
-/// attachments silently and reading as though it never had any.
+/// `binary` part, which protocol 1.0 does not describe, fails to decode and
+/// takes the same slot. The message keeps its shape and reports the gap,
+/// rather than dropping the attachments silently and reading as though it
+/// never had any.
 ///
 /// Content hydrates empty only when it holds no text to recover: absent, an
 /// empty list, or a shape that is neither a string nor a list.

@@ -64,7 +64,7 @@ Transcript applyTranscriptEvent(Transcript transcript, BaseEvent event) {
     // reasoning (whose round trip is github.com/soliplex/frontend/issues/117),
     // chunk events no supported backend sends, a messages snapshot, which
     // nothing emits and which would let the history shrink, and subagent
-    // lifecycle events, which carry no message.
+    // lifecycle events, which no supported backend sends.
     TextMessageEndEvent() ||
     RunStartedEvent() ||
     RunFinishedEvent() ||

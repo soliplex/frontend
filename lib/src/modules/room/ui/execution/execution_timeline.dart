@@ -216,12 +216,12 @@ class _ExecutionTimelineState extends ConsumerState<ExecutionTimeline> {
   /// one wire event: the tracker places the id when it observes an
   /// `ActivitySnapshot`, while the record arrives through the folded
   /// activity list the tracker mirrors. The routes cannot disagree over a
-  /// malformed payload — both refuse a non-object `content` on the same
-  /// test, so such an event yields neither an id nor a record. What is
-  /// left is a frontend logic bug: a historical tracker handed a timeline
-  /// and a record list built from different event streams. Logged at
-  /// warning the first time each id fails so the dropped row is
-  /// observable instead of silent.
+  /// malformed payload: the AG-UI decoder rejects a non-object `content`, so
+  /// such an event reaches neither and yields neither an id nor a record.
+  /// What is left is a frontend logic bug: a historical tracker handed a
+  /// timeline and a record list built from different event streams. Logged at
+  /// warning the first time each id fails so the dropped row is observable
+  /// instead of silent.
   ActivityRecord? _resolveActivity(
     String id,
     List<ActivityRecord> activities,
