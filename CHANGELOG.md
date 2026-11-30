@@ -12,18 +12,19 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 
 - The client speaks AG-UI protocol 1.0, through the `ag_ui` 1.0 SDK, and
   declares it on every run's input. It still works with a backend on
-  protocol 0.x. A tool result may arrive as a
-  list of parts, and the thread history keeps those parts when it sends them
-  back.
+  protocol 0.x. A tool result may arrive as a list of parts, and the thread
+  history keeps those parts when it sends them back.
 - An activity snapshot whose content is not a JSON object now fails when it
   is decoded, rather than when it is applied. It still shows as a dropped
-  event.
-
-### Removed
-
-- The retired `THINKING_*` events are no longer decoded. A thread an older
-  backend stored with them replays without them and without an error, as
-  before: their reasoning was never shown.
+  event and the run goes on, although AG-UI 1.0 says such a value fails the
+  run.
+- Decoding is stricter. A state or activity delta with a malformed JSON Patch
+  operation is dropped whole, where the bad operation alone used to be
+  skipped, and an event whose timestamp is not a whole number is dropped.
+  Either shows as a dropped event. The soliplex backend sends neither.
+- The retired `THINKING_*` events are skipped rather than decoded. A thread
+  an older backend stored with them replays without them, as before, since
+  their reasoning was never shown, and logs one warning per run.
 
 ## [0.120.0+110] - 2026-11-24
 
