@@ -258,6 +258,7 @@ class TextMessage extends ChatMessage {
     this.thinkingText = '',
     this.parts,
     this.namedByToolCall = false,
+    this.name,
   });
 
   /// Creates a text message with the given ID. [createdAt] is the
@@ -270,6 +271,7 @@ class TextMessage extends ChatMessage {
     DateTime? createdAt,
     String thinkingText = '',
     String? runId,
+    String? name,
   }) {
     return TextMessage(
       id: id,
@@ -278,6 +280,7 @@ class TextMessage extends ChatMessage {
       thinkingText: thinkingText,
       createdAt: createdAt,
       runId: runId,
+      name: name,
     );
   }
 
@@ -309,6 +312,7 @@ class TextMessage extends ChatMessage {
     required List<MessagePart> parts,
     DateTime? createdAt,
     String? runId,
+    String? name,
   }) {
     if (parts.plainText.isEmpty && !parts.hasAttachment) {
       throw ArgumentError.value(
@@ -324,6 +328,7 @@ class TextMessage extends ChatMessage {
       createdAt: createdAt,
       runId: runId,
       parts: parts.hasAttachment ? List.unmodifiable(parts) : null,
+      name: name,
     );
   }
 
@@ -357,6 +362,13 @@ class TextMessage extends ChatMessage {
   /// text, which is an anomaly worth showing.
   final bool namedByToolCall;
 
+  /// The AG-UI `name` of a user message: which participant wrote it, when
+  /// that is not the person typing. Sent with the message and read back on
+  /// replay, so a message a client recognises by name, such as an A2UI action
+  /// (see `isA2uiActionMessage`), is recognised on both paths. Null for an
+  /// ordinary message, and ignored for any but a user message.
+  final String? name;
+
   /// Whether this message has thinking text.
   bool get hasThinkingText => thinkingText.isNotEmpty;
 
@@ -379,6 +391,7 @@ class TextMessage extends ChatMessage {
       runId: runId ?? this.runId,
       parts: parts,
       namedByToolCall: namedByToolCall ?? this.namedByToolCall,
+      name: name,
     );
   }
 

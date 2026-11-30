@@ -208,6 +208,10 @@ class AgentRuntime {
   /// When [parent] is provided, the new session is registered as a child
   /// of that parent. Cancelling or disposing the parent will cascade to
   /// all children.
+  ///
+  /// With [a2uiUserAction], the session answers what the user did on an A2UI
+  /// surface in [threadId], and [prompt] must be empty: see
+  /// `RunOrchestrator.runToCompletion`.
   Future<AgentSession> spawn({
     required String roomId,
     required List<MessagePart> prompt,
@@ -217,6 +221,7 @@ class AgentRuntime {
     bool autoDispose = false,
     AgentSession? parent,
     Map<String, dynamic>? stateOverlay,
+    Map<String, dynamic>? a2uiUserAction,
   }) async {
     _guardNotDisposed();
     await _waitForSlot();
@@ -241,6 +246,7 @@ class AgentRuntime {
         existingRunId: existingRunId,
         cachedHistory: history,
         stateOverlay: stateOverlay,
+        a2uiUserAction: a2uiUserAction,
       ),
       parent: parent,
       timeout: timeout,

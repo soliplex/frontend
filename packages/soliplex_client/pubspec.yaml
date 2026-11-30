@@ -16,6 +16,7 @@ dependencies:
       ref: d073f900ee49c4f340ed943b4ba48abe33d292dd
       path: sdks/community/dart
   collection: ^1.19.1
+  crypto: ^3.0.6
   http: ^1.2.0
   meta: ^1.9.0
   signals_core: ^6.3.1
