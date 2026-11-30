@@ -57,9 +57,10 @@ class DecodeFailed extends DecodeOutcome {
 /// A payload naming one of the five `THINKING_*` event types, which AG-UI 1.0
 /// replaced with `REASONING_*` and `ag_ui` 1.0 does not decode.
 ///
-/// No supported backend emits them live, but a thread a pydantic-ai before
-/// AG-UI 1.0 streamed can replay them. This client does not show their
-/// content, so they are skipped without a drop tile.
+/// No supported backend emits them live. pydantic-ai sent them to a client
+/// that spoke AG-UI below 0.1.11, and a soliplex backend replays the ones it
+/// stored until its migration to protocol 1.0 deletes them. This client does
+/// not show their content, so they are skipped without a drop tile.
 @immutable
 class RetiredEvent extends DecodeOutcome {
   /// Marks a payload of a retired type as skipped.

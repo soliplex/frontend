@@ -1021,7 +1021,8 @@ class RunOrchestrator {
       // Activity messages are sent too, though AG-UI 1.0 says a consumer
       // strips them: pydantic-ai rebuilds history from its own activity
       // types (tool availability, capability loads, model settings,
-      // compaction, files) and skips any other.
+      // compaction, enqueued messages, and files when the adapter keeps
+      // file data) and skips any other.
       messages: conversation.transcript.messages,
       tools: _toolRegistry.toolDefinitions,
       state: conversation.aguiState,
