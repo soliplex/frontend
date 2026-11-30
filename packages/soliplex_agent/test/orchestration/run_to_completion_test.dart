@@ -897,4 +897,101 @@ void main() {
       expect(sent, [lowBandwidth, serverDefault]);
     });
   });
+
+  group('runToCompletion an A2UI action', () {
+    const lowBandwidth = {'agui_sse_delivery': 'low_bandwidth'};
+    const userAction = <String, dynamic>{
+      'name': 'submit_name',
+      'surfaceId': 'surface_call_1',
+      'context': {'name': 'Ada'},
+    };
+
+    late List<SimpleRunAgentInput> sent;
+
+    setUp(() {
+      sent = [];
+      orchestrator = RunOrchestrator(
+        llmProvider: AgUiLlmProvider(
+          api: api,
+          agUiStreamClient: agUiStreamClient,
+        ),
+        toolRegistry: _registryWith(),
+        logger: logger,
+        forwardedProps: () => lowBandwidth,
+      );
+      stubCreateRun();
+    });
+
+    void stubRuns(List<List<BaseEvent>> streams) {
+      when(
+        () => agUiStreamClient.runAgent(
+          any(),
+          any(),
+          cancelToken: any(named: 'cancelToken'),
+          resumePolicy: any(named: 'resumePolicy'),
+          onReconnectStatus: any(named: 'onReconnectStatus'),
+        ),
+      ).thenAnswer((invocation) {
+        sent.add(invocation.positionalArguments[1] as SimpleRunAgentInput);
+        return _wrap(Stream.fromIterable(streams[sent.length - 1]));
+      });
+    }
+
+    Future<RunState> act() => orchestrator.runToCompletion(
+          key: _key,
+          userMessage: const [],
+          toolExecutor: _defaultToolExecutor,
+          a2uiUserAction: userAction,
+        );
+
+    test("the run carries the action beside the turn's forwardedProps",
+        () async {
+      stubRuns([_happyPathEvents()]);
+
+      await act();
+
+      expect(sent.single.forwardedProps, {
+        ...lowBandwidth,
+        'a2uiAction': {'userAction': userAction},
+      });
+      // The backend appends the action message to this run's input itself.
+      expect(sent.single.messages, isEmpty);
+    });
+
+    test('the action message, as the backend stores it, opens the turn',
+        () async {
+      stubRuns([_happyPathEvents()]);
+
+      final result = await act() as CompletedState;
+
+      final expected = a2uiActionMessage(
+        runId: _runId,
+        userAction: userAction,
+      );
+      final shown = result.conversation.messages.first as TextMessage;
+      expect(shown.id, expected.id);
+      expect(shown.name, expected.name);
+      expect(isA2uiActionMessage(shown), isTrue);
+      expect(a2uiUserActionOf(shown), userAction);
+      final wire = result.conversation.transcript.messages.first as UserMessage;
+      expect(wire.id, expected.id);
+      expect(wire.name, expected.name);
+    });
+
+    test('a run resuming the turn sends the message but not the action',
+        () async {
+      stubRuns([_toolCallEvents(), _resumeTextEvents()]);
+
+      final result = await act();
+
+      expect(result, isA<CompletedState>());
+      expect(sent, hasLength(2));
+      expect(sent.last.forwardedProps, lowBandwidth);
+      final resent = sent.last.messages!.whereType<UserMessage>().single;
+      expect(
+        resent.id,
+        a2uiActionMessage(runId: _runId, userAction: userAction).id,
+      );
+    });
+  });
 }

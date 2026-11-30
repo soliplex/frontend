@@ -22,8 +22,12 @@ Conversation appendUserMessage(
   assert(message.user == ChatUser.user, 'Only a user message is appended');
   final multimodalParts = _multimodalParts(message.parts);
   final wire = multimodalParts == null
-      ? UserMessage(id: message.id, content: message.text)
-      : UserMessage.multimodal(id: message.id, parts: multimodalParts);
+      ? UserMessage(id: message.id, content: message.text, name: message.name)
+      : UserMessage.multimodal(
+          id: message.id,
+          parts: multimodalParts,
+          name: message.name,
+        );
   return conversation.withAppendedMessage(message).copyWith(
         transcript: conversation.transcript.withAppendedMessage(wire),
       );

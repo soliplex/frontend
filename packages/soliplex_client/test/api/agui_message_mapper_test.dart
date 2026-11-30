@@ -15,6 +15,28 @@ void main() {
       .messages;
 
   group('appendUserMessage', () {
+    test('sends a named message under its name', () {
+      final wire = convert([
+        TextMessage.create(
+          id: 'm1',
+          user: ChatUser.user,
+          text: 'hello',
+          name: 'participant',
+        ),
+      ]);
+
+      expect((wire.single as UserMessage).name, 'participant');
+      expect(wire.single.toJson()['name'], 'participant');
+    });
+
+    test('sends no name for an ordinary message', () {
+      final wire = convert([
+        TextMessage.create(id: 'm1', user: ChatUser.user, text: 'hello'),
+      ]);
+
+      expect(wire.single.toJson(), isNot(contains('name')));
+    });
+
     group('message parts', () {
       // Every part maps to its AG-UI `ContentPart` with an inline `data`
       // source and camelCase keys. Two images of different types pin the

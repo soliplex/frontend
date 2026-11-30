@@ -405,6 +405,7 @@ class AgentSession implements ToolExecutionContext {
     String? existingRunId,
     ThreadHistory? cachedHistory,
     Map<String, dynamic>? stateOverlay,
+    Map<String, dynamic>? a2uiUserAction,
   }) =>
       _begin(
         () => _orchestrator.runToCompletion(
@@ -414,6 +415,7 @@ class AgentSession implements ToolExecutionContext {
           existingRunId: existingRunId,
           cachedHistory: cachedHistory,
           stateOverlay: stateOverlay,
+          a2uiUserAction: a2uiUserAction,
           onReconnectStatus: _onReconnectStatus,
           observer: _runFold,
         ),

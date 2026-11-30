@@ -153,6 +153,10 @@ class RunOrchestrator {
   /// [observer] is told each run of the turn as it starts, each event once
   /// folded, and how each run ended, as history replay tells it of a stored
   /// run (`RunFoldObserver` names the one difference).
+  ///
+  /// With [a2uiUserAction], the turn answers what the user did on an A2UI
+  /// surface rather than something they typed, and [userMessage] must be
+  /// empty. See [_initializeActionStream].
   Future<RunState> runToCompletion({
     required ThreadKey key,
     required List<MessagePart> userMessage,
@@ -160,22 +164,36 @@ class RunOrchestrator {
     String? existingRunId,
     ThreadHistory? cachedHistory,
     Map<String, dynamic>? stateOverlay,
+    Map<String, dynamic>? a2uiUserAction,
     void Function(ReconnectStatus)? onReconnectStatus,
     RunFoldObserver? observer,
-  }) =>
-      _toCompletion(
-        key,
-        toolExecutor,
-        onReconnectStatus,
-        observer: observer,
-        open: () => _initializeStream(
-          key,
-          userMessage,
-          existingRunId,
-          cachedHistory,
-          stateOverlay,
-        ),
-      );
+  }) {
+    assert(
+      a2uiUserAction == null || userMessage.isEmpty,
+      'An action turn carries no typed message',
+    );
+    return _toCompletion(
+      key,
+      toolExecutor,
+      onReconnectStatus,
+      observer: observer,
+      open: () => a2uiUserAction == null
+          ? _initializeStream(
+              key,
+              userMessage,
+              existingRunId,
+              cachedHistory,
+              stateOverlay,
+            )
+          : _initializeActionStream(
+              key,
+              a2uiUserAction,
+              existingRunId,
+              cachedHistory,
+              stateOverlay,
+            ),
+    );
+  }
 
   /// Follows [run], already going on the backend, to the end of its turn, as
   /// [runToCompletion] drives a run it starts: the same states, the same
@@ -459,27 +477,7 @@ class RunOrchestrator {
       cancelToken: _cancelToken,
       onReconnectStatus: _activeOnReconnectStatus,
     );
-    // Dispose during the await leaves us with an unowned stream; not
-    // draining here leaks the SSE socket. A Stop during the await (one
-    // `startRun` did not see, such as during run creation) leaves us with
-    // an unwanted subscription that would overwrite the user's cancel
-    // intent. Both paths drain and bail before _subscribeToStream. The
-    // exception is a Stop after a send on [existingRunId]: the backend may
-    // already hold the message, so the run is subscribed. On a backend run
-    // (`AgUiLlmProvider`) the cancelled token ends its stream with a
-    // `CancelledException`, as a stopped run that keeps the message in the
-    // conversation. The in-process providers return before a Stop can land
-    // here, so they never reach this case.
-    if (_disposed) {
-      _drainUnownedStream(handle.events, 'initialize drain (disposed)');
-      return;
-    }
-    final cancelled = _cancelToken?.isCancelled ?? false;
-    final mayHoldMessage = handle.runId == existingRunId;
-    if (cancelled && !mayHoldMessage) {
-      _drainUnownedStream(handle.events, 'initialize drain (cancelled)');
-      throw CancelledException(reason: _cancelToken?.reason);
-    }
+    if (!_keepsStartedStream(handle, existingRunId)) return;
     _subscribeToStream(
       handle.events,
       RunningState(
@@ -489,6 +487,98 @@ class RunOrchestrator {
         streaming: const AwaitingText(),
       ),
     );
+  }
+
+  /// Starts a turn that answers [userAction], what the user did on an A2UI
+  /// surface.
+  ///
+  /// The turn's first run carries the action as
+  /// `forwardedProps.a2uiAction.userAction`, and the backend appends the
+  /// message that tells the agent about it to that run's input, where it is
+  /// stored. The id and name of that message come from the run's id, which
+  /// is only certain once [AgentLlmProvider.startRun] returns: it can start
+  /// the message on a run other than [existingRunId]. So the message is
+  /// built then, as [a2uiActionMessage] builds it to match, and becomes the
+  /// turn's user message: shown, keyed by the turn's citations, and sent
+  /// with every later run. A reload reads the same message back from the
+  /// stored input.
+  ///
+  /// Only the first run carries the action. A run that resumes the turn
+  /// after a client tool sends the message as history; carrying the action
+  /// as well would make the backend append it a second time, under that
+  /// run's id.
+  Future<void> _initializeActionStream(
+    ThreadKey key,
+    Map<String, dynamic> userAction,
+    String? existingRunId,
+    ThreadHistory? cachedHistory,
+    Map<String, dynamic>? stateOverlay,
+  ) async {
+    _cancelToken ??= CancelToken();
+    final opened = _conversationFrom(key, cachedHistory, stateOverlay);
+    final input = _buildInput(key, opened);
+    final handle = await _llmProvider.startRun(
+      key: key,
+      input: SimpleRunAgentInput(
+        threadId: input.threadId,
+        runId: input.runId,
+        messages: input.messages,
+        tools: input.tools,
+        state: input.state,
+        forwardedProps: <String, dynamic>{
+          ...?_turnForwardedProps,
+          'a2uiAction': <String, dynamic>{'userAction': userAction},
+        },
+      ),
+      existingRunId: existingRunId,
+      parentRunId: opened.transcript.lastRunId,
+      cancelToken: _cancelToken,
+      onReconnectStatus: _activeOnReconnectStatus,
+    );
+    if (!_keepsStartedStream(handle, existingRunId)) return;
+    final message = a2uiActionMessage(
+      runId: handle.runId,
+      userAction: userAction,
+    );
+    _userMessageId = message.id;
+    _subscribeToStream(
+      handle.events,
+      RunningState(
+        threadKey: key,
+        runId: handle.runId,
+        conversation: appendUserMessage(opened, message),
+        streaming: const AwaitingText(),
+      ),
+    );
+  }
+
+  /// Whether the stream of [handle], a run [AgentLlmProvider.startRun] just
+  /// started, is still wanted. Throws [CancelledException] for a Stop that
+  /// came while it started.
+  ///
+  /// Dispose during the await leaves us with an unowned stream; not
+  /// draining here leaks the SSE socket. A Stop during the await (one
+  /// `startRun` did not see, such as during run creation) leaves us with
+  /// an unwanted subscription that would overwrite the user's cancel
+  /// intent. Both paths drain and bail before _subscribeToStream. The
+  /// exception is a Stop after a send on [existingRunId]: the backend may
+  /// already hold the message, so the run is subscribed. On a backend run
+  /// (`AgUiLlmProvider`) the cancelled token ends its stream with a
+  /// `CancelledException`, as a stopped run that keeps the message in the
+  /// conversation. The in-process providers return before a Stop can land
+  /// here, so they never reach this case.
+  bool _keepsStartedStream(LlmRunHandle handle, String? existingRunId) {
+    if (_disposed) {
+      _drainUnownedStream(handle.events, 'initialize drain (disposed)');
+      return false;
+    }
+    final cancelled = _cancelToken?.isCancelled ?? false;
+    final mayHoldMessage = handle.runId == existingRunId;
+    if (cancelled && !mayHoldMessage) {
+      _drainUnownedStream(handle.events, 'initialize drain (cancelled)');
+      throw CancelledException(reason: _cancelToken?.reason);
+    }
+    return true;
   }
 
   /// Subscribes to [run]'s stream, from its first event, for
@@ -960,6 +1050,20 @@ class RunOrchestrator {
     ThreadHistory? cachedHistory,
     Map<String, dynamic>? stateOverlay,
   ) {
+    _userMessageId = userMessage.id;
+    return appendUserMessage(
+      _conversationFrom(key, cachedHistory, stateOverlay),
+      userMessage,
+    );
+  }
+
+  /// [cachedHistory] as the conversation a new turn starts from, before its
+  /// user message.
+  Conversation _conversationFrom(
+    ThreadKey key,
+    ThreadHistory? cachedHistory,
+    Map<String, dynamic>? stateOverlay,
+  ) {
     // Seeding with the run-scoped keys emptied is what makes a namespace's
     // non-empty `citations` in the run's terminal snapshot definitionally this
     // turn's. The overlay merges on top, so a caller-set `document_filter`
@@ -973,20 +1077,16 @@ class RunOrchestrator {
     final aguiState =
         stateOverlay == null ? baseState : _mergeState(baseState, stateOverlay);
     _fold = null;
-    _userMessageId = userMessage.id;
-    return appendUserMessage(
-      Conversation(
-        threadId: key.threadId,
-        messages: cachedHistory?.messages ?? const <ChatMessage>[],
-        aguiState: aguiState,
-        aguiStateIncomplete: cachedHistory?.aguiStateIncomplete ?? false,
-        messageStates: cachedHistory?.messageStates ?? const {},
-        // Every send builds this afresh, so a run that ended earlier in the
-        // thread loses its outcome unless it is carried over here.
-        runOutcomes: cachedHistory?.runOutcomes ?? const {},
-        transcript: cachedHistory?.transcript ?? const Transcript(),
-      ),
-      userMessage,
+    return Conversation(
+      threadId: key.threadId,
+      messages: cachedHistory?.messages ?? const <ChatMessage>[],
+      aguiState: aguiState,
+      aguiStateIncomplete: cachedHistory?.aguiStateIncomplete ?? false,
+      messageStates: cachedHistory?.messageStates ?? const {},
+      // Every send builds this afresh, so a run that ended earlier in the
+      // thread loses its outcome unless it is carried over here.
+      runOutcomes: cachedHistory?.runOutcomes ?? const {},
+      transcript: cachedHistory?.transcript ?? const Transcript(),
     );
   }
 
