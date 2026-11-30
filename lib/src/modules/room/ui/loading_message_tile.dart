@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:soliplex_agent/soliplex_agent.dart' hide State;
 
 import '../execution_tracker.dart';
+import 'a2ui/a2ui_surface_slot.dart';
 import 'execution/phase_indicator.dart';
 import 'execution/execution_timeline.dart';
 import 'execution/thinking_block.dart';
@@ -36,6 +37,13 @@ class LoadingMessageTile extends StatelessWidget {
           ExecutionThinkingBlock(
             roomId: roomId,
             messageId: messageId,
+            tracker: executionTracker!,
+          ),
+          // A surface the run shows before its reply starts shows here, and
+          // stays put when the reply's tile takes the band over: the store
+          // holds what the user typed.
+          A2uiSurfaceSlot(
+            key: const ValueKey('a2ui-surfaces'),
             tracker: executionTracker!,
           ),
         ],

@@ -32,6 +32,7 @@ import 'package:soliplex_client/soliplex_client.dart'
         WorkdirFile;
 import 'package:soliplex_logging/soliplex_logging.dart';
 
+import 'a2ui/a2ui_scope.dart';
 import '../../../core/activity_read.dart' show currentUserRoomMarkers;
 import '../../../core/keyed_storage.dart' show storageUser;
 import '../../../core/util/debouncer.dart';
@@ -3162,24 +3163,33 @@ class _RoomScreenState extends State<RoomScreen> {
                               onQuizTapped: _onQuizTapped,
                               fallback: _threadEmptyFallback(context),
                             )
-                          : MessageTimeline(
-                              key: ValueKey(threadView.threadId),
-                              roomId: widget.roomId,
-                              messages: messages,
-                              messageStates: messageStates,
-                              streamingState: streaming,
-                              unreadBoundary: _anchorTracker.boundary,
-                              executionTrackers: threadView.executionTrackers,
-                              runOutcomes: runOutcomes,
-                              activeRunId: activeRunId,
-                              onFeedbackSubmit: threadView.submitFeedback,
-                              onReportRun: (runId) =>
-                                  _reportRun(threadView, runId),
-                              onInspect: (runId) => context.push(
-                                AppRoutes.diagnosticsForRun(runId),
+                          : A2uiScope(
+                              store: threadView.a2uiSurfaces,
+                              enabled: threadView.acceptsA2uiActions,
+                              onAction: (action) => threadView.sendA2uiAction(
+                                action.userAction,
+                                _state.runtime,
+                                stateOverlay: _buildStateOverlay(),
                               ),
-                              onShowChunkVisualization: (ref) =>
-                                  _openCitation(ref, messageStates),
+                              child: MessageTimeline(
+                                key: ValueKey(threadView.threadId),
+                                roomId: widget.roomId,
+                                messages: messages,
+                                messageStates: messageStates,
+                                streamingState: streaming,
+                                unreadBoundary: _anchorTracker.boundary,
+                                executionTrackers: threadView.executionTrackers,
+                                runOutcomes: runOutcomes,
+                                activeRunId: activeRunId,
+                                onFeedbackSubmit: threadView.submitFeedback,
+                                onReportRun: (runId) =>
+                                    _reportRun(threadView, runId),
+                                onInspect: (runId) => context.push(
+                                  AppRoutes.diagnosticsForRun(runId),
+                                ),
+                                onShowChunkVisualization: (ref) =>
+                                    _openCitation(ref, messageStates),
+                              ),
                             ),
                   },
                   // Painted over the timeline rather than above it: the

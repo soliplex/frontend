@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:soliplex_agent/soliplex_agent.dart';
 
 import '../execution_tracker.dart';
+import 'a2ui/a2ui_surface_slot.dart';
 import 'execution/phase_indicator.dart';
 import 'execution/execution_timeline.dart';
 import 'execution/static_thinking_block.dart';
@@ -101,6 +102,12 @@ class NoResponseTileWidget extends StatelessWidget {
           roomId: roomId,
           messageId: message.id,
           text: message.thinkingText,
+        ),
+      // A run whose only answer was a surface still shows it.
+      if (hasTracker)
+        A2uiSurfaceSlot(
+          key: const ValueKey('a2ui-surfaces'),
+          tracker: executionTracker!,
         ),
       Text(
         'Assistant',

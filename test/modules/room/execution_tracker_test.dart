@@ -626,6 +626,29 @@ void main() {
       expect(steps.last.activityIds, isEmpty);
     });
 
+    test('an A2UI surface nests under the call its id names', () {
+      // The surface's content holds only its A2UI messages; its id,
+      // `a2ui-surface-<tool call id>`, is what names the call.
+      tracker
+        ..observe(const ServerToolCallStarted(
+          toolCallId: 'call-1',
+          toolName: 'generate_a2ui',
+        ))
+        ..observe(const ServerToolCallStarted(
+          toolCallId: 'call-2',
+          toolName: 'search',
+        ))
+        ..observe(const ActivitySnapshot(
+          messageId: 'a2ui-surface-call-1',
+          activityType: 'a2ui-surface',
+          content: {'a2ui_operations': <Object?>[]},
+        ));
+
+      final steps = tracker.timeline.value.cast<TimelineStep>();
+      expect(steps.first.activityIds, ['a2ui-surface-call-1']);
+      expect(steps.last.activityIds, isEmpty);
+    });
+
     test('activity arriving with no active step is standalone', () {
       tracker.observe(const ActivitySnapshot(
         messageId: 'bwrap:call_1',

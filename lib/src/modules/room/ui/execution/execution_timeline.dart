@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+import 'package:soliplex_a2ui/soliplex_a2ui.dart';
 import 'package:soliplex_agent/soliplex_agent.dart' hide State;
 import 'package:soliplex_logging/soliplex_logging.dart';
 
@@ -754,6 +755,8 @@ class _ExecutionTimelineState extends ConsumerState<ExecutionTimeline> {
   static String _activityLabel(ActivityRecord activity) {
     final toolName = activity.content['tool_name'];
     if (toolName is String && toolName.isNotEmpty) return toolName;
+    // Drawn under the reply; the row says what it is.
+    if (activity.activityType == a2uiSurfaceActivityType) return 'Interface';
     return activity.activityType;
   }
 

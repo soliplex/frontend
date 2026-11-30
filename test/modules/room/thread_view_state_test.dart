@@ -75,6 +75,10 @@ class _PendingHistoryApi extends FakeSoliplexApi {
 /// exercise the spawner's AuthException branch end-to-end from
 /// `ThreadViewState.sendMessage`.
 class _AuthExceptionThrowingRuntime extends AgentRuntime {
+  /// What the last [spawn] was asked to send.
+  List<MessagePart>? lastPrompt;
+  Map<String, dynamic>? lastA2uiUserAction;
+
   _AuthExceptionThrowingRuntime(ServerConnection connection)
       : super(
           connection: connection,
@@ -95,6 +99,8 @@ class _AuthExceptionThrowingRuntime extends AgentRuntime {
     Map<String, dynamic>? stateOverlay,
     Map<String, dynamic>? a2uiUserAction,
   }) {
+    lastPrompt = prompt;
+    lastA2uiUserAction = a2uiUserAction;
     return Future<AgentSession>.error(
       const AuthException(
         statusCode: 401,
@@ -2729,6 +2735,66 @@ void main() {
               'is dropped on the floor by the redirect. Storage holds a '
               "string, so the draft keeps the image's position and not its "
               'bytes.',
+        );
+
+        state.dispose();
+      },
+    );
+
+    test(
+      'sendA2uiAction spawns a turn carrying the action and no prompt, '
+      'and leaves the saved draft alone when it fails',
+      () async {
+        api.nextThreadHistory = ThreadHistory(messages: const []);
+        auth.login(
+          provider: const OidcProvider(
+            discoveryUrl: 'https://sso/.well-known/openid-configuration',
+            clientId: 'c',
+          ),
+          tokens: AuthTokens(
+            accessToken: testJwt({'iss': 'iss-test', 'sub': 'user'}),
+            refreshToken: 'r',
+            expiresAt: DateTime.now().add(const Duration(hours: 1)),
+          ),
+        );
+        await ReturnToStorage.saveComposer(
+          serverId: 'test-server',
+          userId: _testUserId,
+          roomId: 'room-1',
+          unsentText: 'what I was typing',
+        );
+
+        final state = ThreadViewState(
+          connection: connection,
+          auth: auth,
+          roomId: 'room-1',
+          threadId: 'thread-1',
+          registry: registry,
+          followRun: neverFollowed,
+          contextWindow: Signal<int?>(null),
+        );
+        await Future<void>.delayed(Duration.zero);
+        expect(state.acceptsA2uiActions.value, isTrue);
+
+        final throwingRuntime = _AuthExceptionThrowingRuntime(connection);
+        const action = {
+          'name': 'submit_name',
+          'context': {'name': 'Ada'},
+        };
+        await state.sendA2uiAction(action, throwingRuntime);
+        for (var i = 0; i < 10; i++) {
+          await Future<void>.delayed(Duration.zero);
+        }
+
+        expect(throwingRuntime.lastA2uiUserAction, action);
+        expect(throwingRuntime.lastPrompt, isEmpty);
+        expect(
+          await ReturnToStorage.loadComposer(
+            serverId: 'test-server',
+            userId: _testUserId,
+            roomId: 'room-1',
+          ),
+          'what I was typing',
         );
 
         state.dispose();
