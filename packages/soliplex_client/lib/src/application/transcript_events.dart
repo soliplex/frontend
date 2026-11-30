@@ -97,18 +97,19 @@ Transcript applyTranscriptEvent(Transcript transcript, BaseEvent event) {
 /// not open is dropped. A tool result's value records a non-success outcome,
 /// without which pydantic-ai reads the result back as a success and sends it
 /// to the provider as one; it arrives right after the result. A value naming
-/// any other message is dropped without a warning: pydantic-ai sends one for
-/// every reasoning message with provider metadata, and this client does not
-/// send reasoning (github.com/soliplex/frontend/issues/117).
+/// any other message is dropped here, as [dropsEncryptedValue] says, and the
+/// run that carried it warns once: pydantic-ai sends one for every reasoning
+/// message with provider metadata, and this client does not send reasoning
+/// (github.com/soliplex/frontend/issues/117).
 Transcript _setEncryptedValue(
   Transcript transcript,
   ReasoningEncryptedValueEvent event,
 ) {
   switch (event.subtype) {
     case ReasoningEncryptedValueSubtype.message:
+      if (dropsEncryptedValue(transcript, event)) return transcript;
       final index = _indexOf(transcript, event.entityId);
-      final message = index < 0 ? null : transcript.messages[index];
-      if (message is! ToolMessage) return transcript;
+      final message = transcript.messages[index] as ToolMessage;
       return transcript.withReplacedMessage(
         index,
         message.copyWith(encryptedValue: event.encryptedValue),
@@ -133,6 +134,17 @@ Transcript _setEncryptedValue(
         },
       );
   }
+}
+
+/// Whether [transcript] has nothing to hold [event]'s value: it names a
+/// message that is not a tool message, which a reasoning message never is.
+bool dropsEncryptedValue(
+  Transcript transcript,
+  ReasoningEncryptedValueEvent event,
+) {
+  if (event.subtype != ReasoningEncryptedValueSubtype.message) return false;
+  final index = _indexOf(transcript, event.entityId);
+  return index < 0 || transcript.messages[index] is! ToolMessage;
 }
 
 Transcript _applyActivitySnapshot(

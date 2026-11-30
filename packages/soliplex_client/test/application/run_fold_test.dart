@@ -190,6 +190,68 @@ void main() {
     });
   });
 
+  group('RunFold.apply an encrypted value', () {
+    test('warns once per run when it names a message the transcript drops', () {
+      final sink = _RecordingSink();
+      LogManager.instance.addSink(sink);
+      addTearDown(() => LogManager.instance.removeSink(sink));
+
+      _applyAll(_start(), [
+        ReasoningStartEvent(messageId: 'r1', timestamp: _at(1)),
+        ReasoningMessageStartEvent(messageId: 'r1', timestamp: _at(1)),
+        ReasoningMessageEndEvent(messageId: 'r1', timestamp: _at(1)),
+        const ReasoningEncryptedValueEvent(
+          subtype: ReasoningEncryptedValueSubtype.message,
+          entityId: 'r1',
+          encryptedValue: 'sig-1',
+        ),
+        ReasoningMessageStartEvent(messageId: 'r2', timestamp: _at(2)),
+        ReasoningMessageEndEvent(messageId: 'r2', timestamp: _at(2)),
+        const ReasoningEncryptedValueEvent(
+          subtype: ReasoningEncryptedValueSubtype.message,
+          entityId: 'r2',
+          encryptedValue: 'sig-2',
+        ),
+      ]);
+
+      final record = sink.records.single;
+      expect(record.level, LogLevel.warning);
+      expect(record.message, contains('run-1'));
+      expect(record.message, contains('encrypted value'));
+    });
+
+    test('does not warn when it names a tool result, which keeps it', () {
+      final sink = _RecordingSink();
+      LogManager.instance.addSink(sink);
+      addTearDown(() => LogManager.instance.removeSink(sink));
+
+      _applyAll(_start(), [
+        TextMessageStartEvent(messageId: 'p', timestamp: _at(1)),
+        TextMessageEndEvent(messageId: 'p', timestamp: _at(1)),
+        ToolCallStartEvent(
+          toolCallId: 'c1',
+          toolCallName: 'search',
+          parentMessageId: 'p',
+          timestamp: _at(2),
+        ),
+        ToolCallEndEvent(toolCallId: 'c1', timestamp: _at(2)),
+        ToolCallResultEvent(
+          messageId: 'r1',
+          toolCallId: 'c1',
+          content: 'Search failed',
+          timestamp: _at(3),
+        ),
+        const ReasoningEncryptedValueEvent(
+          subtype: ReasoningEncryptedValueSubtype.message,
+          entityId: 'r1',
+          encryptedValue: 'outcome',
+        ),
+      ]);
+
+      expect(sink.records, isEmpty);
+    });
+  });
+
   group('RunFold.apply a tool result given as parts', () {
     test('keeps the parts for the next request', () {
       final parts = [

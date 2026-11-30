@@ -5,6 +5,7 @@ import 'package:soliplex_client/src/application/citation_extractor.dart';
 import 'package:soliplex_client/src/application/decode_outcome.dart';
 import 'package:soliplex_client/src/application/run_ending.dart';
 import 'package:soliplex_client/src/application/streaming_state.dart';
+import 'package:soliplex_client/src/application/transcript_events.dart';
 import 'package:soliplex_client/src/domain/chat_message.dart';
 import 'package:soliplex_client/src/domain/conversation.dart';
 import 'package:soliplex_client/src/domain/message_state.dart';
@@ -55,6 +56,7 @@ class RunFold {
       runCreated: runCreated,
       lastEventTime: null,
       skippedRetired: false,
+      droppedEncryptedValue: false,
     );
   }
 
@@ -70,13 +72,15 @@ class RunFold {
     required DateTime? runCreated,
     required DateTime? lastEventTime,
     required bool skippedRetired,
+    required bool droppedEncryptedValue,
   })  : _userMessageId = userMessageId,
         _sentTranscript = sentTranscript,
         _unreadable = unreadable,
         _eventIndex = eventIndex,
         _runCreated = runCreated,
         _lastEventTime = lastEventTime,
-        _skippedRetired = skippedRetired;
+        _skippedRetired = skippedRetired,
+        _droppedEncryptedValue = droppedEncryptedValue;
 
   /// The conversation with every event so far folded in.
   final Conversation conversation;
@@ -123,6 +127,10 @@ class RunFold {
   /// says so is logged once per run rather than once per event.
   final bool _skippedRetired;
 
+  /// Whether an encrypted value the transcript has nowhere to keep was
+  /// dropped, so the warning that says so is logged once per run.
+  final bool _droppedEncryptedValue;
+
   /// The time a row without one of its own resolves to: the latest event so
   /// far that carried a time, or the run's start before any did. The run's
   /// start alone would sort a row minted at the end of the run above the reply
@@ -138,6 +146,7 @@ class RunFold {
     int? eventIndex,
     DateTime? lastEventTime,
     bool? skippedRetired,
+    bool? droppedEncryptedValue,
   }) =>
       RunFold._(
         conversation: conversation ?? this.conversation,
@@ -151,6 +160,7 @@ class RunFold {
         runCreated: _runCreated,
         lastEventTime: lastEventTime ?? _lastEventTime,
         skippedRetired: skippedRetired ?? _skippedRetired,
+        droppedEncryptedValue: droppedEncryptedValue ?? _droppedEncryptedValue,
       );
 
   /// This fold paused on a client tool: the outcome its `RUN_FINISHED` parked
@@ -190,7 +200,19 @@ class RunFold {
           processed: null,
         );
       case DecodedEvent(:final event, :final rawJson):
-        final timed = next._copyWith(lastEventTime: _eventTime(event));
+        final drops = event is ReasoningEncryptedValueEvent &&
+            dropsEncryptedValue(conversation.transcript, event);
+        if (drops && !_droppedEncryptedValue) {
+          _logger.warning(
+            'Dropping an encrypted value on run $runId: it names a message '
+            'the history does not keep, such as reasoning, so the next request '
+            'goes without it',
+          );
+        }
+        final timed = next._copyWith(
+          lastEventTime: _eventTime(event),
+          droppedEncryptedValue: _droppedEncryptedValue || drops,
+        );
         final EventProcessingResult result;
         try {
           result = processEvent(
