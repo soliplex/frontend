@@ -97,7 +97,8 @@ Transcript applyTranscriptEvent(Transcript transcript, BaseEvent event) {
 /// not open is dropped. A tool result's value records a non-success outcome,
 /// without which pydantic-ai reads the result back as a success and sends it
 /// to the provider as one; it arrives right after the result. A value naming
-/// any other message is dropped here, as [dropsEncryptedValue] says, and the
+/// any other message the history holds goes out with that message. One the
+/// history cannot hold is dropped here, as [dropsEncryptedValue] says, and the
 /// run that carried it warns once: pydantic-ai sends one for every reasoning
 /// message with provider metadata, and this client does not send reasoning
 /// (github.com/soliplex/frontend/issues/117).
@@ -107,13 +108,7 @@ Transcript _setEncryptedValue(
 ) {
   switch (event.subtype) {
     case ReasoningEncryptedValueSubtype.message:
-      if (dropsEncryptedValue(transcript, event)) return transcript;
-      final index = _indexOf(transcript, event.entityId);
-      final message = transcript.messages[index] as ToolMessage;
-      return transcript.withReplacedMessage(
-        index,
-        message.copyWith(encryptedValue: event.encryptedValue),
-      );
+      return _withMessageEncryptedValue(transcript, event) ?? transcript;
     case ReasoningEncryptedValueSubtype.toolCall:
       final open = transcript.openToolCalls[event.entityId];
       if (open == null) {
@@ -136,15 +131,37 @@ Transcript _setEncryptedValue(
   }
 }
 
-/// Whether [transcript] has nothing to hold [event]'s value: it names a
-/// message that is not a tool message, which a reasoning message never is.
+/// Whether [transcript] has nothing to hold [event]'s value: it names no
+/// message the history holds, as a reasoning message never is, or an activity
+/// message, which carries no encrypted value.
 bool dropsEncryptedValue(
   Transcript transcript,
   ReasoningEncryptedValueEvent event,
+) =>
+    event.subtype == ReasoningEncryptedValueSubtype.message &&
+    _withMessageEncryptedValue(transcript, event) == null;
+
+/// [transcript] with [event]'s value on the message it names, or null when
+/// that message is not in the history or cannot carry one.
+Transcript? _withMessageEncryptedValue(
+  Transcript transcript,
+  ReasoningEncryptedValueEvent event,
 ) {
-  if (event.subtype != ReasoningEncryptedValueSubtype.message) return false;
   final index = _indexOf(transcript, event.entityId);
-  return index < 0 || transcript.messages[index] is! ToolMessage;
+  if (index < 0) return null;
+  final value = event.encryptedValue;
+  final carried = switch (transcript.messages[index]) {
+    final DeveloperMessage message => message.copyWith(encryptedValue: value),
+    final SystemMessage message => message.copyWith(encryptedValue: value),
+    final AssistantMessage message => message.copyWith(encryptedValue: value),
+    final UserMessage message => message.copyWith(encryptedValue: value),
+    final ToolMessage message => message.copyWith(encryptedValue: value),
+    final ReasoningMessage message => message.copyWith(encryptedValue: value),
+    ActivityMessage() => null,
+  };
+  return carried == null
+      ? null
+      : transcript.withReplacedMessage(index, carried);
 }
 
 Transcript _applyActivitySnapshot(
