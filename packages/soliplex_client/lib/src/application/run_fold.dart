@@ -204,9 +204,9 @@ class RunFold {
             dropsEncryptedValue(conversation.transcript, event);
         if (drops && !_droppedEncryptedValue) {
           _logger.warning(
-            'Dropping an encrypted value on run $runId: it names a message '
-            'the history does not keep, such as reasoning, so the next request '
-            'goes without it',
+            'Dropping an encrypted value on run $runId: it names no message '
+            'the history holds, such as reasoning, or one that cannot carry '
+            'it, so the next request goes without it',
           );
         }
         final timed = next._copyWith(

@@ -230,6 +230,32 @@ void main() {
       expect(record.message, contains('encrypted value'));
     });
 
+    test('keeps one naming an assistant message for the next request', () {
+      final sink = _recordLogs();
+
+      final folded = _applyAll(_start(), [
+        TextMessageStartEvent(messageId: 'a1', timestamp: _at(1)),
+        TextMessageContentEvent(
+          messageId: 'a1',
+          delta: 'Hi',
+          timestamp: _at(1),
+        ),
+        TextMessageEndEvent(messageId: 'a1', timestamp: _at(1)),
+      ]).apply(
+        decodeMapSafely({
+          'type': 'REASONING_ENCRYPTED_VALUE',
+          'subtype': 'message',
+          'entityId': 'a1',
+          'encryptedValue': 'sig-a1',
+        }),
+      );
+
+      final kept = folded.fold.conversation.transcript.messages
+          .singleWhere((message) => message.id == 'a1');
+      expect(kept.encryptedValue, 'sig-a1');
+      expect(sink.records, isEmpty);
+    });
+
     test('does not warn when it names a tool result, which keeps it', () {
       final sink = _recordLogs();
 
