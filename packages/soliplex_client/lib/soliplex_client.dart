@@ -2,10 +2,9 @@
 library soliplex_client;
 
 // AG-UI protocol from ag_ui package.
-// TextPart and ImagePart name the domain's message parts; AG-UI's wire parts
-// of the same names are exported as AguiTextPart and AguiImagePart.
-// FileSource names the room module's file origin; nothing outside this package
-// needs AG-UI's provider-file part source.
+// TextPart and ImagePart name the domain's message parts, and FileSource the
+// room module's file origin; AG-UI's types of the same names are exported as
+// AguiTextPart, AguiImagePart and AguiFileSource.
 export 'package:ag_ui/ag_ui.dart'
     hide CancelToken, FileSource, ImagePart, TextPart;
 
