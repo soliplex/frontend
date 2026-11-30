@@ -84,11 +84,11 @@ jobs:
               > "coverage/$pkg.lcov.info"
             echo "::endgroup::"
           done
-          # soliplex_design runs the full suite incl. goldens. Goldens
-          # render per-platform; the committed baseline is a Linux baseline,
-          # so this Linux job compares rather than skips. Refresh it with
-          # the update-goldens workflow.
-          for pkg in soliplex_client_native soliplex_design; do
+          # soliplex_a2ui and soliplex_design run the full suite incl.
+          # goldens. Goldens render per-platform; the committed baseline is a
+          # Linux baseline, so this Linux job compares rather than skips.
+          # Refresh it with the update-goldens workflow.
+          for pkg in soliplex_a2ui soliplex_client_native soliplex_design; do
             echo "::group::Testing $pkg"
             (cd "packages/$pkg" && flutter test --coverage)
             sed "s|^SF:lib/|SF:packages/$pkg/lib/|" \
@@ -108,7 +108,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: golden-failures
-          path: packages/soliplex_design/test/components/**/failures/
+          path: |
+            packages/soliplex_a2ui/test/**/failures/
+            packages/soliplex_design/test/components/**/failures/
           if-no-files-found: ignore
           retention-days: 7
 
@@ -130,6 +132,7 @@ jobs:
             scripts/coverage_gate.sh "$pkg" "coverage/$pkg.lcov.info" "$min" \
               || STATUS=1
           done <<'EOF'
+          soliplex_a2ui 95
           soliplex_agent 85
           soliplex_client 90
           soliplex_client_native 85

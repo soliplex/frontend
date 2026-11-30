@@ -1,7 +1,8 @@
 name: Update Goldens
 
-# Manual only. Regenerates soliplex_design golden snapshots on Linux (the
-# platform CI compares against) and uploads them as an artifact to download
+# Manual only. Regenerates the soliplex_design and soliplex_a2ui golden
+# snapshots on Linux (the platform CI compares against) and uploads them as
+# an artifact to download
 # and commit. This is the sanctioned way to refresh goldens. Once a baseline
 # is committed and the test job drops --exclude-tags golden, that job runs
 # them in compare mode, so it stays a real gate. At that point, pin the
@@ -24,12 +25,15 @@ jobs:
 
       - name: Regenerate goldens
         run: |
-          cd packages/soliplex_design
-          flutter test --tags golden --update-goldens
+          for pkg in soliplex_a2ui soliplex_design; do
+            (cd "packages/$pkg" && flutter test --tags golden --update-goldens)
+          done
 
       - name: Upload regenerated goldens
         uses: actions/upload-artifact@v7
         with:
           name: soliplex-design-goldens
-          path: packages/soliplex_design/test/components/**/goldens/*.png
+          path: |
+            packages/soliplex_a2ui/test/**/goldens/*.png
+            packages/soliplex_design/test/components/**/goldens/*.png
           retention-days: 7
