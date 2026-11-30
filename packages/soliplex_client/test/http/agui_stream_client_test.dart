@@ -172,6 +172,39 @@ void main() {
         expect(result[4], isA<RunFinishedEvent>());
       });
 
+      test('declares the protocol version it speaks', () async {
+        when(
+          () => mockTransport.requestStream(
+            any(),
+            any(),
+            headers: any(named: 'headers'),
+            body: any(named: 'body'),
+            cancelToken: any(named: 'cancelToken'),
+          ),
+        ).thenAnswer(
+          (_) async => StreamedHttpResponse(
+            statusCode: 200,
+            body: sseByteStream([
+              {'type': 'RUN_STARTED', 'threadId': 't', 'runId': 'r'},
+              {'type': 'RUN_FINISHED', 'threadId': 't', 'runId': 'r'},
+            ]),
+          ),
+        );
+
+        await client.runAgent(endpoint, input).toList();
+
+        final body = verify(
+          () => mockTransport.requestStream(
+            any(),
+            any(),
+            headers: any(named: 'headers'),
+            body: captureAny(named: 'body'),
+            cancelToken: any(named: 'cancelToken'),
+          ),
+        ).captured.single as Map<String, dynamic>;
+        expect(body['protocolVersion'], '1.0');
+      });
+
       test('parses batched SSE events (JSON array)', () async {
         final batch = [
           {'type': 'RUN_STARTED', 'threadId': 'thread-1', 'runId': 'run-1'},

@@ -70,7 +70,8 @@ class AgUiStreamClient {
 
   /// Streams AG-UI decode outcomes for a run.
   ///
-  /// Posts [input] to [endpoint] and parses each SSE `data:` line into a
+  /// Posts [input] to [endpoint], declaring the AG-UI protocol version this
+  /// client speaks on it, and parses each SSE `data:` line into a
   /// sequence of [DecodeOutcome]s — [DecodedEvent] for items the decoder
   /// accepts, [RetiredEvent] for a retired `THINKING_*` type, and
   /// [DecodeFailed] for malformed JSON, unknown event types, or non-object
@@ -92,7 +93,7 @@ class AgUiStreamClient {
   }) =>
       _stream(
         _urlBuilder.build(path: endpoint),
-        body: input.toJson(),
+        body: {...input.toJson(), 'protocolVersion': agUiProtocolVersion},
         policy: resumePolicy ?? _resumePolicy,
         cancelToken: cancelToken,
         onReconnectStatus: onReconnectStatus,
