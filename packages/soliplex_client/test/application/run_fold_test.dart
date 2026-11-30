@@ -109,6 +109,18 @@ void main() {
       expect(record.attributes['failure'], 'FormatException: bad');
     });
 
+    test('logs the type of an event that would not decode', () {
+      final sink = _RecordingSink();
+      LogManager.instance.addSink(sink);
+      addTearDown(() => LogManager.instance.removeSink(sink));
+
+      _start().apply(
+        decodeMapSafely({'type': 'STATE_DELTA', 'delta': 'not a patch'}),
+      );
+
+      expect(sink.records.single.attributes['eventType'], 'STATE_DELTA');
+    });
+
     test('dates a drop tile at the run start before any event carried a time',
         () {
       final applied = _start().apply(

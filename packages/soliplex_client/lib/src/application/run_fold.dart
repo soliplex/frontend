@@ -309,11 +309,17 @@ class RunFold {
     Object? rawPayload, {
     Type? eventType,
   }) {
+    // The payload's `type` names the event on the wire, not a value it
+    // carries, so it is logged whole; the rest of the payload is not.
+    final wireType = rawPayload is Map ? rawPayload['type'] : null;
     _logger.error(
       eventType == null
           ? 'Dropped event $index of run $runId (${source.name})'
           : 'processEvent threw on $eventType, event $index of run $runId',
-      attributes: {'failure': describeFailure(error)},
+      attributes: {
+        'failure': describeFailure(error),
+        if (wireType is String) 'eventType': wireType,
+      },
       stackTrace: stackTrace,
     );
     return _copyWith(
