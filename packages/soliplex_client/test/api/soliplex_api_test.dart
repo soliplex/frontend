@@ -9793,8 +9793,8 @@ void main() {
         });
       });
 
-      // A run a pydantic-ai before AG-UI 1.0 streamed, its reasoning in the
-      // THINKING_* events that protocol 1.0 retired.
+      // A run pydantic-ai streamed to a client below AG-UI 0.1.11, its
+      // reasoning in the THINKING_* events that protocol 1.0 retired.
       test('replays a run stored with retired events without a drop tile',
           () async {
         stubThread({'run-1': listed('run-1', '2026-01-07T01:00:00.000Z')});

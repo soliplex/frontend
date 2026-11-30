@@ -40,7 +40,8 @@ void main() {
       expect(failed.stackTrace, isNotNull);
     });
 
-    // The five a pydantic-ai before AG-UI 1.0 emitted, and a backend stored.
+    // The five pydantic-ai sent to a client below AG-UI 0.1.11, and a backend
+    // stored.
     test('sets aside an event type AG-UI 1.0 retired, without a drop tile', () {
       for (final type in [
         'THINKING_START',
