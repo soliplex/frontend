@@ -2,10 +2,10 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 // AG-UI names its wire parts TextPart and ImagePart, as the domain names its
-// own; the wire ones are reached through the `agui` prefix.
+// own; the wire ones are reached as AguiTextPart and AguiImagePart.
 import 'package:ag_ui/ag_ui.dart' hide ImagePart, TextPart;
-import 'package:ag_ui/ag_ui.dart' as agui show ImagePart, TextPart;
 import 'package:meta/meta.dart';
+import 'package:soliplex_client/src/api/agui_parts.dart';
 import 'package:soliplex_client/src/domain/chat_message.dart';
 import 'package:soliplex_client/src/domain/conversation.dart';
 import 'package:soliplex_logging/soliplex_logging.dart';
@@ -63,10 +63,10 @@ List<ContentPart>? _multimodalParts(List<MessagePart>? parts) {
     switch (part) {
       case TextPart(:final text):
         if (text.isEmpty) continue;
-        content.add(agui.TextPart(text));
+        content.add(AguiTextPart(text));
       case ImagePart(:final number):
         hasSendablePart = true;
-        if (number != null) content.add(agui.TextPart(_imageLabel(number)));
+        if (number != null) content.add(AguiTextPart(_imageLabel(number)));
         content.add(_imageContent(part, number));
       case MissingAttachmentPart():
         // Sends nothing, not even a note that it is gone. A label is absolute,
@@ -99,7 +99,7 @@ String _imageLabel(int number) => 'Image $number:';
 /// called. Only this client ever reads it back.
 const String _imageNumberKey = 'soliplex_image_number';
 
-agui.ImagePart _imageContent(ImagePart part, int? number) => agui.ImagePart(
+AguiImagePart _imageContent(ImagePart part, int? number) => AguiImagePart(
       source: DataSource(
         value: base64Encode(part.bytes),
         mimeType: part.mimeType,
@@ -281,9 +281,9 @@ void _dropLabelFor(
       continue;
     }
     switch (decoded) {
-      case agui.TextPart(:final text):
+      case AguiTextPart(:final text):
         parts.add(TextPart(text));
-      case agui.ImagePart(:final source, :final metadata):
+      case AguiImagePart(:final source, :final metadata):
         final number = _imageNumberOf(metadata);
         _dropLabelFor(parts, number, logContext);
         parts.add(_readImageSource(source, i, logContext, number));
