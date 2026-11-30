@@ -1018,6 +1018,10 @@ class RunOrchestrator {
     return SimpleRunAgentInput(
       threadId: key.threadId,
       runId: '', // Assigned by the provider during startRun.
+      // Activity messages are sent too, though AG-UI 1.0 says a consumer
+      // strips them: pydantic-ai rebuilds history from its own activity
+      // types (tool availability, capability loads, model settings,
+      // compaction, files) and skips any other.
       messages: conversation.transcript.messages,
       tools: _toolRegistry.toolDefinitions,
       state: conversation.aguiState,
