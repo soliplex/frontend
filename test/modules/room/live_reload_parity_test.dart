@@ -1063,62 +1063,74 @@ void main() {
     expect(live.parents, ['run-2']);
   });
 
+  // One run per file, recorded from a soliplex backend: a thread created in
+  // the room, one run posted with the prompt its input holds, and the run read
+  // back once the backend marked it finished. The events it stored were the
+  // ones it streamed, so the live path is fed them too. Only the ids of the
+  // thread and the run are swapped for this file's, so that the two paths
+  // agree on them; everything else reaches the client as sent.
   group('as recorded from a backend on AG-UI 1.0', () {
-    // One run per file, recorded from a soliplex backend: a thread created in
-    // the room, one run posted with the prompt its input holds, and the run
-    // read back once the backend marked it finished. The events it stored
-    // were the ones it streamed, so the live path is fed them too. Only the
-    // ids of the thread and the run are swapped for this file's, so that the
-    // two paths agree on them; everything else reaches the client as sent.
-    final dir = Directory('test/fixtures/agui_1_0');
-    final files = dir.listSync().whereType<File>().toList()
-      ..sort((a, b) => a.path.compareTo(b.path));
-
-    test('there are recordings to read', () {
-      expect(files, isNotEmpty);
-    });
-
-    for (final file in files) {
-      final recording =
-          jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
-      final stored = recording['run'] as Map<String, dynamic>;
-      final normalized = jsonDecode(
-        jsonEncode(stored)
-            .replaceAll(stored['thread_id'] as String, _key.threadId)
-            .replaceAll(stored['run_id'] as String, _runId),
-      ) as Map<String, dynamic>;
-      final runInput = normalized['run_input'] as Map<String, dynamic>;
-      final events = [
-        for (final event in normalized['events'] as List<dynamic>)
-          event as Map<String, dynamic>,
-      ];
-      final prompt = ((runInput['messages'] as List<dynamic>).single
-          as Map<String, dynamic>)['content'] as String;
-
-      test('the ${recording['room']} room', () async {
-        final live = await _liveJson(events, prompt: prompt);
-        final reloaded = await _reloadedJson((
-          runId: _runId,
-          parentRunId: null,
-          runInput: runInput,
-          events: events,
-        ));
-
-        for (final (path, inputs) in [('live', live), ('reloaded', reloaded)]) {
-          expect(
-            inputs.messages.whereType<DroppedEventMessage>(),
-            isEmpty,
-            reason: '$path: an event the backend sent was dropped',
-          );
-        }
-        // Two paths that both lose the reply agree; the reply has to be there.
-        final reply = live.messages.last;
-        expect(reply, isA<TextMessage>());
-        reply as TextMessage;
-        expect(reply.user, ChatUser.assistant);
-        expect(reply.text.trim(), isNotEmpty);
-        _expectSameInputs(live, reloaded);
-      });
-    }
+    _expectRecordingsAgree(Directory('test/fixtures/agui_1_0'));
   });
+
+  // A 1.0 recording in the shape a backend on 0.x serves a stored thread:
+  // every unset field written out as null. Its `recorded_from` says how it
+  // was converted.
+  group('as a backend on AG-UI 0.x serves it', () {
+    _expectRecordingsAgree(Directory('test/fixtures/agui_0_x'));
+  });
+}
+
+/// One test per recording in [dir]: the live and reloaded paths drop no event,
+/// end on the assistant's reply, and build the same next request.
+void _expectRecordingsAgree(Directory dir) {
+  final files = dir.listSync().whereType<File>().toList()
+    ..sort((a, b) => a.path.compareTo(b.path));
+
+  test('there are recordings to read', () {
+    expect(files, isNotEmpty);
+  });
+
+  for (final file in files) {
+    final recording =
+        jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
+    final stored = recording['run'] as Map<String, dynamic>;
+    final normalized = jsonDecode(
+      jsonEncode(stored)
+          .replaceAll(stored['thread_id'] as String, _key.threadId)
+          .replaceAll(stored['run_id'] as String, _runId),
+    ) as Map<String, dynamic>;
+    final runInput = normalized['run_input'] as Map<String, dynamic>;
+    final events = [
+      for (final event in normalized['events'] as List<dynamic>)
+        event as Map<String, dynamic>,
+    ];
+    final prompt = ((runInput['messages'] as List<dynamic>).single
+        as Map<String, dynamic>)['content'] as String;
+
+    test('the ${recording['room']} room', () async {
+      final live = await _liveJson(events, prompt: prompt);
+      final reloaded = await _reloadedJson((
+        runId: _runId,
+        parentRunId: null,
+        runInput: runInput,
+        events: events,
+      ));
+
+      for (final (path, inputs) in [('live', live), ('reloaded', reloaded)]) {
+        expect(
+          inputs.messages.whereType<DroppedEventMessage>(),
+          isEmpty,
+          reason: '$path: an event the backend sent was dropped',
+        );
+      }
+      // Two paths that both lose the reply agree; the reply has to be there.
+      final reply = live.messages.last;
+      expect(reply, isA<TextMessage>());
+      reply as TextMessage;
+      expect(reply.user, ChatUser.assistant);
+      expect(reply.text.trim(), isNotEmpty);
+      _expectSameInputs(live, reloaded);
+    });
+  }
 }
