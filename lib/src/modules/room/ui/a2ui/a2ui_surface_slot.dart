@@ -1,0 +1,113 @@
+import 'package:flutter/widgets.dart';
+import 'package:signals_flutter/signals_flutter.dart';
+import 'package:soliplex_a2ui/soliplex_a2ui.dart';
+import 'package:soliplex_agent/soliplex_agent.dart' hide State;
+import 'package:soliplex_design/soliplex_design.dart';
+
+import '../../execution_tracker.dart';
+import '../execution/timeline_entry.dart';
+import 'a2ui_scope.dart';
+
+/// The A2UI surfaces a run showed, drawn under the reply its band belongs to,
+/// in the order the run showed them.
+///
+/// Feeds the scope's store every surface activity the band's [tracker]
+/// mirrors, live or replayed. The store keeps a surface it already holds as
+/// it is, so a slot rebuilt for the same band, as when a streaming reply
+/// commits, keeps what the user typed.
+class A2uiSurfaceSlot extends StatefulWidget {
+  const A2uiSurfaceSlot({required this.tracker, super.key});
+
+  final ExecutionTracker tracker;
+
+  @override
+  State<A2uiSurfaceSlot> createState() => _A2uiSurfaceSlotState();
+}
+
+class _A2uiSurfaceSlotState extends State<A2uiSurfaceSlot> {
+  A2uiSurfaceStore? _store;
+  void Function()? _unsubscribe;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _feed(A2uiScope.maybeOf(context)?.store, widget.tracker);
+  }
+
+  @override
+  void didUpdateWidget(A2uiSurfaceSlot oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.tracker, widget.tracker)) {
+      _feed(_store, widget.tracker);
+    }
+  }
+
+  void _feed(A2uiSurfaceStore? store, ExecutionTracker tracker) {
+    if (identical(store, _store) && _unsubscribe != null) return;
+    _unsubscribe?.call();
+    _unsubscribe = null;
+    _store = store;
+    if (store == null) return;
+    _unsubscribe = tracker.activities.subscribe((records) {
+      for (final record in records) {
+        if (record.activityType == a2uiSurfaceActivityType) {
+          store.apply(record.messageId, record.content);
+        }
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _unsubscribe?.call();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scope = A2uiScope.maybeOf(context);
+    if (scope == null) return const SizedBox.shrink();
+    return Watch((context) {
+      final ids = _surfaceIds(
+        widget.tracker.timeline.value,
+        widget.tracker.activities.value,
+      );
+      if (ids.isEmpty) return const SizedBox.shrink();
+      final enabled = scope.enabled.value;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final id in ids)
+            Padding(
+              key: ValueKey(id),
+              padding: const EdgeInsets.only(top: SoliplexSpacing.s2),
+              child: A2uiSurfaceView(
+                store: scope.store,
+                messageId: id,
+                enabled: enabled,
+              ),
+            ),
+        ],
+      );
+    });
+  }
+
+  /// The ids of the surface activities in [timeline], in its order.
+  static List<String> _surfaceIds(
+    List<TimelineEntry> timeline,
+    List<ActivityRecord> records,
+  ) {
+    final surfaces = {
+      for (final record in records)
+        if (record.activityType == a2uiSurfaceActivityType) record.messageId,
+    };
+    return [
+      for (final entry in timeline)
+        ...switch (entry) {
+          TimelineStep(:final activityIds) => activityIds,
+          TimelineStandaloneActivity(:final activityId) => [activityId],
+        }
+            .where(surfaces.contains),
+    ];
+  }
+}
