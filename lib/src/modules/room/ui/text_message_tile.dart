@@ -7,6 +7,8 @@ import '../../../shared/zoomable_image.dart';
 import '../../../shared/zoomable_view.dart';
 import '../citation_markers.dart';
 import '../execution_tracker.dart';
+import 'a2ui/a2ui_action_chip.dart';
+import 'a2ui/a2ui_surface_slot.dart';
 import 'attachment_pill.dart';
 import 'citations_section.dart';
 import 'copy_button.dart';
@@ -91,6 +93,9 @@ class TextMessageTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (isA2uiActionMessage(message)) {
+      return A2uiActionChip(message: message);
+    }
     final theme = Theme.of(context);
     final isUser = message.user == ChatUser.user;
     // A user's own text is never labelled.
@@ -146,6 +151,11 @@ class TextMessageTile extends StatelessWidget {
           isStreaming: isStreaming,
         ),
         if (message.createdAt != null) MessageCaption(time: message.createdAt!),
+        if (hasTracker && !isUser)
+          A2uiSurfaceSlot(
+            key: const ValueKey('a2ui-surfaces'),
+            tracker: executionTracker!,
+          ),
         const SizedBox(height: SoliplexSpacing.s2),
         Row(
           key: const ValueKey('message-actions'),
