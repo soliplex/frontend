@@ -5841,6 +5841,37 @@ void main() {
       expect(composer.focusNode!.hasFocus, isFalse);
     });
 
+    testChord('another focused text field keeps its typing and its paste',
+        (tester) async {
+      // An A2UI form draws its own text fields inside the room. Typing there
+      // must stay there, not jump to the composer on the first keystroke.
+      mockClipboardText('from the clipboard');
+      final composer = await pumpRoom(tester);
+      final field = FocusNode();
+      addTearDown(field.dispose);
+      final entry = OverlayEntry(
+        builder: (_) => Material(child: TextField(focusNode: field)),
+      );
+      addTearDown(() => entry
+        ..remove()
+        ..dispose());
+      tester.state<NavigatorState>(find.byType(Navigator)).overlay!.insert(
+            entry,
+          );
+      await tester.pump();
+      field.requestFocus();
+      await tester.pump();
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.keyA);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.keyA);
+      await pressChord(tester, LogicalKeyboardKey.keyV);
+      await tester.pumpAndSettle();
+
+      expect(field.hasFocus, isTrue);
+      expect(composer.focusNode!.hasFocus, isFalse);
+      expect(composer.controller!.text, isEmpty);
+    });
+
     testChord('a drawer dragged shut lets the chord through again',
         (tester) async {
       // A drag that carries the drawer the whole way closed settles it without

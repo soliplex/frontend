@@ -1432,6 +1432,7 @@ class _RoomScreenState extends State<RoomScreen> {
       return false;
     }
     if (_pdfPaneFocus.hasFocus) return false;
+    if (_otherTextFieldHasFocus) return false;
     if (!_roomIsFrontmost) return false;
     if (isPasteChord()) {
       // Abstain rather than claim a chord the composer won't act on, so
@@ -1512,6 +1513,13 @@ class _RoomScreenState extends State<RoomScreen> {
   /// [SoliplexBreakpoints.tablet] never reports the close, and a drag that closes
   /// the drawer outright settles it without one either. Asking whether the
   /// drawer's subtree is mounted sidesteps both.
+  /// Whether the keyboard is in a text field other than the composer, such
+  /// as one on an A2UI form: its keystrokes and paste are its own.
+  static bool get _otherTextFieldHasFocus =>
+      FocusManager.instance.primaryFocus?.context
+          ?.findAncestorStateOfType<EditableTextState>() !=
+      null;
+
   bool get _roomIsFrontmost =>
       ModalRoute.of(context)?.isCurrent == true &&
       _drawerKey.currentContext == null;
