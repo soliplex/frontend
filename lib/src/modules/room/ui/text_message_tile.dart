@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:signals_flutter/signals_flutter.dart' show Watch;
+import 'package:soliplex_a2ui/soliplex_a2ui.dart' show replaceA2uiFences;
 import 'package:soliplex_agent/soliplex_agent.dart';
 import 'package:soliplex_logging/soliplex_logging.dart';
 
@@ -8,6 +10,7 @@ import '../../../shared/zoomable_view.dart';
 import '../citation_markers.dart';
 import '../execution_tracker.dart';
 import 'a2ui/a2ui_action_chip.dart';
+import 'a2ui/a2ui_scope.dart';
 import 'a2ui/a2ui_surface_slot.dart';
 import 'attachment_pill.dart';
 import 'citations_section.dart';
@@ -161,7 +164,7 @@ class TextMessageTile extends StatelessWidget {
           key: const ValueKey('message-actions'),
           mainAxisSize: MainAxisSize.min,
           children: [
-            CopyButton(text: message.text),
+            _ReplyCopyButton(text: message.text),
             if (isUser && onInspect != null) ...[
               const SizedBox(width: SoliplexSpacing.s1),
               Tooltip(
@@ -253,11 +256,13 @@ class _MessageBubble extends StatelessWidget {
           ? _userContent(context, theme)
           : message.text.isEmpty
               ? const SoliplexShimmer(lineFractions: [1, 1, 0.55])
-              : FlutterMarkdownPlusRenderer(
-                  data: message.text,
-                  selectable: false,
-                  citationNumbers: citationNumbers,
-                  isStreaming: isStreaming,
+              : A2uiInlineSurfaces(
+                  child: FlutterMarkdownPlusRenderer(
+                    data: message.text,
+                    selectable: false,
+                    citationNumbers: citationNumbers,
+                    isStreaming: isStreaming,
+                  ),
                 ),
     );
   }
@@ -724,5 +729,22 @@ class _AttachmentTile extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// Copies a message as a reader expects: each surface it places becomes the
+/// JSON of its A2UI messages, or nothing outside an A2UI scope.
+class _ReplyCopyButton extends StatelessWidget {
+  const _ReplyCopyButton({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final store = A2uiScope.maybeOf(context)?.store;
+    if (store == null) {
+      return CopyButton(text: replaceA2uiFences(text, (_) => ''));
+    }
+    return Watch((context) => CopyButton(text: store.copyableText(text)));
   }
 }

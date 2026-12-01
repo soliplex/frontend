@@ -9,7 +9,8 @@ import '../execution/timeline_entry.dart';
 import 'a2ui_scope.dart';
 
 /// The A2UI surfaces a run showed, drawn under the reply its band belongs to,
-/// in the order the run showed them.
+/// in the order the run showed them. A surface a reply places with an `a2ui`
+/// fence is drawn there instead.
 ///
 /// Feeds the scope's store every surface activity the band's [tracker]
 /// mirrors, live or replayed. The store keeps a surface it already holds as
@@ -71,9 +72,12 @@ class _A2uiSurfaceSlotState extends State<A2uiSurfaceSlot> {
       final ids = _surfaceIds(
         widget.tracker.timeline.value,
         widget.tracker.activities.value,
-      );
+      ).where((id) {
+        final surfaceId = scope.store.surfaceIdOf(id);
+        return surfaceId == null || !scope.placedSurfaceIds.contains(surfaceId);
+      }).toList();
       if (ids.isEmpty) return const SizedBox.shrink();
-      final enabled = scope.enabled.value;
+      final enabled = scope.enabled.value && !A2uiReadOnly.of(context);
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

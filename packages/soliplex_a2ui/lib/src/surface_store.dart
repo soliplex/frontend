@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 // `a2ui_core` re-exports `preact_signals`, whose `Signal` and `signal` would
 // clash with the app's `signals_flutter`.
@@ -53,8 +54,10 @@ class A2uiSurfaceStore {
   final Logger _logger;
   late final MessageProcessor<ComponentImplementation> _processor;
 
-  /// The surface id each activity created.
-  final Map<String, String> _surfaceIds = {};
+  /// The surface id each activity created. Read with `peek` inside the
+  /// store: [apply] runs inside its callers' effects, which must not come to
+  /// depend on what they write.
+  final Signal<Map<String, String>> _surfaceIds = signal(const {});
 
   /// The A2UI messages each surface was last built from.
   final Map<String, List<Object?>> _applied = {};
@@ -75,6 +78,31 @@ class A2uiSurfaceStore {
     String messageId,
   ) =>
       _signalFor(messageId);
+
+  /// The id of the activity that showed the surface whose A2UI id is
+  /// [surfaceId], or null while none has. Read inside a signal effect or a
+  /// `Watch`, it updates when that changes.
+  String? messageIdOfSurface(String surfaceId) => _surfaceIds.value.entries
+      .firstWhereOrNull((entry) => entry.value == surfaceId)
+      ?.key;
+
+  /// The A2UI id of the surface the activity [messageId] showed, or null
+  /// while it has none. Read inside a signal effect or a `Watch`, it updates
+  /// when that changes.
+  String? surfaceIdOf(String messageId) => _surfaceIds.value[messageId];
+
+  /// [markdown], a reply, as a reader copies it: each surface it places
+  /// becomes a JSON code block of the A2UI messages that built it, so a
+  /// copy keeps the surface in a form another A2UI renderer can draw. A
+  /// fence naming a surface the store does not hold is left out. Read
+  /// inside a signal effect or a `Watch`, it updates as surfaces arrive.
+  String copyableText(String markdown) => replaceA2uiFences(markdown, (id) {
+        final messageId = messageIdOfSurface(id);
+        final operations = messageId == null ? null : _applied[messageId];
+        if (operations == null) return '';
+        final json = const JsonEncoder.withIndent('  ').convert(operations);
+        return '```json\n$json\n```';
+      });
 
   /// Builds the surface of the activity [messageId] from its [content].
   ///
@@ -137,7 +165,7 @@ class A2uiSurfaceStore {
     }
     final model = _processor.model.getSurface(surfaceId);
     if (model == null) return;
-    _surfaceIds[messageId] = surfaceId;
+    _surfaceIds.value = {..._surfaceIds.peek(), messageId: surfaceId};
     _applied[messageId] = operations;
     _signalFor(messageId).value = model;
   }
@@ -160,13 +188,16 @@ class A2uiSurfaceStore {
 
   void _remove(String messageId) {
     _applied.remove(messageId);
-    final surfaceId = _surfaceIds.remove(messageId);
+    final surfaceId = _surfaceIds.peek()[messageId];
     if (surfaceId == null) return;
+    _surfaceIds.value = {..._surfaceIds.peek()}..remove(messageId);
     _surfaces[messageId]?.value = null;
     _processor.model.deleteSurface(surfaceId);
   }
 
-  String? _messageIdOf(String surfaceId) => _surfaceIds.entries
+  String? _messageIdOf(String surfaceId) => _surfaceIds
+      .peek()
+      .entries
       .firstWhereOrNull((entry) => entry.value == surfaceId)
       ?.key;
 
