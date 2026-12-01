@@ -52,6 +52,12 @@ component's builder only when the theme cannot style it. A replacement takes
 over that component's binding, write-back and validation, which
 `a2ui_flutter` keeps in step with the protocol.
 
+The one change wraps the inputs (text field, choice picker, date input,
+checkbox, slider): each hides its failing checks until the user has touched
+it, by filling it in or by leaving it, so a new form does not open with every
+required field in error. The checks still run, so a button they guard stays
+disabled.
+
 ## Dependencies
 
 `a2ui_flutter` and `a2ui_core` are pinned exactly, and only this package
