@@ -27,7 +27,7 @@ const DARK_TOKENS = [
   ["tertiaryContainer","#2A2A2A"],["onTertiaryContainer","#D1D5DB"],
   ["accent","#2A2A2A"],["onAccent","#FFFFFF"],
   ["muted","#444444"],["mutedForeground","#AAAAAA"],
-  ["destructive","#D4183D"],["onDestructive","#FFFFFF"],
+  ["destructive","#F87171"],["onDestructive","#1F1F1F"],
   ["errorContainer","#3D1A1A"],["onErrorContainer","#FCA5A5"],
   ["border","#2A2A2A"],["outline","#555555"],["outlineVariant","#3A3A3A"],
   ["inputBackground","#333333"],["hintText","#A3A3A3"],

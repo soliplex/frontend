@@ -82,8 +82,8 @@
   --sp-on-accent:                   #FFFFFF;
   --sp-muted:                       #444444;
   --sp-muted-foreground:            #AAAAAA;
-  --sp-destructive:                 #D4183D;
-  --sp-on-destructive:              #FFFFFF;
+  --sp-destructive:                 #F87171;
+  --sp-on-destructive:              #1F1F1F;
   --sp-error-container:             #3D1A1A;
   --sp-on-error-container:          #FCA5A5;
   --sp-success-container:           #1A3D1A;
@@ -128,8 +128,8 @@
     --sp-on-accent:                   #FFFFFF;
     --sp-muted:                       #444444;
     --sp-muted-foreground:            #AAAAAA;
-    --sp-destructive:                 #D4183D;
-    --sp-on-destructive:              #FFFFFF;
+    --sp-destructive:                 #F87171;
+    --sp-on-destructive:              #1F1F1F;
     --sp-error-container:             #3D1A1A;
     --sp-on-error-container:          #FCA5A5;
     --sp-success-container:           #1A3D1A;

@@ -84,8 +84,8 @@ These files describe an **existing, shipped design system**. They are not protot
 | onAccent                    | `#FFFFFF`            |
 | muted                       | `#444444`            |
 | mutedForeground             | `#AAAAAA`            |
-| destructive                 | `#D4183D`            |
-| onDestructive               | `#FFFFFF`            |
+| destructive                 | `#F87171`            |
+| onDestructive               | `#1F1F1F`            |
 | errorContainer              | `#3D1A1A`            |
 | onErrorContainer            | `#FCA5A5`            |
 | successContainer            | `#1A3D1A`            |
