@@ -21,6 +21,13 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 
 ### Changed
 
+- The PDF viewer shows that a PDF is opening until it is ready to read,
+  including while a linked PDF downloads, rather than a blank pane.
+
+## [0.121.0+111] - 2026-12-01
+
+### Changed
+
 - The client speaks AG-UI protocol 1.0, through the `ag_ui` 1.0 SDK, and
   declares it on every run's input. It still works with a backend on
   protocol 0.x. A tool result may arrive as a list of parts, and the thread
@@ -36,8 +43,19 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 - The retired `THINKING_*` events are skipped rather than decoded. A thread
   an older backend stored with them replays without them, as before, since
   their reasoning was never shown, and logs one warning per run.
-- The PDF viewer shows that a PDF is opening until it is ready to read,
-  including while a linked PDF downloads, rather than a blank pane.
+- A run whose model reasons logs one warning that the reasoning's encrypted
+  value is dropped. The client does not send reasoning back to the backend,
+  so the value has no message to travel with.
+- **Breaking:** **Library consumers:** `soliplex_client` re-exports the
+  `ag_ui` 1.0 SDK, pinned to a commit of `github.com/soliplex/ag-ui` until it
+  is published. Its `ThinkingStartEvent`, `ThinkingEndEvent`, the
+  `ThinkingTextMessage*Event` classes, `ThinkingContentEvent` and
+  `BinaryInputContent` are gone; `ToolMessage.content` and
+  `ToolCallResultEvent.content` may be a list of parts (`messageContent`);
+  `TextMessageStartEvent.role` is nullable; and `ActivitySnapshotEvent.content`
+  is a `Map<String, dynamic>`. AG-UI's new `TextPart`, `ImagePart` and
+  `FileSource` are exported as `AguiTextPart`, `AguiImagePart` and
+  `AguiFileSource`.
 
 ## [0.120.0+110] - 2026-11-24
 
