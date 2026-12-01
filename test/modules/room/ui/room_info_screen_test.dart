@@ -279,7 +279,7 @@ void main() {
 
       testWidgets("the PDF viewer offers the upload's download",
           (tester) async {
-        final views = FakePdfDocumentViews();
+        final views = FakePdfDocumentViews(readyOnBuild: true);
         final api = FakeSoliplexApi()
           ..nextRoomUploads = [
             FileUpload(

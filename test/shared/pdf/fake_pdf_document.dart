@@ -12,6 +12,9 @@ class FakePdfDocument implements PdfDocumentController {
   /// What [takeSelection] gives next.
   PdfSelectionResult? selection;
 
+  /// Every passage [showPassage] was asked to mark, in order.
+  final passages = <PdfPassage?>[];
+
   @override
   ReadonlySignal<PdfViewStatus> get status => statusSignal;
 
@@ -37,6 +40,9 @@ class FakePdfDocument implements PdfDocumentController {
   Future<void> previousMatch() async => calls.add('previousMatch');
 
   @override
+  Future<void> showPassage(PdfPassage? passage) async => passages.add(passage);
+
+  @override
   Future<PdfSelectionResult?> takeSelection() async {
     calls.add('takeSelection');
     final taken = selection;
@@ -49,16 +55,72 @@ class FakePdfDocument implements PdfDocumentController {
 /// reads [requests] and drives them by calling [PdfDocumentViewRequest]'s
 /// callbacks, or [ready] to open the last one.
 class FakePdfDocumentViews {
+  /// With [readyOnBuild], each view opens its document after its first
+  /// frame, once, as pdfrx does once it has laid one out; otherwise a test
+  /// opens it with [ready].
+  FakePdfDocumentViews({this.readyOnBuild = false});
+
+  final bool readyOnBuild;
   final requests = <PdfDocumentViewRequest>[];
   final document = FakePdfDocument();
 
   PdfDocumentViewRequest get last => requests.last;
 
+  /// The view the latest request is shown in, while it is mounted.
+  _FakeViewState? _current;
+
   Widget call(PdfDocumentViewRequest request) {
     requests.add(request);
-    return const SizedBox.expand(key: ValueKey('fake-pdf-document'));
+    return _FakeView(views: this, request: request);
   }
 
-  /// Opens the last requested document with [document].
-  void ready() => last.onReady(document);
+  /// Opens the last requested document with [document] — unless
+  /// [readyOnBuild] has opened it already.
+  void ready() {
+    if (readyOnBuild && (_current?.opened ?? false)) return;
+    last.onReady(document);
+  }
+}
+
+class _FakeView extends StatefulWidget {
+  const _FakeView({required this.views, required this.request});
+
+  final FakePdfDocumentViews views;
+  final PdfDocumentViewRequest request;
+
+  @override
+  State<_FakeView> createState() => _FakeViewState();
+}
+
+class _FakeViewState extends State<_FakeView> {
+  var opened = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.views._current = this;
+    if (widget.views.readyOnBuild) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || opened) return;
+        opened = true;
+        widget.request.onReady(widget.views.document);
+      });
+    }
+  }
+
+  @override
+  void didUpdateWidget(_FakeView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    widget.views._current = this;
+  }
+
+  @override
+  void dispose() {
+    if (identical(widget.views._current, this)) widget.views._current = null;
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      const SizedBox.expand(key: ValueKey('fake-pdf-document'));
 }

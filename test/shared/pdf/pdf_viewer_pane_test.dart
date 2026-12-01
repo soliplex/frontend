@@ -69,6 +69,8 @@ void main() {
     WidgetTester tester,
     PdfViewerSource source, {
     int initialPage = 1,
+    PdfPassage? passage,
+    Widget? banner,
     bool canAsk = true,
     bool canDownload = true,
   }) =>
@@ -79,6 +81,8 @@ void main() {
             body: PdfViewerPane(
               source: source,
               initialPage: initialPage,
+              passage: passage,
+              banner: banner,
               documentViewFactory: views.call,
               onClose: () {},
               onAskAbout: canAsk ? asked.add : null,
@@ -126,8 +130,41 @@ void main() {
 
       pending.complete(_pdf);
       await tester.pump();
-      expect(find.text('Opening report.pdf…'), findsNothing);
       expect(views.requests, hasLength(1));
+    });
+
+    testWidgets('keeps showing that it is opening until the document is ready',
+        (tester) async {
+      await pump(tester, bytesSource());
+      await tester.pump();
+
+      expect(views.requests, hasLength(1));
+      expect(find.text('Opening report.pdf…'), findsOneWidget);
+
+      views.ready();
+      await tester.pump();
+      expect(find.text('Opening report.pdf…'), findsNothing);
+    });
+
+    testWidgets('shows that a link is opening while the viewer downloads it',
+        (tester) async {
+      await pump(tester, linkSource);
+
+      expect(find.text('Opening paper.pdf…'), findsOneWidget);
+
+      views.ready();
+      await tester.pump();
+      expect(find.text('Opening paper.pdf…'), findsNothing);
+    });
+
+    testWidgets('replaces the opening message when the viewer fails',
+        (tester) async {
+      await pump(tester, bytesSource());
+      await tester.pump();
+
+      views.last.onLoadFailed(Exception('bad'), null);
+      await tester.pump();
+      expect(find.text('Opening report.pdf…'), findsNothing);
     });
 
     testWidgets('loads a link without fetching anything itself',
@@ -449,10 +486,14 @@ void main() {
           (tester) async {
         await pump(tester, bytesSource());
         await tester.pump();
+        // The opening spinner turns behind the dialog, so this pumps past
+        // the dialog's transitions rather than settle.
         unawaited(Future.value(views.last.passwordProvider()));
-        await tester.pumpAndSettle();
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
         await tester.tap(find.text('Cancel'));
-        await tester.pumpAndSettle();
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
         views.last.onLoadFailed(Exception('password'), null);
         await tester.pump();
         downloadState.value = DownloadFailed(reason);
@@ -717,17 +758,24 @@ void main() {
   });
 
   group('passwords', () {
+    // The opening spinner turns behind the dialog until the document is
+    // ready, so these pump past the dialog's transition rather than settle.
+    Future<void> settle(WidgetTester tester) async {
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+    }
+
     testWidgets('asks for a password and hands it to the document',
         (tester) async {
       await pump(tester, bytesSource());
       await tester.pump();
 
       final answer = views.last.passwordProvider();
-      await tester.pumpAndSettle();
+      await settle(tester);
       expect(find.text('Password required'), findsOneWidget);
       await tester.enterText(find.byType(TextField), 'hunter2');
       await tester.tap(find.text('Open'));
-      await tester.pumpAndSettle();
+      await settle(tester);
 
       expect(await answer, 'hunter2');
     });
@@ -737,11 +785,11 @@ void main() {
       await tester.pump();
 
       unawaited(Future.value(views.last.passwordProvider()));
-      await tester.pumpAndSettle();
+      await settle(tester);
       await tester.tap(find.text('Open'));
-      await tester.pumpAndSettle();
+      await settle(tester);
       unawaited(Future.value(views.last.passwordProvider()));
-      await tester.pumpAndSettle();
+      await settle(tester);
 
       expect(find.text('Incorrect password'), findsOneWidget);
     });
@@ -752,9 +800,9 @@ void main() {
 
       for (var i = 0; i < 3; i++) {
         unawaited(Future.value(views.last.passwordProvider()));
-        await tester.pumpAndSettle();
+        await settle(tester);
         await tester.tap(find.text('Open'));
-        await tester.pumpAndSettle();
+        await settle(tester);
       }
       expect(await views.last.passwordProvider(), isNull);
       expect(find.text('Password required'), findsNothing);
@@ -766,9 +814,9 @@ void main() {
       await tester.pump();
 
       unawaited(Future.value(views.last.passwordProvider()));
-      await tester.pumpAndSettle();
+      await settle(tester);
       await tester.tap(find.text('Cancel'));
-      await tester.pumpAndSettle();
+      await settle(tester);
       views.last.onLoadFailed(Exception('password'), null);
       await tester.pump();
 
@@ -907,6 +955,7 @@ void main() {
       await tester.pumpAndSettle();
 
       await pump(tester, linkSource, canDownload: false);
+      views.ready();
       await tester.tap(find.byTooltip('More'));
       await tester.pumpAndSettle();
       expect(find.text('Download'), findsNothing);
@@ -932,6 +981,75 @@ void main() {
       await tester.pump();
       expect(fetches, 2);
       expect(views.last.sourceName, 'room-upload:r/other.pdf');
+    });
+  });
+
+  group('passages', () {
+    const first = PdfPassage(
+      anchor: [
+        PdfPassageBox(page: 2, left: 10, top: 700, right: 300, bottom: 650),
+      ],
+    );
+    const second = PdfPassage(
+      anchor: [
+        PdfPassageBox(page: 3, left: 10, top: 500, right: 300, bottom: 450),
+      ],
+      context: [
+        PdfPassageBox(page: 3, left: 10, top: 600, right: 300, bottom: 510),
+      ],
+    );
+
+    testWidgets('marks the passage once the document is open', (tester) async {
+      await pump(tester, bytesSource(), passage: first);
+      await tester.pump();
+      expect(views.document.passages, isEmpty, reason: 'not open yet');
+
+      views.ready();
+      await tester.pump();
+      expect(views.document.passages, [first]);
+    });
+
+    testWidgets('another passage in the same document moves to it',
+        (tester) async {
+      await pump(tester, bytesSource(), passage: first);
+      await tester.pump();
+      views.ready();
+      await tester.pump();
+
+      await pump(tester, bytesSource(), passage: second);
+      await pump(tester, bytesSource(), passage: second);
+      await pump(tester, bytesSource());
+
+      expect(views.document.passages, [first, second, null]);
+      expect(fetches, 1, reason: 'not fetched again');
+    });
+
+    testWidgets('shows the banner under the header', (tester) async {
+      await pump(
+        tester,
+        bytesSource(),
+        banner: const Text('Citation 1 of 2'),
+      );
+      expect(find.text('Citation 1 of 2'), findsOneWidget);
+    });
+
+    test('a passage starts on its anchor, else its context', () {
+      expect(first.firstPage, 2);
+      expect(
+        const PdfPassage(anchor: [], context: [
+          PdfPassageBox(page: 5, left: 0, top: 1, right: 1, bottom: 0),
+        ]).firstPage,
+        5,
+      );
+      expect(const PdfPassage(anchor: []).firstPage, isNull);
+      expect(second, isNot(first));
+      expect(
+        second.hashCode,
+        PdfPassage(
+          anchor: [...second.anchor],
+          context: [...second.context],
+        ).hashCode,
+      );
     });
   });
 }
