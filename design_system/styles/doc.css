@@ -54,8 +54,8 @@
   --sp-d-onAccent: #FFFFFF;
   --sp-d-muted: #444444;
   --sp-d-mutedForeground: #AAAAAA;
-  --sp-d-destructive: #D4183D;
-  --sp-d-onDestructive: #FFFFFF;
+  --sp-d-destructive: #F87171;
+  --sp-d-onDestructive: #1F1F1F;
   --sp-d-errorContainer: #3D1A1A;
   --sp-d-onErrorContainer: #FCA5A5;
   --sp-d-border: #2A2A2A;
@@ -465,6 +465,7 @@ main.doc-main {
   --c-surface-low: var(--sp-l-surfaceContainerLow);
   --c-surface-high: var(--sp-l-surfaceContainerHigh);
   --c-destructive: var(--sp-l-destructive);
+  --c-on-destructive: var(--sp-l-onDestructive);
   --c-error-container: var(--sp-l-errorContainer);
   --c-on-error-container: var(--sp-l-onErrorContainer);
   --c-link: var(--sp-l-link);
@@ -486,6 +487,7 @@ main.doc-main {
   --c-surface-low: var(--sp-d-surfaceContainerLow);
   --c-surface-high: var(--sp-d-surfaceContainerHigh);
   --c-destructive: var(--sp-d-destructive);
+  --c-on-destructive: var(--sp-d-onDestructive);
   --c-error-container: var(--sp-d-errorContainer);
   --c-on-error-container: var(--sp-d-onErrorContainer);
   --c-link: var(--sp-d-link);
@@ -531,7 +533,7 @@ main.doc-main {
 .m-btn-outlined:hover { background: var(--c-input-bg); }
 .m-btn-text { background: transparent; color: var(--c-fg); border-color: transparent; padding: 8px 12px; }
 .m-btn-text:hover { background: var(--c-input-bg); }
-.m-btn-destructive { background: var(--c-destructive); color: #fff; border-color: var(--c-destructive); }
+.m-btn-destructive { background: var(--c-destructive); color: var(--c-on-destructive); border-color: var(--c-destructive); }
 .m-icon-btn {
   width: 40px; height: 40px; padding: 0;
   display: inline-flex; align-items: center; justify-content: center;
@@ -1028,7 +1030,7 @@ button:focus-visible, input:focus-visible {
   border-color: color-mix(in oklab, var(--c-destructive), transparent 40%);
 }
 .m-quiz-choice.wrong .m-quiz-letter {
-  background: var(--c-destructive); color: #fff; border-color: var(--c-destructive);
+  background: var(--c-destructive); color: var(--c-on-destructive); border-color: var(--c-destructive);
 }
 .m-quiz-mark {
   width: 22px; height: 22px;
@@ -1038,7 +1040,7 @@ button:focus-visible, input:focus-visible {
   font-size: 13px;
 }
 .m-quiz-mark.ok { background: #16a34a; color: #fff; }
-.m-quiz-mark.no { background: var(--c-destructive); color: #fff; }
+.m-quiz-mark.no { background: var(--c-destructive); color: var(--c-on-destructive); }
 .m-quiz-explain {
   padding: 14px 16px;
   background: var(--c-surface-low);
