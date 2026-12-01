@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
+import 'package:soliplex_a2ui/soliplex_a2ui.dart' show a2uiFenceLanguage;
+
+import '../a2ui/a2ui_inline_surface.dart';
+import '../a2ui/a2ui_scope.dart';
 
 import '../content_viewer/content_kind.dart';
 import '../content_viewer/content_viewer.dart';
@@ -81,6 +85,16 @@ class _Fence extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (language == a2uiFenceLanguage && A2uiInlineSurfaces.allowed(context)) {
+      final scope = A2uiScope.maybeOf(context);
+      if (scope != null) {
+        return A2uiInlineSurface(
+          scope: scope,
+          surfaceId: content.trim(),
+          isStreaming: FenceStreaming.of(context),
+        );
+      }
+    }
     return ContentViewer(
       language: language,
       content: content,

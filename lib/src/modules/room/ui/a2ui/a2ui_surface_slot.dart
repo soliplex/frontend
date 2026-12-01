@@ -12,6 +12,7 @@ import 'a2ui_scope.dart';
 /// under the reply, under the assistant's name when the run ended without
 /// one, or below the run's progress while it has none yet, in the order of
 /// the band's timeline.
+/// A surface a reply places with an `a2ui` fence is drawn there instead.
 ///
 /// Feeds the scope's store every surface activity the band's [tracker]
 /// mirrors, live or replayed. The store keeps a surface it already holds as
@@ -79,9 +80,12 @@ class _A2uiSurfaceSlotState extends State<A2uiSurfaceSlot> {
       final ids = a2uiSurfaceIds(
         widget.tracker.timeline.value,
         widget.tracker.activities.value,
-      );
+      ).where((id) {
+        final surfaceId = scope.store.surfaceIdOf(id);
+        return surfaceId == null || !scope.placedSurfaceIds.contains(surfaceId);
+      }).toList();
       if (ids.isEmpty) return const SizedBox.shrink();
-      final enabled = scope.enabled.value;
+      final enabled = scope.enabled.value && !A2uiReadOnly.of(context);
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -97,17 +101,7 @@ class _A2uiSurfaceSlotState extends State<A2uiSurfaceSlot> {
                     messageId: id,
                     enabled: enabled,
                   ),
-                  if (scope.store.isIncomplete(id).value)
-                    scope.store.surface(id).value == null
-                        ? const _SurfaceNote(
-                            'Part of this answer could not be shown',
-                          )
-                        : const _SurfaceNote(
-                            'This could not be shown in full, so it takes '
-                            'no input',
-                          )
-                  else if (scope.store.isActionUnsent(id).value)
-                    const _SurfaceNote('This button could not send its action'),
+                  A2uiSurfaceNotes(store: scope.store, messageId: id),
                 ],
               ),
             ),
@@ -139,6 +133,35 @@ List<String> a2uiSurfaceIds(
 
 /// A line under a surface, or in its place when none was built, saying why
 /// it does not do what the user expects.
+/// What went wrong with the surface of the activity [messageId], under it:
+/// it could not be shown in full, or its last button press sent nothing.
+/// Empty when nothing did.
+class A2uiSurfaceNotes extends StatelessWidget {
+  const A2uiSurfaceNotes({
+    required this.store,
+    required this.messageId,
+    super.key,
+  });
+
+  final A2uiSurfaceStore store;
+  final String messageId;
+
+  @override
+  Widget build(BuildContext context) => Watch((context) {
+        if (store.isIncomplete(messageId).value) {
+          return store.surface(messageId).value == null
+              ? const _SurfaceNote('Part of this answer could not be shown')
+              : const _SurfaceNote(
+                  'This could not be shown in full, so it takes no input',
+                );
+        }
+        if (store.isActionUnsent(messageId).value) {
+          return const _SurfaceNote('This button could not send its action');
+        }
+        return const SizedBox.shrink();
+      });
+}
+
 class _SurfaceNote extends StatelessWidget {
   const _SurfaceNote(this.text);
 

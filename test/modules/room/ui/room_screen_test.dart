@@ -6663,7 +6663,9 @@ void main() {
         ));
       await stream.events.close();
       await tester.pumpAndSettle();
-      expect(formEnabled(), isTrue, reason: 'the turn it started has ended');
+      // The action is now the latest user turn, so the form stays read-only
+      // after the turn it started ends.
+      expect(formEnabled(), isFalse, reason: 'the user has moved past it');
       expect(find.byType(SendErrorBanner), findsNothing);
 
       final sent = stream.inputs.single.forwardedProps as Map<String, dynamic>;
