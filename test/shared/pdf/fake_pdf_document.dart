@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:soliplex_frontend/src/shared/pdf/pdf_document_view.dart';
+import 'package:soliplex_frontend/src/shared/pdf/pdf_toc.dart';
 
 /// Stands in for pdfrx: records what the viewer asks of the document, and
 /// lets a test set what the document reports.
@@ -72,6 +73,18 @@ class FakePdfDocument implements PdfDocumentController {
     onlyPages.add(pages);
     report(statusSignal.value.copyWith(onlyPages: () => pages));
   }
+
+  /// What [loadOutline] gives.
+  List<PdfTocEntry> outline = const [];
+
+  /// Every entry [goToEntry] was asked to go to, in order.
+  final entries = <PdfTocEntry>[];
+
+  @override
+  Future<List<PdfTocEntry>> loadOutline() async => outline;
+
+  @override
+  Future<void> goToEntry(PdfTocEntry entry) async => entries.add(entry);
 
   @override
   Future<PdfSelectionResult?> takeSelection() async {

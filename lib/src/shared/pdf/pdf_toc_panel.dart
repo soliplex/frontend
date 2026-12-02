@@ -1,0 +1,266 @@
+import 'package:flutter/material.dart';
+import 'package:signals_flutter/signals_flutter.dart';
+import 'package:soliplex_design/soliplex_design.dart';
+
+import 'pdf_document_view.dart';
+import 'pdf_toc.dart';
+
+/// A document's table of contents as a collapsible tree: tapping a heading
+/// goes to it, and the heading the reader is in is marked.
+///
+/// Shown beside the document where the pane is wide, and in a sheet where
+/// it is not; the pane decides which.
+class PdfTocPanel extends StatefulWidget {
+  const PdfTocPanel({
+    super.key,
+    required this.toc,
+    required this.status,
+    required this.onSelect,
+    this.onClose,
+  });
+
+  final PdfToc toc;
+
+  /// The open document's status, for the page in view.
+  final ReadonlySignal<PdfViewStatus> status;
+  final void Function(PdfTocEntry entry) onSelect;
+
+  /// Closes the panel; null shows no close button, as in a sheet, which
+  /// closes on its own.
+  final VoidCallback? onClose;
+
+  @override
+  State<PdfTocPanel> createState() => _PdfTocPanelState();
+}
+
+class _PdfTocPanelState extends State<PdfTocPanel> {
+  /// The entries showing their children. Held by identity: two headings
+  /// may share a title and a page.
+  final _expanded = Set<PdfTocEntry>.identity();
+  final _currentKey = GlobalKey(debugLabel: 'current ToC entry');
+
+  @override
+  void initState() {
+    super.initState();
+    _expandInitially();
+  }
+
+  @override
+  void didUpdateWidget(PdfTocPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.toc != widget.toc) {
+      _expanded.clear();
+      _expandInitially();
+    }
+  }
+
+  /// Top-level headings open, and every heading above the one the reader is
+  /// in, which is then scrolled to.
+  void _expandInitially() {
+    _expanded.addAll(widget.toc.entries.where((e) => e.children.isNotEmpty));
+    final page = widget.status.value.pageNumber;
+    if (page != null) {
+      final path = currentTocPath(widget.toc.entries, page);
+      if (path.isNotEmpty) _expanded.addAll(path.sublist(0, path.length - 1));
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final current = _currentKey.currentContext;
+      if (mounted && current != null && current.mounted) {
+        Scrollable.ensureVisible(current, alignment: 0.3);
+      }
+    });
+  }
+
+  void _toggle(PdfTocEntry entry) => setState(() {
+        if (!_expanded.remove(entry)) _expanded.add(entry);
+      });
+
+  /// The rows showing: every entry whose parents are all open.
+  List<({PdfTocEntry entry, int depth})> _rows() {
+    final rows = <({PdfTocEntry entry, int depth})>[];
+    void visit(List<PdfTocEntry> entries, int depth) {
+      for (final entry in entries) {
+        rows.add((entry: entry, depth: depth));
+        if (_expanded.contains(entry)) visit(entry.children, depth + 1);
+      }
+    }
+
+    visit(widget.toc.entries, 0);
+    return rows;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final muted = theme.textTheme.bodySmall?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
+    final onClose = widget.onClose;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: EdgeInsets.fromLTRB(
+            SoliplexSpacing.s4,
+            onClose == null ? 0 : SoliplexSpacing.s2,
+            SoliplexSpacing.s1,
+            SoliplexSpacing.s2,
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('Contents', style: theme.textTheme.titleSmall),
+                    if (widget.toc.source == PdfTocSource.inferred)
+                      Text('Headings detected automatically', style: muted),
+                  ],
+                ),
+              ),
+              if (onClose != null)
+                IconButton(
+                  tooltip: 'Close contents',
+                  icon: const Icon(Icons.close),
+                  onPressed: onClose,
+                ),
+            ],
+          ),
+        ),
+        const Divider(height: 1),
+        Expanded(
+          child: Watch((context) {
+            final page = widget.status.value.pageNumber;
+            final current = page == null
+                ? null
+                : currentTocPath(widget.toc.entries, page).lastOrNull;
+            return SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(vertical: SoliplexSpacing.s2),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final (:entry, :depth) in _rows())
+                    _EntryRow(
+                      key: identical(entry, current) ? _currentKey : null,
+                      entry: entry,
+                      depth: depth,
+                      current: identical(entry, current),
+                      expanded: _expanded.contains(entry),
+                      onToggle: () => _toggle(entry),
+                      onTap: () => widget.onSelect(entry),
+                    ),
+                ],
+              ),
+            );
+          }),
+        ),
+      ],
+    );
+  }
+}
+
+class _EntryRow extends StatelessWidget {
+  const _EntryRow({
+    super.key,
+    required this.entry,
+    required this.depth,
+    required this.current,
+    required this.expanded,
+    required this.onToggle,
+    required this.onTap,
+  });
+
+  final PdfTocEntry entry;
+  final int depth;
+  final bool current;
+  final bool expanded;
+  final VoidCallback onToggle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final foreground = current ? scheme.onSecondaryContainer : scheme.onSurface;
+    final radius = BorderRadius.circular(context.radii.md);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: SoliplexSpacing.s2),
+      child: Material(
+        color: current ? scheme.secondaryContainer : Colors.transparent,
+        borderRadius: radius,
+        child: InkWell(
+          borderRadius: radius,
+          onTap: onTap,
+          child: Padding(
+            padding: EdgeInsetsDirectional.only(
+              start: SoliplexSpacing.s4 * depth,
+              end: SoliplexSpacing.s2,
+              top: SoliplexSpacing.s1,
+              bottom: SoliplexSpacing.s1,
+            ),
+            child: Row(
+              children: [
+                if (entry.children.isEmpty)
+                  const SizedBox(width: SoliplexSpacing.s6)
+                else
+                  InkResponse(
+                    onTap: onToggle,
+                    radius: SoliplexSpacing.s4,
+                    child: Semantics(
+                      button: true,
+                      label: expanded ? 'Collapse' : 'Expand',
+                      child: Padding(
+                        padding: const EdgeInsets.all(SoliplexSpacing.s1),
+                        child: Icon(
+                          expanded ? Icons.expand_more : Icons.chevron_right,
+                          size: SoliplexSpacing.s4,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ),
+                const SizedBox(width: SoliplexSpacing.s1),
+                Expanded(
+                  child: Text(
+                    entry.title,
+                    style:
+                        theme.textTheme.bodyMedium?.copyWith(color: foreground),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                const SizedBox(width: SoliplexSpacing.s2),
+                Text(
+                  '${entry.page}',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: current ? foreground : scheme.onSurfaceVariant,
+                  ),
+                  semanticsLabel: 'page ${entry.page}',
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The headings, outermost first, that the reader on [page] is in: the last
+/// heading, in reading order, that starts on or before it, and its parents.
+/// Empty before the first heading.
+@visibleForTesting
+List<PdfTocEntry> currentTocPath(List<PdfTocEntry> entries, int page) {
+  var path = <PdfTocEntry>[];
+  void visit(List<PdfTocEntry> level, List<PdfTocEntry> above) {
+    for (final entry in level) {
+      if (entry.page > page) continue;
+      path = [...above, entry];
+      visit(entry.children, path);
+    }
+  }
+
+  visit(entries, const []);
+  return path;
+}

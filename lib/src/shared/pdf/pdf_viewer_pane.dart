@@ -18,6 +18,8 @@ import '../selectable_content.dart';
 import 'pdf_document_view.dart';
 import 'pdf_password_dialog.dart';
 import 'pdf_source.dart';
+import 'pdf_toc.dart';
+import 'pdf_toc_panel.dart';
 
 final _logger = LogManager.instance.getLogger('soliplex_frontend.pdf_viewer');
 
@@ -107,6 +109,9 @@ class PdfViewerPane extends StatefulWidget {
 
   /// Narrower than this, the header's controls stop fitting.
   static const minWidth = 360.0;
+
+  /// The width of the table of contents beside the document.
+  static const contentsWidth = 280.0;
 
   final PdfViewerSource source;
   final PdfDocumentViewFactory documentViewFactory;
@@ -210,6 +215,19 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
   /// Stops watching the open document's status.
   void Function()? _stopWatching;
 
+  /// The document's table of contents, once read; null while it is read,
+  /// and when the document has none.
+  PdfToc? _toc;
+
+  /// Whether the table of contents shows beside the document, which it
+  /// does only where the pane is wide enough; narrower, it opens in a
+  /// sheet.
+  var _contentsOpen = false;
+
+  /// Whether the pane is wide enough for the contents beside the document,
+  /// as last laid out.
+  var _wide = false;
+
   /// False while [initState] runs, where the first load's opening phase is
   /// assigned rather than set: there is no build yet to schedule.
   var _initialized = false;
@@ -239,6 +257,8 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
       _blocks = null;
       _fetchingBlocks = null;
       _blocksFailed = false;
+      _toc = null;
+      _contentsOpen = false;
       unawaited(_load());
     } else {
       if (oldWidget.initialPage != widget.initialPage) {
@@ -319,6 +339,60 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
     if (passage != null) unawaited(document.showPassage(passage));
     final blocks = _blocks;
     if (blocks != null) document.showTextBlocks(blocks, framed: _showIndexed);
+    unawaited(_loadContents(document));
+  }
+
+  /// Reads the document's outline into its table of contents.
+  Future<void> _loadContents(PdfDocumentController document) async {
+    final List<PdfTocEntry> entries;
+    try {
+      entries = await document.loadOutline();
+    } on Exception catch (error, stackTrace) {
+      // PDFium's errors name a stage and an error code, nothing from the
+      // file.
+      _logger.warning(
+        'Reading the PDF outline failed',
+        error: error,
+        stackTrace: stackTrace,
+        attributes: {'source': widget.source.cacheKey},
+      );
+      return;
+    }
+    if (!mounted || !identical(_document, document) || entries.isEmpty) {
+      return;
+    }
+    setState(
+      () => _toc = PdfToc(source: PdfTocSource.outline, entries: entries),
+    );
+  }
+
+  void _toggleContents() {
+    final toc = _toc;
+    final document = _document;
+    if (toc == null || document == null) return;
+    if (_wide) {
+      setState(() => _contentsOpen = !_contentsOpen);
+      return;
+    }
+    unawaited(
+      showModalBottomSheet<void>(
+        context: context,
+        showDragHandle: true,
+        isScrollControlled: true,
+        useSafeArea: true,
+        builder: (sheetContext) => FractionallySizedBox(
+          heightFactor: 0.7,
+          child: PdfTocPanel(
+            toc: toc,
+            status: document.status,
+            onSelect: (entry) {
+              Navigator.of(sheetContext).pop();
+              unawaited(document.goToEntry(entry));
+            },
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -630,6 +704,8 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
             status: document?.status,
             searching: _searching,
             canSearch: document != null,
+            onContents: _toc == null ? null : _toggleContents,
+            contentsOpen: _contentsOpen && _wide,
             onSearch: _toggleSearch,
             viewOptions: document == null || _viewOptions(document).isEmpty
                 ? null
@@ -665,7 +741,45 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
             banner,
           ],
           const Divider(height: 1),
-          Expanded(child: _buildBody(context)),
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                _wide = constraints.maxWidth >= SoliplexBreakpoints.tablet;
+                final toc = _toc;
+                // Keyed, so the document keeps its place in the tree, and
+                // its state, as the contents open and close beside it.
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (toc != null &&
+                        document != null &&
+                        _contentsOpen &&
+                        _wide) ...[
+                      SizedBox(
+                        key: const ValueKey('pdf-contents'),
+                        width: PdfViewerPane.contentsWidth,
+                        child: PdfTocPanel(
+                          toc: toc,
+                          status: document.status,
+                          onSelect: (entry) =>
+                              unawaited(document.goToEntry(entry)),
+                          onClose: () => setState(() => _contentsOpen = false),
+                        ),
+                      ),
+                      const VerticalDivider(
+                        key: ValueKey('pdf-contents-divider'),
+                        width: 1,
+                      ),
+                    ],
+                    Expanded(
+                      key: const ValueKey('pdf-body'),
+                      child: _buildBody(context),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
         ],
       ),
     );
@@ -865,6 +979,8 @@ class _Header extends StatelessWidget {
     required this.searching,
     required this.canSearch,
     required this.onSearch,
+    required this.onContents,
+    required this.contentsOpen,
     required this.viewOptions,
     required this.onZoomIn,
     required this.onZoomOut,
@@ -878,6 +994,11 @@ class _Header extends StatelessWidget {
   final bool searching;
   final bool canSearch;
   final VoidCallback onSearch;
+
+  /// Opens or closes the table of contents; null — the document has none —
+  /// hides its button.
+  final VoidCallback? onContents;
+  final bool contentsOpen;
 
   /// The View menu's entries, read as it opens; null hides the menu.
   final List<_ViewOption> Function()? viewOptions;
@@ -909,11 +1030,22 @@ class _Header extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(
-            Icons.picture_as_pdf_outlined,
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-          const SizedBox(width: SoliplexSpacing.s2),
+          // The contents take the file icon's place, where a reader's
+          // outline button usually sits, so the header gains no width.
+          if (onContents case final toggle?)
+            IconButton(
+              tooltip: contentsOpen ? 'Close contents' : 'Contents',
+              isSelected: contentsOpen,
+              icon: const Icon(Icons.toc),
+              onPressed: toggle,
+            )
+          else ...[
+            Icon(
+              Icons.picture_as_pdf_outlined,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+            const SizedBox(width: SoliplexSpacing.s2),
+          ],
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,

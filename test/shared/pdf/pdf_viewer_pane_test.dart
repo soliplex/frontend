@@ -11,6 +11,7 @@ import 'package:soliplex_frontend/src/shared/download_feedback.dart';
 import 'package:soliplex_frontend/src/shared/notice_pill.dart';
 import 'package:soliplex_frontend/src/shared/pdf/pdf_document_view.dart';
 import 'package:soliplex_frontend/src/shared/pdf/pdf_source.dart';
+import 'package:soliplex_frontend/src/shared/pdf/pdf_toc.dart';
 import 'package:soliplex_frontend/src/shared/pdf/pdf_viewer_pane.dart';
 import 'package:soliplex_logging/soliplex_logging.dart';
 
@@ -1616,6 +1617,155 @@ void main() {
       expect(only.hashCode, const PdfViewStatus(onlyPages: {3, 1}).hashCode);
       expect(only, isNot(const PdfViewStatus()));
       expect(only.copyWith(pageNumber: 2).onlyPages, {1, 3});
+    });
+  });
+  group('contents', () {
+    const scope = PdfTocEntry(title: '1.1 Scope', page: 2, top: 640);
+    const intro = PdfTocEntry(
+      title: '1 Introduction',
+      page: 1,
+      children: [scope],
+    );
+    const method = PdfTocEntry(title: '2 Method', page: 4);
+
+    Future<void> open(WidgetTester tester, {Set<int>? citedPages}) async {
+      views.document.outline = const [intro, method];
+      await pump(tester, bytesSource(), citedPages: citedPages);
+      await tester.pump();
+      views.ready();
+      await tester.pump();
+    }
+
+    testWidgets('offers no Contents for a document without an outline',
+        (tester) async {
+      await pump(tester, bytesSource());
+      await tester.pump();
+      views.ready();
+      await tester.pump();
+
+      expect(find.byTooltip('Contents'), findsNothing);
+      expect(find.byIcon(Icons.picture_as_pdf_outlined), findsOneWidget);
+    });
+
+    testWidgets('opens beside the document on a wide pane', (tester) async {
+      await open(tester);
+
+      expect(find.byIcon(Icons.picture_as_pdf_outlined), findsNothing);
+      final view =
+          tester.element(find.byKey(const ValueKey('fake-pdf-document')));
+      await tester.tap(find.byTooltip('Contents'));
+      await tester.pump();
+
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(find.text('1 Introduction'), findsOneWidget);
+      expect(find.text('1.1 Scope'), findsOneWidget);
+      expect(find.text('2 Method'), findsOneWidget);
+      // The document kept its view: opening the contents built none anew.
+      expect(
+        tester.element(find.byKey(const ValueKey('fake-pdf-document'))),
+        same(view),
+      );
+
+      await tester.tap(find.text('2 Method'));
+      await tester.pump();
+      expect(views.document.entries, [method]);
+      // Still open beside the document, for the next jump.
+      expect(find.text('1 Introduction'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Close contents').first);
+      await tester.pump();
+      expect(find.text('1 Introduction'), findsNothing);
+    });
+
+    testWidgets('collapses and expands a heading', (tester) async {
+      await open(tester);
+      await tester.tap(find.byTooltip('Contents'));
+      await tester.pump();
+
+      await tester.tap(find.bySemanticsLabel('Collapse'));
+      await tester.pump();
+      expect(find.text('1.1 Scope'), findsNothing);
+
+      await tester.tap(find.bySemanticsLabel('Expand'));
+      await tester.pump();
+      expect(find.text('1.1 Scope'), findsOneWidget);
+    });
+
+    testWidgets('marks the heading the reader is in', (tester) async {
+      await open(tester);
+      await tester.tap(find.byTooltip('Contents'));
+      await tester.pump();
+
+      Color? fill(String title) => tester
+          .widget<Material>(
+            find
+                .ancestor(of: find.text(title), matching: find.byType(Material))
+                .first,
+          )
+          .color;
+      final current = Theme.of(
+        tester.element(find.text('2 Method')),
+      ).colorScheme.secondaryContainer;
+
+      expect(fill('1 Introduction'), current);
+      views.document.report(
+        const PdfViewStatus(pageNumber: 3, pageCount: 5),
+      );
+      await tester.pump();
+      expect(fill('1.1 Scope'), current);
+      expect(fill('1 Introduction'), isNot(current));
+    });
+
+    testWidgets('opens in a sheet on a narrow pane, which a jump closes',
+        (tester) async {
+      tester.view.physicalSize = const Size(480, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await open(tester);
+
+      await tester.tap(find.byTooltip('Contents'));
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsOneWidget);
+
+      await tester.tap(find.text('1.1 Scope'));
+      await tester.pumpAndSettle();
+      expect(views.document.entries, [scope]);
+      expect(find.byType(BottomSheet), findsNothing);
+    });
+
+    testWidgets('a jump off the cited pages turns Only cited pages off',
+        (tester) async {
+      await open(tester, citedPages: {1});
+      expect(views.document.status.value.onlyPages, {1});
+      await tester.tap(find.byTooltip('Contents'));
+      await tester.pump();
+
+      await tester.tap(find.text('2 Method'));
+      await tester.pump();
+      // The real document shows every page before going to a hidden one.
+      views.document.showOnlyPages(null);
+      await tester.pump();
+
+      await tester.tap(find.byTooltip('View'));
+      await tester.pumpAndSettle();
+      final item = tester.widget<CheckedPopupMenuItem<VoidCallback>>(
+        find.widgetWithText(
+            CheckedPopupMenuItem<VoidCallback>, 'Only cited pages'),
+      );
+      expect(item.checked, isFalse);
+    });
+
+    testWidgets("reads the next document's outline afresh", (tester) async {
+      await open(tester);
+      expect(find.byTooltip('Contents'), findsOneWidget);
+
+      views.document.outline = const [];
+      await pump(tester, bytesSource(key: 'thread-upload:r/t/other.pdf'));
+      await tester.pump();
+      views.ready();
+      await tester.pump();
+
+      expect(find.byTooltip('Contents'), findsNothing);
     });
   });
 }

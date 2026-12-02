@@ -34,6 +34,11 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   room info, opens a document indexed from a PDF in the viewer, with
   **Show indexed text** and the OCR text of its scanned pages. When the
   server serves no PDF of it, the viewer says none is available.
+- **Contents** in the PDF viewer, for a PDF with an outline (bookmarks):
+  its headings as a tree, beside the document on a wide pane and in a sheet
+  on a narrow one. Tapping a heading goes to it, and the heading being read
+  is marked. Going to one on a page *Only cited pages* hides shows every
+  page.
 
 ### Changed
 
