@@ -2,10 +2,12 @@ import 'package:flutter/foundation.dart';
 import 'package:soliplex_client/soliplex_client.dart'
     show ServedFile, SourceReference;
 
-/// A PDF the room can open, by where it lives.
+/// A PDF the room can open, by where it lives and how it is opened.
 ///
-/// Equal when they name the same file, so reopening one already open is
-/// recognised as such.
+/// Equal when they open the same file the same way, so reopening one already
+/// open is recognised as such. One file opened two ways — a listed document
+/// and a citation of it — is two targets: they differ in title, scope and
+/// viewer.
 @immutable
 sealed class PdfOpenTarget {
   const PdfOpenTarget();
@@ -13,7 +15,7 @@ sealed class PdfOpenTarget {
   /// The file name shown, and the name quotes are attributed to.
   String get title;
 
-  /// Identifies the file among the room's: kept to identifiers, since it
+  /// Identifies the target among the room's: kept to identifiers, since it
   /// reaches pdfrx's caches and the logs.
   String get key;
 
