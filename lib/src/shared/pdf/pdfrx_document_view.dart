@@ -12,6 +12,7 @@ import 'only_pages_layout.dart';
 import 'paper_highlight_painter.dart';
 import 'pdf_document_view.dart';
 import 'pdf_runtime.dart' if (dart.library.js_interop) 'pdf_runtime_web.dart';
+import 'pdf_toc.dart';
 import 'textless_pages.dart';
 
 /// The [PdfDocumentViewFactory] the app uses: pdfrx over PDFium.
@@ -132,13 +133,40 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     final matches = _searcher.matches;
     if (matches.isEmpty) return;
     final index = pick(_searcher.currentIndex, matches.length);
-    final only = _onlyPages;
-    if (only != null && !only.contains(matches[index].pageNumber)) {
-      showOnlyPages(null);
-      await SchedulerBinding.instance.endOfFrame;
-      if (!mounted) return;
-    }
+    if (!await _reveal(matches[index].pageNumber)) return;
     await _searcher.goToMatchOfIndex(index);
+  }
+
+  /// Shows every page when [page] is hidden, and waits for them to lay out;
+  /// false when the view went away meanwhile.
+  Future<bool> _reveal(int page) async {
+    final only = _onlyPages;
+    if (only == null || only.contains(page)) return true;
+    showOnlyPages(null);
+    await SchedulerBinding.instance.endOfFrame;
+    return mounted;
+  }
+
+  @override
+  Future<List<PdfTocEntry>> loadOutline() async {
+    if (!_viewer.isReady) return const [];
+    // Through useDocument, which keeps the document open while it reads.
+    final outline = await _viewer.useDocument((d) => d.loadOutline());
+    return tocEntriesFromOutline(outline ?? const []);
+  }
+
+  @override
+  Future<void> goToEntry(PdfTocEntry entry) async {
+    if (!await _reveal(entry.page)) return;
+    final top = entry.top;
+    if (top == null) {
+      await _viewer.goToPage(pageNumber: entry.page);
+    } else {
+      // XYZ with no left and no zoom keeps both, and puts [top] at the
+      // view's top edge, as a reader's outline does.
+      await _viewer
+          .goToDest(PdfDest(entry.page, PdfDestCommand.xyz, [null, top, null]));
+    }
   }
 
   @override
@@ -471,4 +499,34 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
       child: viewer,
     );
   }
+}
+
+/// [nodes] as table of contents entries. A node that leads nowhere — no
+/// destination, or no title — is left out, its children taking its place.
+@visibleForTesting
+List<PdfTocEntry> tocEntriesFromOutline(List<PdfOutlineNode> nodes) => [
+      for (final node in nodes)
+        ...switch ((node.dest, node.title.trim())) {
+          (final dest?, final title) when title.isNotEmpty => [
+              PdfTocEntry(
+                title: title,
+                page: dest.pageNumber,
+                top: _destTop(dest),
+                children: tocEntriesFromOutline(node.children),
+              ),
+            ],
+          _ => tocEntriesFromOutline(node.children),
+        },
+    ];
+
+/// The height on its page [dest] points at, where its command names one.
+double? _destTop(PdfDest dest) {
+  final params = dest.params;
+  return switch (dest.command) {
+    PdfDestCommand.xyz when params != null && params.length >= 2 => params[1],
+    PdfDestCommand.fitH ||
+    PdfDestCommand.fitBH when params != null && params.isNotEmpty =>
+      params[0],
+    _ => null,
+  };
 }

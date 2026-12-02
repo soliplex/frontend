@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart' show listEquals, setEquals;
 import 'package:flutter/widgets.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
+import 'pdf_toc.dart';
+
 /// What the open document is showing, for the pane around it to read.
 @immutable
 class PdfViewStatus {
@@ -220,6 +222,14 @@ abstract interface class PdfDocumentController {
   /// null shows every page. A search match on a hidden page shows every
   /// page again before going to it.
   void showOnlyPages(Set<int>? pages);
+
+  /// The document's outline — its bookmarks — as table of contents
+  /// entries; empty when it has none.
+  Future<List<PdfTocEntry>> loadOutline();
+
+  /// Brings [entry]'s heading to the top of the view, showing every page
+  /// first when its page is hidden.
+  Future<void> goToEntry(PdfTocEntry entry);
 }
 
 /// Everything a document view needs to open one document.
