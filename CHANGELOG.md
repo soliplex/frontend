@@ -24,6 +24,18 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   select, copy, or ask about. Text is recovered a paragraph at a time, so it
   is not selected by dragging across the page. This needs a server with the
   document text route.
+- **Interactive answers (A2UI):** a room's agent can show a card, a table or
+  a form under its reply, drawn in the app's own style. Pressing a button on
+  one sends what you entered back to the agent as your next turn, shown as a
+  chip naming what you did and the values sent. Surfaces stay in the thread
+  and come back when you reopen it. They take no input while a reply is
+  running. The backend's A2UI support (soliplex#1564) is needed.
+- `soliplex_a2ui`, a new workspace package that renders A2UI surfaces sent as
+  AG-UI activities; the only package that imports `a2ui_flutter`.
+- `soliplex_agent`: `AgentRuntime.spawn` takes `a2uiUserAction`, a turn
+  answering a user's action on a surface. `soliplex_client`: `TextMessage`
+  keeps a user message's AG-UI `name`, and `a2uiActionMessage` builds the
+  action message the backend stores.
 
 ### Changed
 

@@ -1,5 +1,6 @@
 import 'dart:async' show unawaited;
 
+import 'package:soliplex_a2ui/soliplex_a2ui.dart';
 import 'package:soliplex_agent/soliplex_agent.dart';
 import 'package:soliplex_logging/soliplex_logging.dart';
 
@@ -12,6 +13,7 @@ import 'execution_bands.dart';
 import 'execution_tracker.dart';
 import 'execution_tracker_extension.dart';
 import 'human_approval_extension.dart';
+import '../../shared/markdown/launch_markdown_link.dart';
 import '../../stores/run_registry.dart';
 import 'send_error.dart';
 import 'session_spawner.dart';
@@ -180,6 +182,24 @@ class ThreadViewState {
 
   final Signal<SendError?> _lastSendError = Signal<SendError?>(null);
   ReadonlySignal<SendError?> get lastSendError => _lastSendError;
+
+  /// The A2UI surfaces this thread's agent has shown, kept here rather than
+  /// in the tiles that draw them, so what the user typed into one survives
+  /// its tile scrolling away. Built and disposed with the view: a thread
+  /// opened again draws its surfaces afresh from their activities.
+  ///
+  /// An `openUrl` action opens its address as a link in an answer opens: both
+  /// are the agent's.
+  final A2uiSurfaceStore a2uiSurfaces = A2uiSurfaceStore(
+    catalog: soliplexA2uiCatalog(
+      openUrl: (uri) => launchMarkdownLink(uri.toString()),
+    ),
+  );
+
+  /// Whether a user action on an A2UI surface can start a turn now: when
+  /// [sendA2uiAction] would not turn it away.
+  late final ReadonlySignal<bool> acceptsA2uiActions =
+      computed(() => _sessionState.value == null);
 
   /// Mirror of the active session's reconnect lifecycle. `null` means
   /// no reconnect activity. UI surfaces this for [Reconnecting] and
@@ -357,6 +377,32 @@ class ThreadViewState {
     List<MessagePart> prompt,
     AgentRuntime runtime, {
     Map<String, dynamic>? stateOverlay,
+  }) =>
+      _send(prompt, runtime, stateOverlay: stateOverlay);
+
+  /// Starts a turn answering what the user did on an A2UI surface:
+  /// [userAction], as `A2uiSurfaceAction.userAction` reports it.
+  ///
+  /// Turned away, as [sendMessage] is, while a session is attached. The turn
+  /// has no typed message, so a failure puts nothing back in the composer:
+  /// an empty draft is neither restored nor saved.
+  Future<void> sendA2uiAction(
+    Map<String, dynamic> userAction,
+    AgentRuntime runtime, {
+    Map<String, dynamic>? stateOverlay,
+  }) =>
+      _send(
+        const [],
+        runtime,
+        stateOverlay: stateOverlay,
+        a2uiUserAction: userAction,
+      );
+
+  Future<void> _send(
+    List<MessagePart> prompt,
+    AgentRuntime runtime, {
+    Map<String, dynamic>? stateOverlay,
+    Map<String, dynamic>? a2uiUserAction,
   }) {
     // Guard against sends while a session is already spawning/running.
     // The spawner's own re-entrancy guard only covers in-flight spawns;
@@ -389,6 +435,7 @@ class ThreadViewState {
         prompt: prompt,
         threadId: threadId,
         stateOverlay: stateOverlay,
+        a2uiUserAction: a2uiUserAction,
       ),
       errorSignal: _lastSendError,
       prompt: prompt,
@@ -926,6 +973,8 @@ class ThreadViewState {
     _cancelToken?.cancel('disposed');
     _detachSession();
     contextUsage.dispose();
+    a2uiSurfaces.dispose();
+    acceptsA2uiActions.dispose();
   }
 
   /// Cancels the active run and pending history fetch when the auth

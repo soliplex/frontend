@@ -32,6 +32,7 @@ import 'package:soliplex_client/soliplex_client.dart'
         WorkdirFile;
 import 'package:soliplex_logging/soliplex_logging.dart';
 
+import 'a2ui/a2ui_scope.dart';
 import '../../../core/activity_read.dart' show currentUserRoomMarkers;
 import '../../../core/keyed_storage.dart' show storageUser;
 import '../../../core/util/debouncer.dart';
@@ -1431,6 +1432,7 @@ class _RoomScreenState extends State<RoomScreen> {
       return false;
     }
     if (_pdfPaneFocus.hasFocus) return false;
+    if (_otherTextFieldHasFocus) return false;
     if (!_roomIsFrontmost) return false;
     if (isPasteChord()) {
       // Abstain rather than claim a chord the composer won't act on, so
@@ -1511,6 +1513,13 @@ class _RoomScreenState extends State<RoomScreen> {
   /// [SoliplexBreakpoints.tablet] never reports the close, and a drag that closes
   /// the drawer outright settles it without one either. Asking whether the
   /// drawer's subtree is mounted sidesteps both.
+  /// Whether the keyboard is in a text field other than the composer, such
+  /// as one on an A2UI form: its keystrokes and paste are its own.
+  static bool get _otherTextFieldHasFocus =>
+      FocusManager.instance.primaryFocus?.context
+          ?.findAncestorStateOfType<EditableTextState>() !=
+      null;
+
   bool get _roomIsFrontmost =>
       ModalRoute.of(context)?.isCurrent == true &&
       _drawerKey.currentContext == null;
@@ -3162,24 +3171,33 @@ class _RoomScreenState extends State<RoomScreen> {
                               onQuizTapped: _onQuizTapped,
                               fallback: _threadEmptyFallback(context),
                             )
-                          : MessageTimeline(
-                              key: ValueKey(threadView.threadId),
-                              roomId: widget.roomId,
-                              messages: messages,
-                              messageStates: messageStates,
-                              streamingState: streaming,
-                              unreadBoundary: _anchorTracker.boundary,
-                              executionTrackers: threadView.executionTrackers,
-                              runOutcomes: runOutcomes,
-                              activeRunId: activeRunId,
-                              onFeedbackSubmit: threadView.submitFeedback,
-                              onReportRun: (runId) =>
-                                  _reportRun(threadView, runId),
-                              onInspect: (runId) => context.push(
-                                AppRoutes.diagnosticsForRun(runId),
+                          : A2uiScope(
+                              store: threadView.a2uiSurfaces,
+                              enabled: threadView.acceptsA2uiActions,
+                              onAction: (action) => threadView.sendA2uiAction(
+                                action.userAction,
+                                _state.runtime,
+                                stateOverlay: _buildStateOverlay(),
                               ),
-                              onShowChunkVisualization: (ref) =>
-                                  _openCitation(ref, messageStates),
+                              child: MessageTimeline(
+                                key: ValueKey(threadView.threadId),
+                                roomId: widget.roomId,
+                                messages: messages,
+                                messageStates: messageStates,
+                                streamingState: streaming,
+                                unreadBoundary: _anchorTracker.boundary,
+                                executionTrackers: threadView.executionTrackers,
+                                runOutcomes: runOutcomes,
+                                activeRunId: activeRunId,
+                                onFeedbackSubmit: threadView.submitFeedback,
+                                onReportRun: (runId) =>
+                                    _reportRun(threadView, runId),
+                                onInspect: (runId) => context.push(
+                                  AppRoutes.diagnosticsForRun(runId),
+                                ),
+                                onShowChunkVisualization: (ref) =>
+                                    _openCitation(ref, messageStates),
+                              ),
                             ),
                   },
                   // Painted over the timeline rather than above it: the

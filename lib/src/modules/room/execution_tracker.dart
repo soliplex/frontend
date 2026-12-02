@@ -1,3 +1,4 @@
+import 'package:soliplex_a2ui/soliplex_a2ui.dart';
 import 'package:soliplex_agent/soliplex_agent.dart';
 
 import 'execution_step.dart';
@@ -192,8 +193,19 @@ class ExecutionTracker {
       case RunCancelled():
         _completeAllSteps(StepStatus.failed);
         _isThinkingStreaming.value = false;
-      case ActivitySnapshot(:final messageId, :final content):
-        _placeActivityInTimeline(messageId, content['tool_call_id']);
+      case ActivitySnapshot(
+          :final messageId,
+          :final activityType,
+          :final content,
+        ):
+        // An A2UI surface names its call in its id, not its content.
+        _placeActivityInTimeline(
+          messageId,
+          content['tool_call_id'] ??
+              (activityType == a2uiSurfaceActivityType
+                  ? toolCallIdOf(messageId)
+                  : null),
+        );
       // A client tool's call already has its step, from the model's
       // TOOL_CALL_START, and its card shows how running it went. Running it is
       // not stored, so a step for it would leave this band differing from the
