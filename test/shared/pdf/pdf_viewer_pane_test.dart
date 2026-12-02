@@ -104,6 +104,33 @@ void main() {
         ),
       );
 
+  /// The View menu's entry for [label]: the item takes the tap, not its
+  /// text.
+  Finder menuItem(String label) => find.ancestor(
+        of: find.text(label),
+        matching: find.byType(CheckedPopupMenuItem<VoidCallback>),
+      );
+
+  Future<void> toggleView(WidgetTester tester, String label) async {
+    await tester.tap(find.byTooltip('View'));
+    await tester.pumpAndSettle();
+    await tester.tap(menuItem(label));
+    await tester.pumpAndSettle();
+  }
+
+  /// Whether the View menu shows [label] ticked: opens the menu to read it,
+  /// and closes it again.
+  Future<bool> checkedInView(WidgetTester tester, String label) async {
+    await tester.tap(find.byTooltip('View'));
+    await tester.pumpAndSettle();
+    final checked = tester
+        .widget<CheckedPopupMenuItem<VoidCallback>>(menuItem(label))
+        .checked;
+    await tester.tapAt(const Offset(4, 4));
+    await tester.pumpAndSettle();
+    return checked;
+  }
+
   Future<void> openMenuItem(WidgetTester tester, String label) async {
     await tester.tap(find.byTooltip('More'));
     await tester.pumpAndSettle();
@@ -1062,13 +1089,6 @@ void main() {
     });
   });
 
-  /// The View menu's entry for [label]: the item takes the tap, not its
-  /// text.
-  Finder menuItem(String label) => find.ancestor(
-        of: find.text(label),
-        matching: find.byType(CheckedPopupMenuItem<VoidCallback>),
-      );
-
   group('view options', () {
     const passage = PdfPassage(
       anchor: [
@@ -1097,22 +1117,6 @@ void main() {
       await tester.pump();
     }
 
-    Future<void> toggle(WidgetTester tester, String label) async {
-      await tester.tap(find.byTooltip('View'));
-      await tester.pumpAndSettle();
-      await tester.tap(menuItem(label));
-      await tester.pumpAndSettle();
-    }
-
-    bool? checked(WidgetTester tester, String label) => tester
-        .widget<CheckedPopupMenuItem<VoidCallback>>(
-          find.ancestor(
-            of: find.text(label),
-            matching: find.byType(CheckedPopupMenuItem<VoidCallback>),
-          ),
-        )
-        .checked;
-
     testWidgets('shows only the cited pages, and the passage, by default',
         (tester) async {
       await open(tester);
@@ -1128,27 +1132,47 @@ void main() {
       );
     });
 
+    testWidgets('leaves out cited pages the document does not have',
+        (tester) async {
+      await open(tester, citedPages: const {2, 99});
+
+      expect(views.document.onlyPages.last, {2, 3});
+      expect(find.textContaining('2 cited pages shown'), findsOneWidget);
+    });
+
+    testWidgets('offers no Only cited pages when the document has none',
+        (tester) async {
+      await open(
+        tester,
+        citedPages: const {99},
+        passage: null,
+        load: () async => const [],
+      );
+
+      expect(views.document.onlyPages.last, isNull);
+      await tester.tap(find.byTooltip('View'));
+      await tester.pumpAndSettle();
+      expect(find.text('Only cited pages'), findsNothing);
+    });
+
     testWidgets('lists what the document offers, with its defaults',
         (tester) async {
       await open(tester, load: () async => const []);
 
-      await tester.tap(find.byTooltip('View'));
-      await tester.pumpAndSettle();
-
-      expect(checked(tester, 'Only cited pages'), isTrue);
-      expect(checked(tester, 'Show context'), isFalse);
-      expect(checked(tester, 'Show indexed text'), isFalse);
+      expect(await checkedInView(tester, 'Only cited pages'), isTrue);
+      expect(await checkedInView(tester, 'Show context'), isFalse);
+      expect(await checkedInView(tester, 'Show indexed text'), isFalse);
     });
 
     testWidgets('shows every page once Only cited pages is off',
         (tester) async {
       await open(tester);
 
-      await toggle(tester, 'Only cited pages');
+      await toggleView(tester, 'Only cited pages');
       expect(views.document.onlyPages.last, isNull);
       expect(find.textContaining('cited pages shown'), findsNothing);
 
-      await toggle(tester, 'Only cited pages');
+      await toggleView(tester, 'Only cited pages');
       expect(views.document.onlyPages.last, {2, 3, 4});
     });
 
@@ -1156,7 +1180,7 @@ void main() {
         (tester) async {
       await open(tester);
 
-      await toggle(tester, 'Show context');
+      await toggleView(tester, 'Show context');
 
       expect(views.document.passages.last, passage);
       expect(views.document.reveals.last, isFalse);
@@ -1172,11 +1196,7 @@ void main() {
       );
       await tester.pump();
 
-      await tester.tap(find.byTooltip('View'));
-      await tester.pumpAndSettle();
-      expect(checked(tester, 'Only cited pages'), isFalse);
-      await tester.tapAt(const Offset(4, 4));
-      await tester.pumpAndSettle();
+      expect(await checkedInView(tester, 'Only cited pages'), isFalse);
 
       // A new passage, stepping to another citation, keeps every page.
       await pump(
@@ -1190,6 +1210,15 @@ void main() {
         citedPages: const {2, 4},
       );
       expect(views.document.onlyPages.last, isNull);
+    });
+
+    testWidgets('expects the page count before the document is handed over',
+        (tester) async {
+      await pump(tester, bytesSource(), citedPages: const {2});
+      await tester.pump();
+      views.document.report(const PdfViewStatus(pageNumber: 1));
+
+      expect(views.ready, throwsAssertionError);
     });
 
     testWidgets('offers no View menu where there is nothing to choose',
@@ -1210,7 +1239,10 @@ void main() {
       box: PdfPassageBox(page: 1, left: 10, top: 700, right: 300, bottom: 650),
       text: 'Keep chunks large\nenough to carry their definitions.',
     );
-    const scanned = PdfViewStatus(pageNumber: 1, textlessPages: {1});
+    // As the real document reports them: with its page count.
+    const typed = PdfViewStatus(pageNumber: 1, pageCount: 5);
+    const scanned =
+        PdfViewStatus(pageNumber: 1, pageCount: 5, textlessPages: {1});
     const hint =
         'Scanned pages: tap a paragraph to read, copy or ask about its text';
 
@@ -1241,13 +1273,6 @@ void main() {
       await tester.pump();
     }
 
-    Future<void> toggleIndexed(WidgetTester tester) async {
-      await tester.tap(find.byTooltip('View'));
-      await tester.pumpAndSettle();
-      await tester.tap(menuItem('Show indexed text'));
-      await tester.pumpAndSettle();
-    }
-
     testWidgets('makes a scanned page tappable, unframed, with the hint',
         (tester) async {
       await open(tester);
@@ -1259,7 +1284,7 @@ void main() {
     });
 
     testWidgets('waits for a page without text of its own', (tester) async {
-      await open(tester, status: const PdfViewStatus(pageNumber: 1));
+      await open(tester, status: typed);
 
       expect(loads, 0);
       expect(find.text(hint), findsNothing);
@@ -1272,13 +1297,13 @@ void main() {
 
     testWidgets('frames every block while Show indexed text is on',
         (tester) async {
-      await open(tester, status: const PdfViewStatus(pageNumber: 1));
+      await open(tester, status: typed);
 
-      await toggleIndexed(tester);
+      await toggleView(tester, 'Show indexed text');
       expect(views.document.textBlocks.last.framed, isTrue);
       expect(find.text(hint), findsNothing, reason: 'no scanned page');
 
-      await toggleIndexed(tester);
+      await toggleView(tester, 'Show indexed text');
       expect(views.document.textBlocks.last.framed, isFalse);
       expect(loads, 1, reason: 'kept once fetched');
     });
@@ -1286,30 +1311,54 @@ void main() {
     testWidgets('says so when Show indexed text cannot be had', (tester) async {
       await open(
         tester,
-        status: const PdfViewStatus(pageNumber: 1),
+        status: typed,
         load: () async => throw const ApiException(
           message: 'boom',
           statusCode: 500,
         ),
       );
 
-      await toggleIndexed(tester);
+      await toggleView(tester, 'Show indexed text');
 
       expect(find.text("Couldn't load the indexed text."), findsOneWidget);
       expect(views.document.textBlocks, isEmpty);
-      await tester.tap(find.byTooltip('View'));
-      await tester.pumpAndSettle();
-      expect(
-        tester
-            .widget<CheckedPopupMenuItem<VoidCallback>>(
-              find.ancestor(
-                of: find.text('Show indexed text'),
-                matching: find.byType(CheckedPopupMenuItem<VoidCallback>),
-              ),
-            )
-            .checked,
-        isFalse,
+      expect(await checkedInView(tester, 'Show indexed text'), isFalse);
+    });
+
+    testWidgets('says so when Show indexed text joins a fetch that then fails',
+        (tester) async {
+      final fetch = Completer<List<PdfTextBlock>>();
+      await open(tester, load: () => fetch.future);
+
+      await toggleView(tester, 'Show indexed text');
+      fetch.completeError(
+        const ApiException(message: 'boom', statusCode: 500),
       );
+      await tester.pumpAndSettle();
+
+      expect(find.text("Couldn't load the indexed text."), findsOneWidget);
+      expect(await checkedInView(tester, 'Show indexed text'), isFalse);
+    });
+
+    testWidgets('Show indexed text tries again after a quiet failure',
+        (tester) async {
+      await open(
+        tester,
+        load: () async {
+          loads++;
+          if (loads == 1) {
+            throw const ApiException(message: 'boom', statusCode: 500);
+          }
+          return const [heading, paragraph];
+        },
+      );
+      expect(find.byType(SnackBar), findsNothing);
+
+      await toggleView(tester, 'Show indexed text');
+
+      expect(loads, 2);
+      expect(views.document.textBlocks.last.blocks, [heading, paragraph]);
+      expect(views.document.textBlocks.last.framed, isTrue);
     });
 
     testWidgets('a scan whose text cannot be had stays as it is',
@@ -1329,6 +1378,38 @@ void main() {
       expect(views.document.textBlocks, isEmpty, reason: 'not tried again');
     });
 
+    testWidgets('an Error from the fetch is logged by type, not tried again',
+        (tester) async {
+      final sink = MemorySink();
+      LogManager.instance.addSink(sink);
+      addTearDown(LogManager.instance.reset);
+      await open(
+        tester,
+        load: () async {
+          loads++;
+          throw StateError('text its thrower wrote');
+        },
+      );
+
+      views.document.report(scanned.copyWith(pageNumber: 2));
+      await tester.pump();
+
+      expect(loads, 1);
+      final record = sink.records
+          .where((r) => r.message == 'Fetching the indexed text failed')
+          .single;
+      expect(record.error, isNull);
+      expect(record.attributes, containsPair('failure', 'StateError'));
+      expect(
+        record.attributes,
+        containsPair('source', 'thread-upload:r/t/report.pdf'),
+      );
+      expect(
+        '${record.message} ${record.attributes}',
+        isNot(contains('text its thrower wrote')),
+      );
+    });
+
     testWidgets('shows the blocks again in a reopened document',
         (tester) async {
       await open(tester);
@@ -1338,6 +1419,63 @@ void main() {
 
       expect(views.document.textBlocks, hasLength(2));
       expect(views.document.textBlocks.last.blocks, [heading, paragraph]);
+    });
+
+    testWidgets('another document starts with Show indexed text off',
+        (tester) async {
+      await open(tester, status: typed);
+      await toggleView(tester, 'Show indexed text');
+
+      await pump(
+        tester,
+        bytesSource(key: 'thread-upload:r/t/other.pdf'),
+        loadIndexedText: loadText,
+      );
+      await tester.pump();
+      views.ready();
+      views.document.report(scanned);
+      await tester.pump();
+
+      expect(views.document.textBlocks.last.framed, isFalse);
+      expect(await checkedInView(tester, 'Show indexed text'), isFalse);
+    });
+
+    testWidgets('says nothing of a fetch for a document since replaced',
+        (tester) async {
+      final fetch = Completer<List<PdfTextBlock>>();
+      await open(
+        tester,
+        status: typed,
+        load: () => fetch.future,
+      );
+      await toggleView(tester, 'Show indexed text');
+
+      await pump(
+        tester,
+        bytesSource(key: 'thread-upload:r/t/other.pdf'),
+        loadIndexedText: loadText,
+      );
+      await tester.pump();
+      views.ready();
+      fetch.complete(const [heading]);
+      await tester.pump();
+
+      expect(find.byType(SnackBar), findsNothing);
+      expect(views.document.textBlocks, isEmpty);
+    });
+
+    testWidgets('says so when Show indexed text meets an Error',
+        (tester) async {
+      await open(
+        tester,
+        status: typed,
+        load: () async => throw StateError('boom'),
+      );
+
+      await toggleView(tester, 'Show indexed text');
+
+      expect(find.text("Couldn't load the indexed text."), findsOneWidget);
+      expect(await checkedInView(tester, 'Show indexed text'), isFalse);
     });
 
     Future<void> tapBlock(WidgetTester tester, PdfTextBlock block) async {
@@ -1437,12 +1575,16 @@ void main() {
         PdfTextBlock(box: heading.box, text: heading.text).hashCode,
       );
       expect(heading, isNot(paragraph));
-      expect(scanned, const PdfViewStatus(pageNumber: 1, textlessPages: {1}));
+      expect(
+        scanned,
+        const PdfViewStatus(pageNumber: 1, pageCount: 5, textlessPages: {1}),
+      );
       expect(
         scanned.hashCode,
-        const PdfViewStatus(pageNumber: 1, textlessPages: {1}).hashCode,
+        const PdfViewStatus(pageNumber: 1, pageCount: 5, textlessPages: {1})
+            .hashCode,
       );
-      expect(scanned, isNot(const PdfViewStatus(pageNumber: 1)));
+      expect(scanned, isNot(typed));
       expect(
         const PdfViewStatus().copyWith(textlessPages: {2}).textlessPages,
         {2},

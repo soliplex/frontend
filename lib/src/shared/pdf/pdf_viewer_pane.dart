@@ -21,6 +21,41 @@ import 'pdf_source.dart';
 
 final _logger = LogManager.instance.getLogger('soliplex_frontend.pdf_viewer');
 
+/// Logs a failed fetch of the document [source] names, or of its indexed
+/// text.
+void _logFetchFailure(
+  String message,
+  Object error,
+  StackTrace stackTrace, {
+  required String source,
+}) {
+  if (error is Exception || error is ArgumentError) {
+    // The fetches call the API client — the file fetches pdf_targets.dart
+    // builds, and CitationPdfViewer's getDocumentText: its exceptions carry
+    // status codes, hosts, paths and the server's own reason — the token
+    // travels in a header the transport does not quote — and its
+    // ArgumentError holds the id, name or path it refused, which `source`
+    // names anyway; a RangeError, also an ArgumentError, holds only a
+    // number. None is a credential.
+    _logger.warning(
+      message,
+      error: error,
+      stackTrace: stackTrace,
+      attributes: {'source': source},
+    );
+  } else {
+    // Anything else, an Error above all, may hold text written by whoever
+    // threw it, which nothing here can vouch for: describeFailure keeps
+    // only its type — a TypeError whole, since the runtime builds it from
+    // type names.
+    _logger.warning(
+      message,
+      stackTrace: stackTrace,
+      attributes: {'source': source, 'failure': describeFailure(error)},
+    );
+  }
+}
+
 /// The largest file the viewer opens. A PDF is held in memory whole, once as
 /// fetched bytes and again in PDFium, so past this a phone risks running out;
 /// such a file is offered for download instead.
@@ -169,9 +204,8 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
   List<PdfTextBlock>? _blocks;
   Future<List<PdfTextBlock>?>? _fetchingBlocks;
 
-  /// Set when fetching the blocks on its own failed, so it is not tried
-  /// again on every status change; turning on *Show indexed text* still
-  /// does.
+  /// Set when a fetch of the blocks failed, so a status change does not
+  /// try again; turning on *Show indexed text* still does.
   var _blocksFailed = false;
 
   /// Stops watching the open document's status.
@@ -202,6 +236,7 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
     if (oldWidget.source.cacheKey != widget.source.cacheKey) {
       _closeSearch();
       _onlyCited = true;
+      _showIndexed = false;
       _blocks = null;
       _fetchingBlocks = null;
       _blocksFailed = false;
@@ -227,12 +262,19 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
       : b != null && a.length == b.length && a.containsAll(b);
 
   /// The pages *Only cited pages* shows: the citations', and the passage's
-  /// own in case its boxes say more than the citation did; null shows all.
-  Set<int>? get _pagesToShow {
+  /// own in case its boxes say more than the citation did, of those the
+  /// document has; null when none were cited or it has none of them.
+  Set<int>? get _citedPagesShown {
     final cited = widget.citedPages;
-    if (!_onlyCited || cited == null || cited.isEmpty) return null;
-    return {...cited, ...?widget.passage?.anchor.map((box) => box.page)};
+    if (cited == null || cited.isEmpty) return null;
+    return pagesInDocument(
+      {...cited, ...?widget.passage?.anchor.map((box) => box.page)},
+      pageCount: _document?.status.value.pageCount ?? 0,
+    );
   }
+
+  /// The pages to show; null shows all.
+  Set<int>? get _pagesToShow => _onlyCited ? _citedPagesShown : null;
 
   /// The passage as marked: without its context unless *Show context* is
   /// on — or unless context is all it has.
@@ -247,6 +289,11 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
   /// Applies everything the pane decides to a document just opened, and
   /// follows its status from then on.
   void _onDocumentReady(PdfDocumentController document) {
+    // Choosing the cited pages to show needs the document's page count.
+    assert(
+      document.status.value.pageCount != null,
+      'The document view reports its page count before onReady.',
+    );
     _stopWatching?.call();
     Set<int>? shown;
     _stopWatching = effect(() {
@@ -261,7 +308,10 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
         if (status.textlessPages.isNotEmpty &&
             _blocks == null &&
             !_blocksFailed) {
-          unawaited(_loadBlocks(quiet: true));
+          // Fetched unasked, so a failure is only logged: the scanned
+          // pages stay as they are, and turning on Show indexed text tries
+          // again and says when that fails.
+          unawaited(_loadBlocks());
         }
       });
     });
@@ -300,31 +350,12 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
           bytes = await fetch();
         } on Object catch (error, stackTrace) {
           if (!mounted || generation != _generation) return;
-          final attributes = {'source': source.cacheKey};
-          if (error is Exception || error is ArgumentError) {
-            // The fetches pdf_targets.dart builds call the API client: its
-            // exceptions carry status codes, hosts, paths and the server's
-            // own reason, as the token travels in a header the transport
-            // does not quote, and its ArgumentError holds the id, name or
-            // path it refused, which `source` names anyway; a RangeError,
-            // also an ArgumentError, holds only a number. None is a
-            // credential.
-            _logger.warning(
-              'Fetching a PDF failed',
-              error: error,
-              stackTrace: stackTrace,
-              attributes: attributes,
-            );
-          } else {
-            // Anything else, an Error above all, holds text written by
-            // whoever threw it, which nothing here can vouch for; only its
-            // type is kept.
-            _logger.warning(
-              'Fetching a PDF failed',
-              stackTrace: stackTrace,
-              attributes: {...attributes, 'failure': describeFailure(error)},
-            );
-          }
+          _logFetchFailure(
+            'Fetching a PDF failed',
+            error,
+            stackTrace,
+            source: source.cacheKey,
+          );
           _setPhase(
             _Failed(
               switch (error) {
@@ -427,45 +458,42 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
     }
   }
 
-  /// The indexed text: fetched once, the fetch shared while it runs. Null
-  /// when it can't be had — said in a SnackBar unless [quiet].
-  Future<List<PdfTextBlock>?> _loadBlocks({required bool quiet}) {
+  /// The indexed text: kept once fetched, the fetch shared while it runs.
+  /// Null when it can't be had; saying so is left to the caller.
+  Future<List<PdfTextBlock>?> _loadBlocks() {
     final held = _blocks;
     if (held != null) return Future.value(held);
-    return _fetchingBlocks ??= _fetchBlocks(quiet: quiet);
+    return _fetchingBlocks ??= _fetchBlocks();
   }
 
-  Future<List<PdfTextBlock>?> _fetchBlocks({required bool quiet}) async {
+  Future<List<PdfTextBlock>?> _fetchBlocks() async {
     final load = widget.loadIndexedText;
     if (load == null) return null;
     final cacheKey = widget.source.cacheKey;
+    final List<PdfTextBlock> blocks;
     try {
-      final blocks = await load();
-      if (!mounted || widget.source.cacheKey != cacheKey) return null;
-      setState(() => _blocks = blocks);
-      _document?.showTextBlocks(blocks, framed: _showIndexed);
-      return blocks;
+      blocks = await load();
     } on CancelledException {
       return null;
-    } on Exception catch (error, stackTrace) {
-      // As in _load: the API client's errors carry no credential.
-      _logger.warning(
+    } on Object catch (error, stackTrace) {
+      _logFetchFailure(
         'Fetching the indexed text failed',
-        error: error,
-        stackTrace: stackTrace,
-        attributes: {'source': cacheKey},
+        error,
+        stackTrace,
+        source: cacheKey,
       );
       if (!mounted || widget.source.cacheKey != cacheKey) return null;
       _blocksFailed = true;
-      if (!quiet) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          const SnackBar(content: Text("Couldn't load the indexed text.")),
-        );
-      }
       return null;
     } finally {
       if (widget.source.cacheKey == cacheKey) _fetchingBlocks = null;
     }
+    // The pane closed, or opened another document, while the fetch ran:
+    // nothing here shows these blocks.
+    if (!mounted || widget.source.cacheKey != cacheKey) return null;
+    setState(() => _blocks = blocks);
+    _document?.showTextBlocks(blocks, framed: _showIndexed);
+    return blocks;
   }
 
   void _toggleOnlyCited() {
@@ -488,10 +516,16 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
       _document?.showTextBlocks(_blocks, framed: false);
       return;
     }
-    final blocks = await _loadBlocks(quiet: false);
-    if (!mounted) return;
+    final cacheKey = widget.source.cacheKey;
+    final blocks = await _loadBlocks();
+    // Another document opened meanwhile reset the option; this result was
+    // for the one before.
+    if (!mounted || widget.source.cacheKey != cacheKey) return;
     if (blocks == null) {
       setState(() => _showIndexed = false);
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(content: Text("Couldn't load the indexed text.")),
+      );
       return;
     }
     _document?.showTextBlocks(blocks, framed: _showIndexed);
@@ -500,7 +534,7 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
   /// The View menu's entries for what the document offers; empty when it
   /// offers none.
   List<_ViewOption> _viewOptions(PdfDocumentController document) => [
-        if (widget.citedPages?.isNotEmpty ?? false)
+        if (_citedPagesShown != null)
           (
             label: 'Only cited pages',
             checked: document.status.value.onlyPages != null,

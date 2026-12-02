@@ -248,7 +248,8 @@ class PdfDocumentViewRequest {
   final String sourceName;
   final int initialPage;
 
-  /// Called once the document is open, with the controller that drives it.
+  /// Called once the document is open, with the controller that drives it;
+  /// its status already reports the page count.
   final void Function(PdfDocumentController controller) onReady;
 
   /// Called when the document cannot be opened: a load that failed, a
@@ -272,3 +273,14 @@ class PdfDocumentViewRequest {
 typedef PdfDocumentViewFactory = Widget Function(
   PdfDocumentViewRequest request,
 );
+
+/// The pages of [pages] a document of [pageCount] pages has, unmodifiable;
+/// null — every page — when [pages] is null or names none of them.
+Set<int>? pagesInDocument(Set<int>? pages, {required int pageCount}) {
+  if (pages == null) return null;
+  final kept = {
+    for (final page in pages)
+      if (page >= 1 && page <= pageCount) page,
+  };
+  return kept.isEmpty ? null : Set.unmodifiable(kept);
+}
