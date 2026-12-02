@@ -1617,6 +1617,16 @@ void main() {
       expect(only.hashCode, const PdfViewStatus(onlyPages: {3, 1}).hashCode);
       expect(only, isNot(const PdfViewStatus()));
       expect(only.copyWith(pageNumber: 2).onlyPages, {1, 3});
+      final reading =
+          const PdfViewStatus().copyWith(readingPosition: (page: 2, top: 90));
+      expect(reading, const PdfViewStatus(readingPosition: (page: 2, top: 90)));
+      expect(
+        reading.hashCode,
+        const PdfViewStatus(readingPosition: (page: 2, top: 90)).hashCode,
+      );
+      expect(reading, isNot(const PdfViewStatus()));
+      expect(
+          reading.copyWith(pageNumber: 3).readingPosition, (page: 2, top: 90));
     });
   });
   group('contents', () {
@@ -1707,11 +1717,22 @@ void main() {
         tester.element(find.text('2 Method')),
       ).colorScheme.secondaryContainer;
 
+      Future<void> readAt(PdfReadingPosition position) async {
+        views.document.report(
+          PdfViewStatus(pageNumber: position.page, readingPosition: position),
+        );
+        await tester.pump();
+      }
+
+      await readAt((page: 1, top: 792));
       expect(fill('1 Introduction'), current);
-      views.document.report(
-        const PdfViewStatus(pageNumber: 3, pageCount: 5),
-      );
-      await tester.pump();
+
+      // Page 2, above the heading 1.1 starts at.
+      await readAt((page: 2, top: 700));
+      expect(fill('1 Introduction'), current);
+      expect(fill('1.1 Scope'), isNot(current));
+
+      await readAt((page: 2, top: 640));
       expect(fill('1.1 Scope'), current);
       expect(fill('1 Introduction'), isNot(current));
     });

@@ -10,6 +10,10 @@ enum PdfTocSource {
   inferred,
 }
 
+/// A point a reader has reached: a 1-based [page], and how far up it, in
+/// PDF points from the page's bottom, as [PdfTocEntry.top] measures.
+typedef PdfReadingPosition = ({int page, double top});
+
 /// One heading of a table of contents, and the headings under it.
 @immutable
 class PdfTocEntry {

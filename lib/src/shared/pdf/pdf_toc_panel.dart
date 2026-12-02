@@ -21,7 +21,7 @@ class PdfTocPanel extends StatefulWidget {
 
   final PdfToc toc;
 
-  /// The open document's status, for the page in view.
+  /// The open document's status, for where the reader is.
   final ReadonlySignal<PdfViewStatus> status;
   final void Function(PdfTocEntry entry) onSelect;
 
@@ -58,9 +58,9 @@ class _PdfTocPanelState extends State<PdfTocPanel> {
   /// in, which is then scrolled to.
   void _expandInitially() {
     _expanded.addAll(widget.toc.entries.where((e) => e.children.isNotEmpty));
-    final page = widget.status.value.pageNumber;
-    if (page != null) {
-      final path = currentTocPath(widget.toc.entries, page);
+    final at = widget.status.value.readingPosition;
+    if (at != null) {
+      final path = currentTocPath(widget.toc.entries, at);
       if (path.isNotEmpty) _expanded.addAll(path.sublist(0, path.length - 1));
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -131,10 +131,10 @@ class _PdfTocPanelState extends State<PdfTocPanel> {
         const Divider(height: 1),
         Expanded(
           child: Watch((context) {
-            final page = widget.status.value.pageNumber;
-            final current = page == null
+            final at = widget.status.value.readingPosition;
+            final current = at == null
                 ? null
-                : currentTocPath(widget.toc.entries, page).lastOrNull;
+                : currentTocPath(widget.toc.entries, at).lastOrNull;
             return SingleChildScrollView(
               padding: const EdgeInsets.symmetric(vertical: SoliplexSpacing.s2),
               child: Column(
@@ -247,15 +247,28 @@ class _EntryRow extends StatelessWidget {
   }
 }
 
-/// The headings, outermost first, that the reader on [page] is in: the last
-/// heading, in reading order, that starts on or before it, and its parents.
-/// Empty before the first heading.
+/// How far, in PDF points, the view may stop short of a heading and still
+/// have reached it: a jump puts a heading at the view's top edge, give or
+/// take rounding.
+const _reachedWithin = 0.5;
+
+/// The headings, outermost first, that the reader at [at] is in: the last
+/// heading, in reading order, that starts at or above it, and its parents.
+/// A heading with no height starts its page. Empty before the first heading.
 @visibleForTesting
-List<PdfTocEntry> currentTocPath(List<PdfTocEntry> entries, int page) {
+List<PdfTocEntry> currentTocPath(
+  List<PdfTocEntry> entries,
+  PdfReadingPosition at,
+) {
+  bool reached(PdfTocEntry entry) =>
+      entry.page < at.page ||
+      entry.page == at.page &&
+          (entry.top ?? double.infinity) >= at.top - _reachedWithin;
+
   var path = <PdfTocEntry>[];
   void visit(List<PdfTocEntry> level, List<PdfTocEntry> above) {
     for (final entry in level) {
-      if (entry.page > page) continue;
+      if (!reached(entry)) continue;
       path = [...above, entry];
       visit(entry.children, path);
     }
