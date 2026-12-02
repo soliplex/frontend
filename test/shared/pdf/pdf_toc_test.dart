@@ -1,3 +1,5 @@
+import 'dart:ui';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pdfrx/pdfrx.dart';
 import 'package:soliplex_frontend/src/shared/pdf/pdf_toc.dart';
@@ -66,24 +68,155 @@ void main() {
   });
 
   group('currentTocPath', () {
-    const scope = PdfTocEntry(title: '1.1', page: 2);
-    const results = PdfTocEntry(title: '1.2', page: 5);
+    const scope = PdfTocEntry(title: '1.1', page: 2, top: 640);
+    const results = PdfTocEntry(title: '1.2', page: 2, top: 300);
     const intro = PdfTocEntry(
       title: '1',
       page: 2,
+      top: 760,
       children: [scope, results],
     );
-    const method = PdfTocEntry(title: '2', page: 8);
+    const method = PdfTocEntry(title: '2', page: 4);
     const entries = [intro, method];
 
-    test('is the last heading started by the page, and its parents', () {
-      expect(currentTocPath(entries, 3), [intro, scope]);
-      expect(currentTocPath(entries, 5), [intro, results]);
-      expect(currentTocPath(entries, 9), [method]);
+    test(
+        'is the last heading at or above the reading position, and its '
+        'parents', () {
+      expect(currentTocPath(entries, (page: 2, top: 700)), [intro]);
+      expect(currentTocPath(entries, (page: 2, top: 640)), [intro, scope]);
+      expect(currentTocPath(entries, (page: 2, top: 500)), [intro, scope]);
+      expect(currentTocPath(entries, (page: 2, top: 300)), [intro, results]);
+      expect(currentTocPath(entries, (page: 3, top: 792)), [intro, results]);
+    });
+
+    test('takes a heading with no height to start its page', () {
+      expect(currentTocPath(entries, (page: 4, top: 792)), [method]);
+    });
+
+    test('reaches a heading the view stopped a fraction of a point short of',
+        () {
+      expect(
+        currentTocPath(entries, (page: 2, top: 640.0001)),
+        [intro, scope],
+      );
     });
 
     test('is empty before the first heading', () {
-      expect(currentTocPath(entries, 1), isEmpty);
+      expect(currentTocPath(entries, (page: 1, top: 100)), isEmpty);
+      expect(currentTocPath(entries, (page: 2, top: 780)), isEmpty);
+    });
+  });
+
+  group('readingPositionIn', () {
+    // Pages 800 px tall for 792 points, 10 px apart; page 3 hidden, laid
+    // flat where page 4 starts, as OnlyPagesLayout does.
+    const layouts = [
+      Rect.fromLTWH(0, 0, 600, 800),
+      Rect.fromLTWH(0, 810, 600, 800),
+      Rect.fromLTWH(0, 1620, 0, 0),
+      Rect.fromLTWH(0, 1620, 600, 800),
+    ];
+    const heights = [792.0, 792.0, 792.0, 792.0];
+    const documentHeight = 2430.0;
+
+    ({PdfReadingPosition? position, PdfTocJump? jump}) read(
+      Rect view, {
+      PdfTocJump? jumpedTo,
+      bool settled = false,
+    }) =>
+        readingPositionIn(
+          pageLayouts: layouts,
+          pageHeights: heights,
+          view: view,
+          documentHeight: documentHeight,
+          jumpedTo: jumpedTo,
+          settled: settled,
+        );
+
+    PdfReadingPosition? at(Rect view) => read(view).position;
+
+    test("is the point on the page at the view's top edge", () {
+      expect(at(const Rect.fromLTWH(0, 1210, 600, 500)), (page: 2, top: 396));
+    });
+
+    test('is the top of the next page when the view starts between pages', () {
+      expect(at(const Rect.fromLTWH(0, 805, 600, 500)), (page: 2, top: 792));
+    });
+
+    test('passes over a hidden page', () {
+      expect(at(const Rect.fromLTWH(0, 1615, 600, 500)), (page: 4, top: 792));
+    });
+
+    test("is the view's bottom edge once the view reaches the document's end",
+        () {
+      expect(at(const Rect.fromLTWH(0, 1930, 600, 500)), (page: 4, top: 0));
+    });
+
+    test("stays the view's top edge for a document the view holds whole", () {
+      expect(at(const Rect.fromLTWH(0, 0, 600, 3000)), (page: 1, top: 792));
+    });
+
+    test('is null when no page shows', () {
+      expect(
+        readingPositionIn(
+          pageLayouts: const [Rect.fromLTWH(0, 0, 0, 0)],
+          pageHeights: const [792],
+          view: const Rect.fromLTWH(0, 0, 600, 500),
+          documentHeight: 0,
+          jumpedTo: null,
+          settled: false,
+        ).position,
+        isNull,
+      );
+    });
+
+    // The view at the document's end, where a jump to any heading in the
+    // last screen leaves it.
+    const atEnd = Rect.fromLTWH(0, 1930, 600, 500);
+    const jump = (at: (page: 4, top: 600.0), view: atEnd);
+
+    test(
+        'is the heading jumped to while the view stays where the jump left '
+        'it', () {
+      final reading = read(atEnd, jumpedTo: jump);
+
+      expect(reading.position, (page: 4, top: 600));
+      expect(reading.jump, jump);
+    });
+
+    test('drops the jump once the view moves', () {
+      const moved = Rect.fromLTWH(0, 1210, 600, 500);
+      final reading = read(moved, jumpedTo: jump);
+
+      expect(reading.position, (page: 2, top: 396));
+      expect(reading.jump, isNull);
+    });
+
+    // A jump the view is still animating towards.
+    const landing = (at: (page: 4, top: 600.0), view: null);
+
+    test('is the heading being jumped to while the jump is still landing', () {
+      // The animation's last frame, already at the document's end.
+      final reading = read(atEnd, jumpedTo: landing);
+
+      expect(reading.position, (page: 4, top: 600));
+      expect(reading.jump, landing);
+    });
+
+    test('keeps the jump the view settled where it left', () {
+      final reading = read(atEnd, jumpedTo: jump, settled: true);
+
+      expect(reading.position, (page: 4, top: 600));
+      expect(reading.jump, jump);
+    });
+
+    test('drops a jump that the view settled before it landed', () {
+      // Another move cancelled the jump's animation.
+      const stopped = Rect.fromLTWH(0, 1210, 600, 500);
+      final reading = read(stopped, jumpedTo: landing, settled: true);
+
+      expect(reading.position, (page: 2, top: 396));
+      expect(reading.jump, isNull);
     });
   });
 }

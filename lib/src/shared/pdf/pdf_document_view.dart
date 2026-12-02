@@ -19,6 +19,7 @@ class PdfViewStatus {
     this.currentMatch,
     this.textlessPages = const {},
     this.onlyPages,
+    this.readingPosition,
   });
 
   /// The page in view, 1-based; null until the document has laid out.
@@ -43,6 +44,14 @@ class PdfViewStatus {
   /// The only pages shown, 1-based; null when every page is.
   final Set<int>? onlyPages;
 
+  /// Where the reader is, to place them among the document's headings: the
+  /// heading last jumped to, while the jump lands and while the view stays
+  /// where it left it; otherwise the point at the view's top edge, or at its
+  /// bottom edge once the view has scrolled to the document's end, where the
+  /// last headings can never rise to the top. Null until the document has
+  /// laid out.
+  final PdfReadingPosition? readingPosition;
+
   PdfViewStatus copyWith({
     int? pageNumber,
     int? pageCount,
@@ -52,6 +61,7 @@ class PdfViewStatus {
     int? Function()? currentMatch,
     Set<int>? textlessPages,
     Set<int>? Function()? onlyPages,
+    PdfReadingPosition? readingPosition,
   }) =>
       PdfViewStatus(
         pageNumber: pageNumber ?? this.pageNumber,
@@ -64,6 +74,7 @@ class PdfViewStatus {
             ? this.textlessPages
             : Set.unmodifiable(textlessPages),
         onlyPages: onlyPages == null ? this.onlyPages : onlyPages(),
+        readingPosition: readingPosition ?? this.readingPosition,
       );
 
   @override
@@ -76,7 +87,8 @@ class PdfViewStatus {
       other.matchCount == matchCount &&
       other.currentMatch == currentMatch &&
       setEquals(other.textlessPages, textlessPages) &&
-      setEquals(other.onlyPages, onlyPages);
+      setEquals(other.onlyPages, onlyPages) &&
+      other.readingPosition == readingPosition;
 
   @override
   int get hashCode => Object.hash(
@@ -88,6 +100,7 @@ class PdfViewStatus {
         currentMatch,
         Object.hashAllUnordered(textlessPages),
         onlyPages == null ? null : Object.hashAllUnordered(onlyPages!),
+        readingPosition,
       );
 }
 
