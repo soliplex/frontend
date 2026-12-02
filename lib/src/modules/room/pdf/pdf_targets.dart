@@ -1,5 +1,5 @@
 import 'package:soliplex_client/soliplex_client.dart'
-    show RagDocument, ServedFile, SoliplexApi, SourceReference;
+    show RagDocument, ServedFile, SoliplexApi;
 
 import '../../../shared/document_display.dart';
 import '../../../shared/pdf/pdf_document_view.dart';
@@ -22,7 +22,7 @@ PdfOpenTarget pdfTargetFor(FileSource source, ServedFile file) =>
     };
 
 /// The list [target]'s file is in, so the viewer's download of it is its
-/// row's; null for a link or a RAG document, which no list holds.
+/// row's; null for a link or a RAG document, which no file list holds.
 FileSource? fileSourceOf(PdfOpenTarget target) => switch (target) {
       RoomUploadPdf(:final roomId) => RoomUploadSource(roomId: roomId),
       ThreadUploadPdf(:final roomId, :final threadId) =>
@@ -61,18 +61,13 @@ PdfViewerSource pdfViewerSourceFor(PdfOpenTarget target, SoliplexApi api) =>
             () => api.getThreadWorkdirFile(roomId, threadId, file.filename),
           ),
         ),
-      RagDocumentPdf(:final roomId, :final documentId, :final database) =>
-        PdfViewerSource(
+      RagDocumentPdf(:final roomId, :final documentId) => PdfViewerSource(
           title: target.title,
           origin: 'Room document',
           cacheKey: target.key,
           whenGone: _noStoredPdf,
           load: PdfLoadBytes(
-            () => api.getRagDocumentFile(
-              roomId,
-              documentId,
-              database: database,
-            ),
+            () => api.getRagDocumentFile(roomId, documentId),
           ),
         ),
       CitationPdfTarget(:final roomId, :final documentId, :final database) =>
@@ -106,8 +101,8 @@ const _noStoredPdf = (
 );
 
 /// Whether [document] was indexed from a PDF, as far as the listing says:
-/// the content type the server recorded when it indexed the document, or,
-/// where it recorded none, a `.pdf` at the end of its URI's path.
+/// its `content_type` metadata, or, where that is missing or empty, a `.pdf`
+/// at the end of its URI's path.
 bool isPdfDocument(RagDocument document) {
   final type = document.metadata['content_type'];
   if (type is String && type.isNotEmpty) {
@@ -117,22 +112,36 @@ bool isPdfDocument(RagDocument document) {
   return path.toLowerCase().endsWith('.pdf');
 }
 
-/// [document] as the viewer opens it, or null when it was not indexed from
-/// a PDF ([isPdfDocument]).
-RagDocumentPdf? ragDocumentPdf(RagDocument document,
-        {required String roomId}) =>
-    isPdfDocument(document)
-        ? RagDocumentPdf(
-            roomId: roomId,
-            documentId: document.id,
-            title: DocumentDisplay(document).name,
-          )
-        : null;
+/// [document] as the viewer opens it. The lists offer only those indexed
+/// from a PDF ([isPdfDocument]).
+RagDocumentPdf ragDocumentPdf(RagDocument document, {required String roomId}) =>
+    RagDocumentPdf(
+      roomId: roomId,
+      documentId: document.id,
+      title: DocumentDisplay(document).name,
+    );
 
-/// A RAG document's text as the server indexed it — by OCR, for a scan —
-/// for the viewer to offer where the PDF has none, and to show what the
-/// LLM can find.
-Future<List<PdfTextBlock>> loadIndexedText(
+/// How the viewer fetches [target]'s text as the server indexed it — by
+/// OCR, for a scan — for a scanned page's paragraphs and *Show indexed
+/// text*; null for a file not opened from the room's RAG documents.
+Future<List<PdfTextBlock>> Function()? indexedTextFor(
+  PdfOpenTarget target,
+  SoliplexApi api,
+) =>
+    switch (target) {
+      RagDocumentPdf(:final roomId, :final documentId) => () =>
+          _indexedText(api, roomId: roomId, documentId: documentId),
+      CitationPdfTarget(:final roomId, :final documentId, :final database) =>
+        () => _indexedText(
+              api,
+              roomId: roomId,
+              documentId: documentId,
+              database: database,
+            ),
+      RoomUploadPdf() || ThreadUploadPdf() || WorkdirPdf() || LinkPdf() => null,
+    };
+
+Future<List<PdfTextBlock>> _indexedText(
   SoliplexApi api, {
   required String roomId,
   required String documentId,
@@ -221,27 +230,4 @@ PdfOpenTarget? resolveQuoteTarget(
     }
   }
   return null;
-}
-
-/// [cited]'s document, opened at it, with every other citation of the same
-/// document in [threadCitations] to step through: in order, each chunk once.
-CitationPdfTarget citationTargetFor(
-  SourceReference cited,
-  Iterable<SourceReference> threadCitations, {
-  required String roomId,
-}) {
-  final citations = <SourceReference>[];
-  final seen = <String>{};
-  for (final ref in [...threadCitations, cited]) {
-    if (ref.documentId == cited.documentId &&
-        ref.database == cited.database &&
-        seen.add(ref.chunkId)) {
-      citations.add(ref);
-    }
-  }
-  return CitationPdfTarget(
-    roomId: roomId,
-    citations: citations,
-    active: citations.indexWhere((ref) => ref.chunkId == cited.chunkId),
-  );
 }

@@ -110,29 +110,24 @@ final class LinkPdf extends PdfOpenTarget {
 
 /// A document in the room's RAG database, opened from a list of them rather
 /// than a citation: the whole document, with nothing to mark.
-///
-/// Equal to a [CitationPdfTarget] of the same document that names the same
-/// [database].
 final class RagDocumentPdf extends PdfOpenTarget {
   const RagDocumentPdf({
     required this.roomId,
     required this.documentId,
     required this.title,
-    this.database,
   });
 
   final String roomId;
   final String documentId;
 
-  /// The RAG database the document is in; null lets the server look in
-  /// each of the room's.
-  final String? database;
-
   @override
   final String title;
 
+  /// Never a [CitationPdfTarget]'s: the two may title the same document
+  /// differently, and quotes find their file by title, so both must stay
+  /// among the files opened.
   @override
-  String get key => 'rag-document:$roomId/${database ?? ''}/$documentId';
+  String get key => 'room-document:$roomId/$documentId';
 
   @override
   bool get isThreadScoped => false;
@@ -144,13 +139,35 @@ final class RagDocumentPdf extends PdfOpenTarget {
 /// between them, and which one was opened. Every citation of a document is
 /// the same file: equal targets share it, whichever citation opened them.
 final class CitationPdfTarget extends PdfOpenTarget {
-  CitationPdfTarget({
+  /// [cited]'s document, opened at it, with every other citation of the same
+  /// document in [threadCitations] to step through: in order, each chunk
+  /// once.
+  factory CitationPdfTarget.opened(
+    SourceReference cited,
+    Iterable<SourceReference> threadCitations, {
+    required String roomId,
+  }) {
+    final citations = <SourceReference>[];
+    final seen = <String>{};
+    for (final ref in [...threadCitations, cited]) {
+      if (ref.documentId == cited.documentId &&
+          ref.database == cited.database &&
+          seen.add(ref.chunkId)) {
+        citations.add(ref);
+      }
+    }
+    return CitationPdfTarget._(
+      roomId: roomId,
+      citations: List.unmodifiable(citations),
+      active: citations.indexWhere((ref) => ref.chunkId == cited.chunkId),
+    );
+  }
+
+  const CitationPdfTarget._({
     required this.roomId,
-    required List<SourceReference> citations,
-    this.active = 0,
-  })  : assert(citations.isNotEmpty, 'a cited document has a citation'),
-        assert(active >= 0 && active < citations.length, 'active is listed'),
-        citations = List.unmodifiable(citations);
+    required this.citations,
+    required this.active,
+  });
 
   final String roomId;
 
@@ -171,7 +188,7 @@ final class CitationPdfTarget extends PdfOpenTarget {
   String get title => _first.displayTitle;
 
   @override
-  String get key => 'rag-document:$roomId/${database ?? ''}/$documentId';
+  String get key => 'cited-document:$roomId/${database ?? ''}/$documentId';
 
   /// Its citations come from one conversation.
   @override

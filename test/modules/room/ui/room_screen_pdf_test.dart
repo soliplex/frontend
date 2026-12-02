@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -64,7 +66,7 @@ class _PdfApi extends FakeSoliplexApi {
     if (!hasDocumentFiles) {
       throw const NotFoundException(message: 'document not a local file');
     }
-    return _pdf;
+    return utf8.encode('%PDF $roomId/$database/$documentId');
   }
 
   /// The boxes requests made, as their chunk ids; [boxes] answers them.
@@ -875,16 +877,26 @@ void main() {
   });
 
   group('from the document filter', () {
+    const manual = RagDocument(
+      id: 'doc-9',
+      title: null,
+      uri: 'file:///srv/manual.pdf',
+      metadata: {'content_type': 'application/pdf'},
+    );
+
+    Future<void> openFromPicker(WidgetTester tester) async {
+      await tester.tap(find.byTooltip('Filter documents'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Open'));
+      await tester.pumpAndSettle();
+      views.ready();
+    }
+
     testWidgets('a PDF document opens over the picker, with its text',
         (tester) async {
       setWindow(tester, const Size(1600, 900));
       api.nextDocuments = const [
-        RagDocument(
-          id: 'doc-9',
-          title: null,
-          uri: 'file:///srv/manual.pdf',
-          metadata: {'content_type': 'application/pdf'},
-        ),
+        manual,
         RagDocument(id: 'doc-8', title: null, uri: 'file:///srv/a.docx'),
       ];
       await pump(tester, enableDocumentFilter: true);
@@ -899,8 +911,11 @@ void main() {
       views.document.report(const PdfViewStatus(textlessPages: {2}));
       await tester.pumpAndSettle();
 
-      expect(api.fetched, ['room-1/null/doc-9']);
-      expect(api.textAsked, ['room-1/null/doc-9']);
+      expect(utf8.decode(views.last.bytes!), '%PDF room-1/null/doc-9');
+      expect(
+        views.document.textBlocks.last.blocks?.single.text,
+        'Recovered by OCR',
+      );
       expect(find.byType(PdfViewerPane), findsOneWidget);
       // Only the citation viewer offers cited pages.
       expect(views.document.onlyPages, [null]);
@@ -909,6 +924,92 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(PdfViewerPane), findsNothing);
       expect(find.text('Select documents (2)'), findsOneWidget);
+    });
+
+    testWidgets('on a phone it opens as a page over the picker',
+        (tester) async {
+      setWindow(tester, const Size(400, 800));
+      api.nextDocuments = const [manual];
+      await pump(tester, enableDocumentFilter: true);
+
+      await openFromPicker(tester);
+      expect(find.byType(PdfViewerPane), findsOneWidget);
+      expect(find.byType(Dialog), findsNothing);
+
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pumpAndSettle();
+      expect(find.byType(PdfViewerPane), findsNothing);
+      expect(find.text('Select documents (1)'), findsOneWidget);
+    });
+
+    testWidgets('a quote taken there is added beneath the picker',
+        (tester) async {
+      setWindow(tester, const Size(1600, 900));
+      api.nextDocuments = const [manual];
+      await pump(tester, enableDocumentFilter: true);
+      await openFromPicker(tester);
+      views.document
+        ..report(
+          const PdfViewStatus(pageNumber: 1, pageCount: 5, hasSelection: true),
+        )
+        ..selection =
+            const PdfSelectedText(text: 'From the manual.', pageNumber: 4);
+      await tester.pump();
+
+      await tester.tap(find.text('Ask about this'));
+      await tester.pumpAndSettle();
+      // The picker is still open beneath: no way back to the chat from here.
+      expect(find.text('Added to your message'), findsOneWidget);
+      expect(find.text('Back to chat'), findsNothing);
+
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(
+        roomQuotes().peek('thread-1').single,
+        const PdfQuote(
+          text: 'From the manual.',
+          documentTitle: 'manual.pdf',
+          pageNumber: 4,
+        ),
+      );
+    });
+
+    testWidgets("a sent quote's card reopens a document opened there",
+        (tester) async {
+      setWindow(tester, const Size(1600, 900));
+      api
+        ..nextDocuments = const [manual]
+        ..nextThreadHistory = ThreadHistory(
+          messages: [
+            TextMessage(
+              id: 'u1',
+              user: ChatUser.user,
+              createdAt: DateTime(2026, 3, 1),
+              text: '${formatQuotedContext([
+                    const PdfQuote(
+                      text: 'Earlier.',
+                      documentTitle: 'manual.pdf',
+                      pageNumber: 7,
+                    ),
+                  ])}Why?',
+            ),
+          ],
+        );
+      await pump(tester, enableDocumentFilter: true);
+      await openFromPicker(tester);
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(QuoteCard));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(PdfViewerPane), findsOneWidget);
+      expect(views.last.initialPage, 7);
+      expect(utf8.decode(views.last.bytes!), '%PDF room-1/null/doc-9');
     });
   });
 
@@ -1073,7 +1174,7 @@ void main() {
 
       expect(find.byTooltip('View'), findsNothing);
       expect(views.document.onlyPages, [null]);
-      expect(api.textAsked, isEmpty);
+      expect(views.document.textBlocks, isEmpty);
     });
 
     testWidgets("shows the rendered pages of a document with no file",

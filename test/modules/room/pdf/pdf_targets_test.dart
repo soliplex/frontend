@@ -8,12 +8,37 @@ import 'package:soliplex_frontend/src/modules/room/pdf/pdf_quote.dart';
 import 'package:soliplex_frontend/src/modules/room/pdf/pdf_targets.dart';
 import 'package:soliplex_frontend/src/shared/pdf/pdf_source.dart';
 
+import '../../../helpers/fakes.dart';
+
 class _MockApi extends Mock implements SoliplexApi {}
+
+/// Answers every text request with one block whose text is the request, as
+/// room/database/document.
+class _EchoTextApi extends FakeSoliplexApi {
+  @override
+  Future<DocumentText> getDocumentText(
+    String roomId,
+    String documentId, {
+    String? database,
+    CancelToken? cancelToken,
+  }) async =>
+      DocumentText(
+        documentId: documentId,
+        blocks: [
+          DocumentTextBlock(
+            box:
+                const PassageBox(page: 2, left: 1, top: 9, right: 5, bottom: 3),
+            text: '$roomId/$database/$documentId',
+            label: 'text',
+          ),
+        ],
+      );
+}
 
 SourceReference _cited(
   String chunkId, {
   String documentId = 'doc-1',
-  String database = 'notes',
+  String? database = 'notes',
 }) =>
     SourceReference(
       documentId: documentId,
@@ -118,6 +143,11 @@ void main() {
         isFalse,
       );
       expect(LinkPdf(Uri.parse('https://e.com/a.pdf')).isThreadScoped, isFalse);
+      expect(
+        const RagDocumentPdf(roomId: 'r', documentId: 'doc-1', title: 'x')
+            .isThreadScoped,
+        isFalse,
+      );
     });
   });
 
@@ -201,12 +231,12 @@ void main() {
       when(() => api.getRagDocumentFile('r', 'doc-1', database: 'notes'))
           .thenAnswer((_) async => bytes);
       final source = pdfViewerSourceFor(
-        CitationPdfTarget(roomId: 'r', citations: [_cited('c1')]),
+        CitationPdfTarget.opened(_cited('c1'), const [], roomId: 'r'),
         api,
       );
       expect(source.title, 'notes.pdf');
       expect(source.origin, 'Cited document');
-      expect(source.cacheKey, 'rag-document:r/notes/doc-1');
+      expect(source.cacheKey, 'cited-document:r/notes/doc-1');
       // CitationPdfViewer shows a citation's pages when its file is gone.
       expect(source.whenGone, isNull);
       expect(await (source.load as PdfLoadBytes).fetch(), bytes);
@@ -322,9 +352,9 @@ void main() {
     });
   });
 
-  group('citationTargetFor', () {
+  group('CitationPdfTarget.opened', () {
     test("gathers the thread's citations of the document, each chunk once", () {
-      final target = citationTargetFor(
+      final target = CitationPdfTarget.opened(
         _cited('c2'),
         [
           _cited('c1'),
@@ -344,15 +374,15 @@ void main() {
     });
 
     test('keeps a citation the thread does not list yet', () {
-      final target = citationTargetFor(_cited('c3'), [], roomId: 'r');
+      final target = CitationPdfTarget.opened(_cited('c3'), [], roomId: 'r');
 
       expect(target.citations.single.chunkId, 'c3');
       expect(target.active, 0);
     });
 
     test('every citation of a document opens the same file', () {
-      final first = citationTargetFor(_cited('c1'), [], roomId: 'r');
-      final second = citationTargetFor(_cited('c2'), [], roomId: 'r');
+      final first = CitationPdfTarget.opened(_cited('c1'), [], roomId: 'r');
+      final second = CitationPdfTarget.opened(_cited('c2'), [], roomId: 'r');
 
       expect(first, second);
       expect(first.key, second.key);
@@ -360,20 +390,16 @@ void main() {
   });
 
   group('RAG documents', () {
-    test('a listed document equals a citation of it in the same database', () {
+    test('a listed document is never one of its citations', () {
+      // Different titles name the same document, and quotes find their file
+      // by title: equal targets would hide one behind the other.
       expect(
-        const RagDocumentPdf(
+        const RagDocumentPdf(roomId: 'r', documentId: 'doc-1', title: 'x'),
+        isNot(CitationPdfTarget.opened(
+          _cited('c1', database: null),
+          const [],
           roomId: 'r',
-          documentId: 'doc-1',
-          title: 'notes.pdf',
-          database: 'notes',
-        ),
-        CitationPdfTarget(roomId: 'r', citations: [_cited('c1')]),
-      );
-      expect(
-        const RagDocumentPdf(roomId: 'r', documentId: 'doc-1', title: 'x')
-            .isThreadScoped,
-        isFalse,
+        )),
       );
     });
 
@@ -398,6 +424,36 @@ void main() {
       );
     });
 
+    test('isPdfDocument reads the type without parameters or case', () {
+      for (final type in [
+        'application/pdf; charset=binary',
+        'Application/PDF'
+      ]) {
+        expect(
+          isPdfDocument(RagDocument(
+            id: '1',
+            title: null,
+            uri: 'file:///a.bin',
+            metadata: {'content_type': type},
+          )),
+          isTrue,
+          reason: type,
+        );
+      }
+    });
+
+    test('isPdfDocument goes by the path where the type is empty', () {
+      expect(
+        isPdfDocument(const RagDocument(
+          id: '1',
+          title: null,
+          uri: 'file:///a.pdf',
+          metadata: {'content_type': ''},
+        )),
+        isTrue,
+      );
+    });
+
     test('isPdfDocument goes by the path where no type is recorded', () {
       expect(
         isPdfDocument(const RagDocument(
@@ -415,7 +471,7 @@ void main() {
       );
     });
 
-    test('ragDocumentPdf names the document as the lists do, or is null', () {
+    test('ragDocumentPdf names the document as the lists do', () {
       final target = ragDocumentPdf(
         const RagDocument(
           id: 'doc-1',
@@ -424,43 +480,56 @@ void main() {
         ),
         roomId: 'r',
       );
-      expect(target?.documentId, 'doc-1');
-      expect(target?.title, 'notes.pdf');
-      expect(target?.database, isNull);
+      expect(target.documentId, 'doc-1');
+      expect(target.title, 'notes.pdf');
+    });
+  });
+
+  group('indexedTextFor', () {
+    final api = _EchoTextApi();
+
+    test("a listed document's text, with each block's page and edges",
+        () async {
+      final load = indexedTextFor(
+        const RagDocumentPdf(roomId: 'r', documentId: 'doc-1', title: 'x'),
+        api,
+      );
+      final block = (await load!()).single;
+      expect(block.text, 'r/null/doc-1');
       expect(
-        ragDocumentPdf(
-          const RagDocument(id: 'd', title: null, uri: 'file:///a.docx'),
-          roomId: 'r',
-        ),
-        isNull,
+        [
+          block.box.page,
+          block.box.left,
+          block.box.top,
+          block.box.right,
+          block.box.bottom,
+        ],
+        [2, 1, 9, 5, 3],
       );
     });
 
-    test('loadIndexedText maps the server blocks to the viewer', () async {
-      final api = _MockApi();
-      when(() => api.getDocumentText('r', 'doc-1', database: 'notes'))
-          .thenAnswer(
-        (_) async => DocumentText(
-          documentId: 'doc-1',
-          blocks: const [
-            DocumentTextBlock(
-              box: PassageBox(page: 2, left: 1, top: 9, right: 5, bottom: 3),
-              text: 'Hello',
-              label: 'text',
-            ),
-          ],
-        ),
-      );
-      final blocks = await loadIndexedText(
+    test("a cited document's text, from the database its citations name",
+        () async {
+      final load = indexedTextFor(
+        CitationPdfTarget.opened(_cited('c1'), const [], roomId: 'r'),
         api,
-        roomId: 'r',
-        documentId: 'doc-1',
-        database: 'notes',
       );
-      expect(blocks, hasLength(1));
-      expect(blocks.single.text, 'Hello');
-      expect(blocks.single.box.page, 2);
-      expect(blocks.single.box.top, 9);
+      expect((await load!()).single.text, 'r/notes/doc-1');
+    });
+
+    test('none for a file that was never indexed', () {
+      final file = WorkdirFile(
+        filename: 'out/report.pdf',
+        url: Uri.parse('https://e.com/x'),
+      );
+      for (final target in [
+        const RoomUploadPdf(roomId: 'r', filename: 'a.pdf'),
+        const ThreadUploadPdf(roomId: 'r', threadId: 't', filename: 'a.pdf'),
+        WorkdirPdf(roomId: 'r', threadId: 't', file: file),
+        LinkPdf(Uri.parse('https://e.com/a.pdf')),
+      ]) {
+        expect(indexedTextFor(target, api), isNull, reason: target.key);
+      }
     });
   });
 }

@@ -94,10 +94,9 @@ Widget _buildScreen({
   );
 }
 
-/// Serves the RAG documents' PDFs and indexed text, and records the asks.
+/// Serves a RAG document's PDF and indexed text, each naming the request
+/// it answers, as room/database/document.
 class _DocumentFilesApi extends FakeSoliplexApi {
-  final asked = <String>[];
-
   @override
   Future<Uint8List> getRagDocumentFile(
     String roomId,
@@ -106,8 +105,7 @@ class _DocumentFilesApi extends FakeSoliplexApi {
     Duration? timeout,
     CancelToken? cancelToken,
   }) async {
-    asked.add('file:$roomId/$documentId');
-    return Uint8List.fromList([0x25, 0x50, 0x44, 0x46]);
+    return utf8.encode('%PDF $roomId/$database/$documentId');
   }
 
   @override
@@ -117,8 +115,16 @@ class _DocumentFilesApi extends FakeSoliplexApi {
     String? database,
     CancelToken? cancelToken,
   }) async {
-    asked.add('text:$roomId/$documentId');
-    return DocumentText(documentId: documentId, blocks: const []);
+    return DocumentText(
+      documentId: documentId,
+      blocks: [
+        DocumentTextBlock(
+          box: const PassageBox(page: 1, left: 0, top: 9, right: 9, bottom: 0),
+          text: '$roomId/$database/$documentId',
+          label: 'text',
+        ),
+      ],
+    );
   }
 }
 
@@ -1223,7 +1229,11 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(PdfViewerPane), findsOneWidget);
-      expect(api.asked, ['file:room-1/d1', 'text:room-1/d1']);
+      expect(utf8.decode(views.last.bytes!), '%PDF room-1/null/d1');
+      expect(
+        views.document.textBlocks.last.blocks?.single.text,
+        'room-1/null/d1',
+      );
     });
 
     testWidgets('shows retry button on documents error', (tester) async {

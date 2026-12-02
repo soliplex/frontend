@@ -22,15 +22,13 @@ import 'pdf_targets.dart';
 final _logger = LogManager.instance.getLogger('soliplex_frontend.pdf_viewer');
 
 /// Builds the viewer for a cited document: [source] opened at [page], with
-/// [passage] marked once it is known, [banner] under its header,
-/// [loadIndexedText] for the document's text as it was indexed, and
+/// [passage] marked once it is known, [banner] under its header, and
 /// [citedPages] — the pages its citations come from — to show alone.
 typedef CitationPaneBuilder = Widget Function(
   PdfViewerSource source, {
   required int page,
   required PdfPassage? passage,
   required Widget banner,
-  required Future<List<PdfTextBlock>> Function() loadIndexedText,
   required Set<int>? citedPages,
 });
 
@@ -203,12 +201,6 @@ class _CitationPdfViewerState extends State<CitationPdfViewer> {
       _source(),
       page: passage?.firstPage ?? page,
       passage: passage,
-      loadIndexedText: () => loadIndexedText(
-        widget.api,
-        roomId: widget.target.roomId,
-        documentId: widget.target.documentId,
-        database: widget.target.database,
-      ),
       citedPages: _citedPages,
       banner: _CitationStrip(
         citation: citation,

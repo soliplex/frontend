@@ -400,6 +400,23 @@ void main() {
       expect(changed, isNull);
     });
 
+    testWidgets('offers no Open without a way to open', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: DocumentPicker(
+              documents: _docs,
+              selected: const {},
+              onChanged: (_) {},
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('Report.pdf'), findsOneWidget);
+      expect(find.byTooltip('Open'), findsNothing);
+    });
+
     testWidgets('showDocumentPicker passes the open through', (tester) async {
       final opened = <RagDocument>[];
       await tester.pumpWidget(

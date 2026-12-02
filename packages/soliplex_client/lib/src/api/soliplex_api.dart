@@ -1393,7 +1393,7 @@ class SoliplexApi {
   ///
   /// It is the original haiku.rag stored when it ingested the document. A
   /// document ingested before haiku.rag 0.113, whose database was not rebuilt
-  /// with `--originals`, has none; nor does one ingested from an image.
+  /// with `--originals`, has none.
   ///
   /// Parameters:
   /// - [roomId]: The room's ID (must not be empty)
