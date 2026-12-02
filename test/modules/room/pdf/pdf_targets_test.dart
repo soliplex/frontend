@@ -207,6 +207,8 @@ void main() {
       expect(source.title, 'notes.pdf');
       expect(source.origin, 'Cited document');
       expect(source.cacheKey, 'rag-document:r/notes/doc-1');
+      // CitationPdfViewer shows a citation's pages when its file is gone.
+      expect(source.whenGone, isNull);
       expect(await (source.load as PdfLoadBytes).fetch(), bytes);
     });
 
@@ -219,7 +221,11 @@ void main() {
       );
       expect(source.title, 'a.pdf');
       expect(source.origin, 'Room document');
-      expect(source.whenGone?.heading, 'No PDF of this document is available');
+      expect(source.whenGone, (
+        heading: 'No PDF of this document is available',
+        detail: 'The document may have been removed, its original may not '
+            'have been kept, or this server may not serve document files.',
+      ));
       expect(await (source.load as PdfLoadBytes).fetch(), bytes);
     });
 

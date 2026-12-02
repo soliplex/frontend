@@ -80,7 +80,6 @@ PdfViewerSource pdfViewerSourceFor(PdfOpenTarget target, SoliplexApi api) =>
           title: target.title,
           origin: 'Cited document',
           cacheKey: target.key,
-          whenGone: _noStoredPdf,
           load: PdfLoadBytes(
             () => api.getRagDocumentFile(
               roomId,
@@ -97,11 +96,13 @@ PdfViewerSource pdfViewerSourceFor(PdfOpenTarget target, SoliplexApi api) =>
         ),
     };
 
-/// The server lists a document but keeps no PDF of it: its original was
-/// not stored when it was indexed, or is not a PDF.
+/// A listed document's file came back 404. The client can't tell which of
+/// [SoliplexApi.getRagDocumentFile]'s causes it was, so the text names
+/// those a document listed as a PDF can meet rather than guess.
 const _noStoredPdf = (
   heading: 'No PDF of this document is available',
-  detail: "The server didn't keep the file it was indexed from.",
+  detail: 'The document may have been removed, its original may not have '
+      'been kept, or this server may not serve document files.',
 );
 
 /// Whether [document] was indexed from a PDF, as far as the listing says:
