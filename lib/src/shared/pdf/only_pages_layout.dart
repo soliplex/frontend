@@ -89,9 +89,12 @@ class PdfPlaceAfterRelayout {
 
 /// pdfrx's default sizing, except where the pages shown change: there the
 /// default keeps its place by the page in view as a fraction of its height,
-/// which a hidden page — of no height — can't give, and the view lands at
-/// the top. Instead the view goes to [place]'s pending place, at the zoom
-/// it was at.
+/// which a hidden page — of no height — can't give: hiding the page in view
+/// lands at the top of the next page shown, or the bottom of the last; and a
+/// hidden page in view, with no neighbour under the view's top left, divides
+/// by its zero height and sends the view out of the document. Instead the
+/// view goes to [place]'s pending place, at the zoom it was at, raised to
+/// the new minimum if below it.
 @immutable
 class KeepPlaceSizeDelegateProvider extends PdfViewerSizeDelegateProvider {
   const KeepPlaceSizeDelegateProvider(this.place);
@@ -148,21 +151,22 @@ class _KeepPlaceSizeDelegate implements PdfViewerSizeDelegate {
       );
 
   /// The zoom limits are measured on [pageNumber], the page that was in
-  /// view; one just hidden has no height to measure, so the page the view
-  /// is about to land on — or the nearest shown — stands in for it.
+  /// view; a hidden one has no height to measure, so the page the view
+  /// is about to land on — or the one it lies on — stands in for it.
   int? _shownPage(PdfPageLayout? layout, int? pageNumber) {
     if (layout == null || pageNumber == null) return pageNumber;
     final rects = layout.pageLayouts;
-    bool shown(int page) =>
-        page >= 1 && page <= rects.length && rects[page - 1].height > 0;
-    if (shown(pageNumber)) return pageNumber;
+    bool inDocument(int page) => page >= 1 && page <= rects.length;
+    if (!inDocument(pageNumber)) return pageNumber;
+    final shown = pageShownFor(rects, pageNumber);
+    if (shown == pageNumber) return pageNumber;
     final landing = _place.pending?.page;
-    if (landing != null && shown(landing)) return landing;
-    for (var distance = 1; distance < rects.length; distance++) {
-      if (shown(pageNumber - distance)) return pageNumber - distance;
-      if (shown(pageNumber + distance)) return pageNumber + distance;
+    if (landing != null &&
+        inDocument(landing) &&
+        pageShownFor(rects, landing) == landing) {
+      return landing;
     }
-    return pageNumber;
+    return shown ?? pageNumber;
   }
 
   @override
@@ -230,6 +234,45 @@ class _KeepPlaceSizeDelegate implements PdfViewerSizeDelegate {
       zoom: zoom,
     );
   }
+}
+
+/// The page that shows where [page], 1-based, lies in [pageLayouts]: the
+/// page itself, or for a hidden one the page [OnlyPagesLayout] lays it flat
+/// on — the next page shown, or the last when none follows. Null when no
+/// page shows.
+int? pageShownFor(List<Rect> pageLayouts, int page) {
+  bool shows(int page) =>
+      pageLayouts[page - 1].width > 0 && pageLayouts[page - 1].height > 0;
+  for (var next = page; next <= pageLayouts.length; next++) {
+    if (shows(next)) return next;
+  }
+  for (var previous = page - 1; previous >= 1; previous--) {
+    if (shows(previous)) return previous;
+  }
+  return null;
+}
+
+/// Where to land once [shownAfter] are the pages shown (null: every page),
+/// with [page] in [view], laid out as [pageLayouts]: see [placeAfter]. A
+/// hidden [page] has no size to place by, so [pageShownFor] stands in for
+/// it. Null when no page shows.
+PdfPlace? placeOnceShown({
+  required List<Rect> pageLayouts,
+  required int page,
+  required Rect view,
+  required Set<int>? shownAfter,
+}) {
+  final shown = pageShownFor(pageLayouts, page);
+  if (shown == null) return null;
+  final rect = pageLayouts[shown - 1];
+  return placeAfter(
+    page: shown,
+    fraction: Offset(
+      (view.left - rect.left) / rect.width,
+      (view.top - rect.top) / rect.height,
+    ),
+    shownAfter: shownAfter,
+  );
 }
 
 /// Where to land once [shownAfter] are the pages shown (null: every page),

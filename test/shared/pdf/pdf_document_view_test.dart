@@ -48,6 +48,16 @@ void main() {
       expect(status.copyWith(currentMatch: () => 3).currentMatch, 3);
     });
 
+    test('keeps the textless pages it is given from later change', () {
+      final pages = {2};
+      final copied = status.copyWith(textlessPages: pages);
+
+      pages.add(3);
+
+      expect(copied.textlessPages, {2});
+      expect(() => copied.textlessPages.add(4), throwsUnsupportedError);
+    });
+
     test('is equal by value', () {
       const same = PdfViewStatus(
         pageNumber: 2,
