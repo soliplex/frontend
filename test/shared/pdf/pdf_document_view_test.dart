@@ -4,6 +4,25 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:soliplex_frontend/src/shared/pdf/pdf_document_view.dart';
 
 void main() {
+  group('pagesInDocument', () {
+    test('keeps the pages the document has, first and last included', () {
+      expect(pagesInDocument({1, 3, 5}, pageCount: 5), {1, 3, 5});
+    });
+
+    test('drops pages outside the document', () {
+      expect(pagesInDocument({0, 2, 6, 99}, pageCount: 5), {2});
+    });
+
+    test('shows every page when none of those named exists', () {
+      expect(pagesInDocument({0, 6}, pageCount: 5), isNull);
+      expect(pagesInDocument({}, pageCount: 5), isNull);
+    });
+
+    test('shows every page when asked to', () {
+      expect(pagesInDocument(null, pageCount: 5), isNull);
+    });
+  });
+
   group('PdfViewStatus', () {
     const status = PdfViewStatus(
       pageNumber: 2,
