@@ -43,6 +43,35 @@ store.dispose();
 - **Disabled views.** A view with `enabled: false` shows the surface but takes
   no input, for example while a run is in progress.
 
+## Placement
+
+The backend names each surface with a short id that is unique in its thread
+(`ui-1`, `ui-2`, ...). The agent places a surface in its reply with a fenced
+block in the `a2ui` language (`a2uiFenceLanguage`) whose only line is that
+id:
+
+````markdown
+Here are the options:
+
+```a2ui
+ui-2
+```
+
+Pick the ones that apply.
+````
+
+- `a2uiPlacedSurfaceIds(text)` lists the ids a reply places. A fence still
+  streaming in places nothing yet.
+- `store.messageIdOfSurface(id)` finds the activity that showed a surface,
+  and `store.surfaceIdOf(messageId)` goes the other way. Read in a `Watch`,
+  both update when a surface arrives, so a fence drawn first fills in.
+- `store.copyableText(text)` is the reply as a reader copies it: each placed
+  surface becomes a JSON code block of the A2UI messages that built it, which
+  another A2UI renderer can draw. `replaceA2uiFences` is the general form.
+
+The room draws a placed surface where its fence is, and every other surface
+under the reply of the run that showed it.
+
 ## Rendering
 
 `soliplexA2uiCatalog` is the A2UI 1.0 basic catalog with `a2ui_flutter`'s own

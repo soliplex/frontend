@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:signals_flutter/signals_flutter.dart';
 import 'package:soliplex_a2ui/soliplex_a2ui.dart';
 import 'package:soliplex_logging/soliplex_logging.dart';
 
@@ -149,5 +152,75 @@ void main() {
     expect(store.surface('a2ui-surface-call_2').value, isNull);
     expect(surface.isDisposed, isTrue);
     await done;
+  });
+
+  group('surface lookups', () {
+    test('map an activity and its surface to each other', () {
+      store.apply(nameFormMessageId, nameFormContent());
+
+      expect(store.surfaceIdOf(nameFormMessageId), 'name_form_call_1');
+      expect(store.messageIdOfSurface('name_form_call_1'), nameFormMessageId);
+      expect(store.messageIdOfSurface('ui-9'), isNull);
+    });
+
+    test('tell an effect when a surface arrives', () {
+      final seen = <String?>[];
+      final stop = effect(() {
+        seen.add(store.messageIdOfSurface('name_form_call_1'));
+      });
+      addTearDown(stop);
+
+      store.apply(nameFormMessageId, nameFormContent());
+
+      expect(seen, [null, nameFormMessageId]);
+    });
+
+    test('forget a surface its activity replaced with a new one', () {
+      store
+        ..apply(nameFormMessageId, nameFormContent())
+        ..apply(nameFormMessageId, nameFormContent(surfaceId: 'ui-2'));
+
+      expect(store.messageIdOfSurface('name_form_call_1'), isNull);
+      expect(store.surfaceIdOf(nameFormMessageId), 'ui-2');
+    });
+
+    test('can be fed from inside an effect that reads them', () {
+      final source = signal(nameFormContent());
+      final stop = effect(() {
+        store
+          ..surfaceIdOf(nameFormMessageId)
+          ..apply(nameFormMessageId, source.value);
+      });
+      addTearDown(stop);
+
+      source.value = nameFormContent(surfaceId: 'ui-2');
+
+      expect(store.surfaceIdOf(nameFormMessageId), 'ui-2');
+    });
+  });
+
+  group('copyableText', () {
+    test('copies a placed surface as the JSON of its messages', () {
+      store.apply(nameFormMessageId, nameFormContent());
+
+      final text = store.copyableText(
+        'Before\n\n```a2ui\nname_form_call_1\n```\n\nAfter',
+      );
+
+      final match = RegExp(r'^Before\n\n```json\n([\s\S]*)\n```\n\nAfter$')
+          .firstMatch(text);
+      expect(match, isNotNull);
+      expect(
+        jsonDecode(match!.group(1)!),
+        nameFormContent()[a2uiOperationsField],
+      );
+    });
+
+    test('leaves out a surface it does not hold', () {
+      expect(
+        store.copyableText('Before\n\n```a2ui\nui-9\n```\n\nAfter'),
+        'Before\n\nAfter',
+      );
+    });
   });
 }

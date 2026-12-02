@@ -33,4 +33,50 @@ void main() {
       expect(operationsOf({a2uiOperationsField: 'nope'}), isNull);
     });
   });
+
+  group('a2uiPlacedSurfaceIds', () {
+    test('lists the surfaces a text places, in its order', () {
+      const text = 'Intro\n\n```a2ui\nui-1\n```\n\nMiddle\n\n'
+          '````a2ui\n  ui-2  \n````\n\nEnd';
+
+      expect(a2uiPlacedSurfaceIds(text), ['ui-1', 'ui-2']);
+    });
+
+    test('reads tildes and any case of the language', () {
+      expect(a2uiPlacedSurfaceIds('~~~A2UI\nui-3\n~~~'), ['ui-3']);
+    });
+
+    test('ignores a fence still open and fences in other languages', () {
+      const text = '```json\nui-1\n```\n\n```a2ui\nui-2\n';
+
+      expect(a2uiPlacedSurfaceIds(text), isEmpty);
+    });
+
+    test('ignores a fence holding more than one line', () {
+      expect(a2uiPlacedSurfaceIds('```a2ui\nui-1\nui-2\n```'), isEmpty);
+    });
+  });
+
+  group('replaceA2uiFences', () {
+    test('replaces each fence with what it gives for the id', () {
+      const text = 'Before\n\n```a2ui\nui-1\n```\n\nAfter';
+
+      expect(
+        replaceA2uiFences(text, (id) => '[$id]'),
+        'Before\n\n[ui-1]\n\nAfter',
+      );
+    });
+
+    test('closes up the lines a fence replaced by nothing leaves', () {
+      const text = 'Before\n\n```a2ui\nui-1\n```\n\nAfter';
+
+      expect(replaceA2uiFences(text, (_) => ''), 'Before\n\nAfter');
+    });
+
+    test('keeps a text without fences as it is', () {
+      const text = 'Just text\n\n```dart\nx\n```';
+
+      expect(replaceA2uiFences(text, (_) => 'x'), text);
+    });
+  });
 }
