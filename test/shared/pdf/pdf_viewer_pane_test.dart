@@ -581,6 +581,28 @@ void main() {
       expect(find.text('Retry'), findsNothing);
     });
 
+    testWidgets("a file that is gone says the source's reason when it has one",
+        (tester) async {
+      await pump(
+        tester,
+        PdfViewerSource(
+          title: 'report.pdf',
+          origin: 'Room document',
+          cacheKey: 'rag-document:r//doc-1',
+          whenGone: (heading: 'No PDF here', detail: 'None was kept.'),
+          load: PdfLoadBytes(
+            () async => throw const NotFoundException(message: 'gone'),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('No PDF here'), findsOneWidget);
+      expect(find.text('None was kept.'), findsOneWidget);
+      expect(find.text('This file is no longer available'), findsNothing);
+      expect(find.text('Retry'), findsNothing);
+    });
+
     testWidgets('any other fetch failure retries', (tester) async {
       var attempts = 0;
       await pump(

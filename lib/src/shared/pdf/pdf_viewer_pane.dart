@@ -30,8 +30,8 @@ void _logFetchFailure(
   required String source,
 }) {
   if (error is Exception || error is ArgumentError) {
-    // The fetches call the API client — the file fetches pdf_targets.dart
-    // builds, and CitationPdfViewer's getDocumentText: its exceptions carry
+    // The fetches call the API client — the file fetches and the
+    // getDocumentText fetch pdf_targets.dart builds: its exceptions carry
     // status codes, hosts, paths and the server's own reason — the token
     // travels in a header the transport does not quote — and its
     // ArgumentError holds the id, name or path it refused, which `source`
@@ -697,10 +697,13 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
   Widget _buildFailure(_FailureKind kind) {
     final title = widget.source.title;
     final (heading, detail) = switch (kind) {
-      _FailureKind.gone => (
-          'This file is no longer available',
-          '$title was removed or renamed.',
-        ),
+      _FailureKind.gone => switch (widget.source.whenGone) {
+          (:final heading, :final detail) => (heading, detail),
+          null => (
+              'This file is no longer available',
+              '$title was removed or renamed.',
+            ),
+        },
       _FailureKind.badAddress => (
           "Couldn't open $title",
           "Its address isn't one this app can request.",

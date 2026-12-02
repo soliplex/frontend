@@ -94,6 +94,34 @@ Widget _buildScreen({
   );
 }
 
+/// Serves the RAG documents' PDFs and indexed text, and records the asks.
+class _DocumentFilesApi extends FakeSoliplexApi {
+  final asked = <String>[];
+
+  @override
+  Future<Uint8List> getRagDocumentFile(
+    String roomId,
+    String documentId, {
+    String? database,
+    Duration? timeout,
+    CancelToken? cancelToken,
+  }) async {
+    asked.add('file:$roomId/$documentId');
+    return Uint8List.fromList([0x25, 0x50, 0x44, 0x46]);
+  }
+
+  @override
+  Future<DocumentText> getDocumentText(
+    String roomId,
+    String documentId, {
+    String? database,
+    CancelToken? cancelToken,
+  }) async {
+    asked.add('text:$roomId/$documentId');
+    return DocumentText(documentId: documentId, blocks: const []);
+  }
+}
+
 /// Build variant that hands back the [ServerEntry] and
 /// [UploadTrackerRegistry] so tests can interact with the tracker
 /// (e.g., pre-populate it before the screen mounts).
@@ -1168,6 +1196,34 @@ void main() {
         scrollable: find.byType(Scrollable).first,
       );
       expect(find.text('DOCUMENTS (1)'), findsOneWidget);
+    });
+
+    testWidgets('opens a PDF document in the viewer, with its text',
+        (tester) async {
+      final api = _DocumentFilesApi()
+        ..nextRoom = _testRoom
+        ..nextDocuments = const [
+          RagDocument(id: 'd1', title: 'Report', uri: '/docs/report.pdf'),
+        ];
+      final views = FakePdfDocumentViews(readyOnBuild: true);
+      await tester.pumpWidget(
+        _buildScreen(api: api, pdfDocumentViewFactory: views.call),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(
+        find.byTooltip('Open'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.byTooltip('Open'));
+      await tester.pumpAndSettle();
+      views.ready();
+      views.document.report(const PdfViewStatus(textlessPages: {1}));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(PdfViewerPane), findsOneWidget);
+      expect(api.asked, ['file:room-1/d1', 'text:room-1/d1']);
     });
 
     testWidgets('shows retry button on documents error', (tester) async {
