@@ -28,11 +28,13 @@ final Logger _logger = LogManager.instance.getLogger('soliplex_client.replay');
 /// `text` is always the message's text. `parts` is set only when the message
 /// carried an attachment — an image, or a placeholder for one that could not be
 /// rebuilt — the only case where the ordered form says more than `text` alone.
-/// So a non-null `parts` always satisfies [TextMessage.fromParts].
+/// So a non-null `parts` always satisfies [TextMessage.fromParts]. `name` is
+/// the message's AG-UI name, or null when it has none.
 typedef RunUserMessage = ({
   String messageId,
   List<MessagePart>? parts,
   String text,
+  String? name,
 });
 
 /// What a run's GET yielded: the AG-UI events the backend streamed, plus the
@@ -728,6 +730,7 @@ TextMessage _hydratedUserMessage(
         id: userMessage.messageId,
         parts: parts,
         runId: runId,
+        name: userMessage.name,
       );
     }
     _logger.error(
@@ -741,6 +744,7 @@ TextMessage _hydratedUserMessage(
     user: ChatUser.user,
     text: userMessage.text,
     runId: runId,
+    name: userMessage.name,
   );
 }
 
@@ -873,7 +877,13 @@ RunUserMessage? _extractUserMessage(
     logContext: 'message $id in run $runId of thread $threadId',
   );
 
-  return (messageId: id, parts: content.parts, text: content.text);
+  final rawName = lastUserMessage['name'];
+  return (
+    messageId: id,
+    parts: content.parts,
+    text: content.text,
+    name: rawName is String && rawName.isNotEmpty ? rawName : null,
+  );
 }
 
 /// The tool messages that end run [runId]'s input, after its last other

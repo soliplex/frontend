@@ -241,6 +241,47 @@ void main() {
       );
     });
 
+    group('getThreadHistory a user message name', () {
+      test('is read back onto the message and its wire form', () async {
+        stubThread({
+          'run-1': {
+            'run_id': 'run-1',
+            'created': '2026-01-07T01:00:00.000Z',
+            'finished': '2026-01-07T01:00:30.000Z',
+          },
+        });
+        stubRun(
+          'run-1',
+          runInput: {
+            'messages': [
+              {
+                'role': 'user',
+                'id': 'a2ui-action-user-1',
+                'name': 'a2ui_action_context_x',
+                'content': 'A2UI user action:\n{"name":"submit"}',
+              },
+            ],
+          },
+          events: [
+            {'type': 'RUN_STARTED', 'threadId': 'thread-456', 'runId': 'run-1'},
+            {
+              'type': 'RUN_FINISHED',
+              'threadId': 'thread-456',
+              'runId': 'run-1',
+            },
+          ],
+        );
+
+        final history = await api.getThreadHistory('room-123', 'thread-456');
+
+        final message = history.messages.single as TextMessage;
+        expect(message.name, 'a2ui_action_context_x');
+        expect(isA2uiActionMessage(message), isTrue);
+        final wire = history.transcript.messages.single as UserMessage;
+        expect(wire.name, 'a2ui_action_context_x');
+      });
+    });
+
     group('getThreadHistory the run its transcript ends with', () {
       Map<String, dynamic> listed(String runId, {required int minute}) => {
             'run_id': runId,
