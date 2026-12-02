@@ -975,7 +975,6 @@ class _RoomScreenState extends State<RoomScreen> {
   /// which stays open beneath it.
   void _presentDocument(RagDocument document) {
     final target = ragDocumentPdf(document, roomId: widget.roomId);
-    if (target == null) return;
     _openedPdfs.add(target);
     unawaited(
       presentPdfViewer(
@@ -2222,7 +2221,7 @@ class _RoomScreenState extends State<RoomScreen> {
     Map<String, MessageState> messageStates,
   ) =>
       _openPdf(
-        citationTargetFor(
+        CitationPdfTarget.opened(
           cited,
           messageStates.values.expand((state) => state.sourceReferences),
           roomId: widget.roomId,
@@ -2333,7 +2332,6 @@ class _RoomScreenState extends State<RoomScreen> {
           required page,
           required passage,
           required banner,
-          required loadIndexedText,
           required citedPages,
         }) =>
             _pdfViewerPane(
@@ -2342,7 +2340,6 @@ class _RoomScreenState extends State<RoomScreen> {
           page: page,
           passage: passage,
           banner: banner,
-          loadIndexedText: loadIndexedText,
           citedPages: citedPages,
           onClose: onClose,
           onQuoteAdded: onQuoteAdded,
@@ -2355,16 +2352,6 @@ class _RoomScreenState extends State<RoomScreen> {
       page: page,
       onClose: onClose,
       onQuoteAdded: onQuoteAdded,
-      loadIndexedText: switch (target) {
-        RagDocumentPdf(:final roomId, :final documentId, :final database) =>
-          () => loadIndexedText(
-                api,
-                roomId: roomId,
-                documentId: documentId,
-                database: database,
-              ),
-        _ => null,
-      },
     );
   }
 
@@ -2376,7 +2363,6 @@ class _RoomScreenState extends State<RoomScreen> {
     VoidCallback? onQuoteAdded,
     PdfPassage? passage,
     Widget? banner,
-    Future<List<PdfTextBlock>> Function()? loadIndexedText,
     Set<int>? citedPages,
   }) =>
       PdfViewerPane(
@@ -2384,7 +2370,8 @@ class _RoomScreenState extends State<RoomScreen> {
         initialPage: page,
         passage: passage,
         banner: banner,
-        loadIndexedText: loadIndexedText,
+        loadIndexedText:
+            indexedTextFor(target, widget.serverEntry.connection.api),
         citedPages: citedPages,
         documentViewFactory: widget.pdfDocumentViewFactory,
         onClose: onClose,

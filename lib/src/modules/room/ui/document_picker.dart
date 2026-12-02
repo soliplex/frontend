@@ -3,10 +3,9 @@ import 'package:soliplex_client/soliplex_client.dart' hide State;
 import 'package:soliplex_logging/soliplex_logging.dart';
 
 import '../../../shared/document_display.dart';
-import '../pdf/pdf_targets.dart';
 import 'document_label.dart';
+import 'document_open_action.dart';
 import 'document_source.dart';
-import 'file_list_row.dart';
 import 'package:soliplex_design/soliplex_design.dart';
 
 final Logger _logger =
@@ -28,7 +27,7 @@ class DocumentPicker extends StatefulWidget {
   final ValueChanged<int>? onSearchChanged;
 
   /// Opens a document in the PDF viewer; offered on those indexed from a
-  /// PDF ([isPdfDocument]). Its tap leaves the selection alone.
+  /// PDF ([DocumentOpenAction]). Its tap leaves the selection alone.
   final ValueChanged<RagDocument>? onOpen;
 
   @override
@@ -152,16 +151,10 @@ class _DocumentPickerState extends State<DocumentPicker> {
                               ],
                             ),
                           ),
-                          if (widget.onOpen case final onOpen?
-                              when isPdfDocument(doc))
-                            SizedBox(
-                              height: FileRowAction.extent,
-                              child: FileRowAction(
-                                icon: Icons.visibility_outlined,
-                                tooltip: 'Open',
-                                onTap: () => onOpen(doc),
-                              ),
-                            ),
+                          DocumentOpenAction(
+                            document: doc,
+                            onOpen: widget.onOpen,
+                          ),
                         ],
                       ),
                       value: selected,

@@ -130,10 +130,9 @@ class PdfViewerPane extends StatefulWidget {
   /// fetched at all (gone, or an address the client refuses).
   final PdfDownload? download;
 
-  /// Fetches the document's text as it was indexed, block by block: what
-  /// the LLM can find in it, OCR included. Its blocks make a scanned page's
-  /// paragraphs tappable, and *Show indexed text* frames them all. Null — the
-  /// document was never indexed — offers neither.
+  /// Fetches the document's text as it was indexed, block by block, OCR
+  /// included. Its blocks make a scanned page's paragraphs tappable, and
+  /// *Show indexed text* frames them all. Null offers neither.
   final Future<List<PdfTextBlock>> Function()? loadIndexedText;
 
   /// The pages the document's citations come from, 1-based: *Only cited

@@ -15,16 +15,15 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   highlighted and outlined. A strip names the citation and steps between the
   thread's other citations of the same document. The passage is marked a
   paragraph or block at a time, never finer. This needs a server with the
-  document file and boxes routes; a document the server has no PDF for (no
-  stored original, or one that is not a PDF) shows its rendered pages, as
-  before.
+  document file and boxes routes; for a document the server serves no PDF
+  of, the cited pages open as the server renders them.
 - **Only cited pages:** a cited PDF opens showing just the pages its
-  citations in the thread come from; the header says how many. A **View**
-  menu turns that off, and offers **Show context** (a fainter wash on the
-  rest of what the answer drew on) and **Show indexed text** (a frame on
-  every block the server indexed, to spot text the LLM can't find). Search
-  still covers the whole document: going to a match on a hidden page shows
-  every page.
+  citations in the thread come from; the header says how many it shows. A
+  **View** menu turns that off, and offers **Show context** (a fainter wash
+  on the rest of what the answer drew on) and **Show indexed text** (a frame
+  on every block the server indexed, to spot text it missed). Search still
+  covers the whole document: going to a match on a hidden page shows every
+  page.
 - **OCR text** for scanned pages of a cited PDF. Where a page has no text of
   its own, tapping a paragraph shows the text the server read from the scan
   when it ingested it, to select, copy, or ask about; a line under the header
@@ -32,9 +31,9 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   dragging across the page. This needs a server with the document text
   route.
 - **Open** (eye icon) on the room's documents, in **Filter documents** and in
-  room info, opens a document indexed from a PDF in the viewer, with its OCR
-  text and **Show indexed text**. A document the server keeps no PDF of says
-  so.
+  room info, opens a document indexed from a PDF in the viewer, with
+  **Show indexed text** and the OCR text of its scanned pages. When the
+  server serves no PDF of it, the viewer says none is available.
 
 ### Changed
 
