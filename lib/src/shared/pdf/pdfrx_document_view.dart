@@ -12,6 +12,7 @@ import 'only_pages_layout.dart';
 import 'paper_highlight_painter.dart';
 import 'pdf_document_view.dart';
 import 'pdf_runtime.dart' if (dart.library.js_interop) 'pdf_runtime_web.dart';
+import 'textless_pages.dart';
 
 /// The [PdfDocumentViewFactory] the app uses: pdfrx over PDFium.
 ///
@@ -200,17 +201,21 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     if (!_viewer.isReady) return null;
     final page = _viewer.pageNumber;
     if (page == null) return null;
-    final rect = _viewer.layout.pageLayouts[page - 1];
-    if (rect.width <= 0 || rect.height <= 0) return null;
-    final view = _viewer.visibleRect;
-    return placeAfter(
+    return placeOnceShown(
+      pageLayouts: _viewer.layout.pageLayouts,
       page: page,
-      fraction: Offset(
-        (view.left - rect.left) / rect.width,
-        (view.top - rect.top) / rect.height,
-      ),
+      view: _viewer.visibleRect,
       shownAfter: shown,
     );
+  }
+
+  /// The page that shows where pdfrx's current [page] lies. pdfrx can name a
+  /// hidden page: the target of a jump to one (End goes to the last page),
+  /// or, with three or more pages fully in view, one picked by scroll
+  /// position over every page.
+  int? _shownPage(int? page) {
+    if (page == null || !_viewer.isReady) return page;
+    return pageShownFor(_viewer.layout.pageLayouts, page) ?? page;
   }
 
   /// A box as pdfrx's rect, its edges ordered whichever way they came.
@@ -350,41 +355,27 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     _update(
       (s) => s.copyWith(
         pageCount: document.pages.length,
-        pageNumber: viewer.pageNumber,
+        pageNumber: _shownPage(viewer.pageNumber),
       ),
     );
     if (_reportedReady) return;
     _reportedReady = true;
     widget.request.onReady(this);
-    unawaited(_findTextlessPages(document));
+    unawaited(
+      findTextlessPages(
+        document,
+        source: widget.request.sourceName,
+        stopped: () => !mounted,
+        report: _onTextlessPages,
+      ),
+    );
   }
 
-  /// Fewer characters than this on a page, whitespace aside, and the page
-  /// counts as carrying no text: a scan, perhaps with a stray OCR'd page
-  /// number or a watermark.
-  static const _textlessBelow = 16;
-
-  /// Checks each page for text of its own, one at a time after the
-  /// document opens, reporting the textless ones as they are found.
-  Future<void> _findTextlessPages(PdfDocument document) async {
-    final found = <int>{};
-    for (final page in document.pages) {
-      final PdfPageRawText? text;
-      try {
-        text = await page.loadText();
-      } on Exception {
-        // A page whose text can't be read is left as it is: it still has
-        // whatever selection pdfrx can give it.
-        continue;
-      }
-      if (!mounted) return;
-      if (text == null) continue;
-      final characters = text.fullText.replaceAll(RegExp(r'\s'), '').length;
-      if (characters < _textlessBelow) {
-        found.add(page.pageNumber);
-        _update((s) => s.copyWith(textlessPages: {...found}));
-      }
-    }
+  /// A page found textless after the blocks arrived takes their tap
+  /// targets; pdfrx builds those only when the viewer updates.
+  void _onTextlessPages(Set<int> pages) {
+    _update((s) => s.copyWith(textlessPages: pages));
+    if (_textBlocks != null) _viewer.invalidate();
   }
 
   /// pdfrx builds its error banner from inside the viewer's build; the
@@ -421,7 +412,8 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
         null => const SequentialPagesLayout(),
       },
       onViewerReady: _onViewerReady,
-      onPageChanged: (page) => _update((s) => s.copyWith(pageNumber: page)),
+      onPageChanged: (page) =>
+          _update((s) => s.copyWith(pageNumber: _shownPage(page))),
       // The passage first, so a search match shows on top of it.
       pagePaintCallbacks: [_paintPassage, _paintTextBlocks, _paintMatches],
       pageOverlaysBuilder: _textBlockTargets,

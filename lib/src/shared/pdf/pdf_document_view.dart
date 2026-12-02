@@ -58,7 +58,9 @@ class PdfViewStatus {
         searching: searching ?? this.searching,
         matchCount: matchCount ?? this.matchCount,
         currentMatch: currentMatch == null ? this.currentMatch : currentMatch(),
-        textlessPages: textlessPages ?? this.textlessPages,
+        textlessPages: textlessPages == null
+            ? this.textlessPages
+            : Set.unmodifiable(textlessPages),
         onlyPages: onlyPages == null ? this.onlyPages : onlyPages(),
       );
 

@@ -105,4 +105,85 @@ void main() {
       );
     });
   });
+
+  group('pageShownFor', () {
+    final layouts = resolve(const OnlyPagesLayout({2, 4}), pages).pageLayouts;
+
+    test('is the page itself when it shows', () {
+      expect(pageShownFor(layouts, 2), 2);
+      expect(pageShownFor(layouts, 4), 4);
+    });
+
+    test('is the page a hidden one lies flat on', () {
+      expect(pageShownFor(layouts, 1), 2);
+      expect(pageShownFor(layouts, 3), 4);
+      expect(pageShownFor(layouts, 5), 4, reason: 'past the last shown');
+    });
+
+    test('is the page itself when every page shows', () {
+      final all = resolve(const SequentialPagesLayout(), pages).pageLayouts;
+      expect(pageShownFor(all, 5), 5);
+    });
+  });
+
+  group('placeOnceShown', () {
+    final layouts = resolve(const OnlyPagesLayout({2, 4}), pages).pageLayouts;
+    final second = layouts[1];
+    final fourth = layouts[3];
+
+    /// The view, its top left at [fraction] of [page].
+    Rect viewAt(Rect page, Offset fraction) => Rect.fromLTWH(
+          page.left + fraction.dx * page.width,
+          page.top + fraction.dy * page.height,
+          400,
+          300,
+        );
+
+    test('places by the page in view', () {
+      expect(
+        placeOnceShown(
+          pageLayouts: layouts,
+          page: 4,
+          view: viewAt(fourth, const Offset(0.25, 0.5)),
+          shownAfter: null,
+        ),
+        (page: 4, fraction: const Offset(0.25, 0.5)),
+      );
+    });
+
+    test('places a hidden page past the last shown by that page', () {
+      // As pdfrx reports it at the end of the document: the last page, laid
+      // flat at the bottom of the last one shown.
+      expect(
+        placeOnceShown(
+          pageLayouts: layouts,
+          page: 5,
+          view: viewAt(fourth, const Offset(0, 0.75)),
+          shownAfter: null,
+        ),
+        (page: 4, fraction: const Offset(0, 0.75)),
+      );
+    });
+
+    test('places a hidden page by the next page shown', () {
+      expect(
+        placeOnceShown(
+          pageLayouts: layouts,
+          page: 3,
+          view: viewAt(fourth, const Offset(0, 0.25)),
+          shownAfter: null,
+        ),
+        (page: 4, fraction: const Offset(0, 0.25)),
+      );
+      expect(
+        placeOnceShown(
+          pageLayouts: layouts,
+          page: 1,
+          view: viewAt(second, Offset.zero),
+          shownAfter: null,
+        ),
+        (page: 2, fraction: Offset.zero),
+      );
+    });
+  });
 }
