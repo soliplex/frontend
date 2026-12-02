@@ -325,8 +325,9 @@ Six feature modules composed in the standard flavor:
 
 ## Workspace Packages
 
-Five internal packages under `packages/`:
+Six internal packages under `packages/`:
 
+- `soliplex_a2ui` — Renders A2UI generative-UI surfaces sent as AG-UI activities; the only importer of the pinned `a2ui_flutter` / `a2ui_core`
 - `soliplex_agent` — Agent orchestration (runtime, sessions, tool registry, execution events)
 - `soliplex_client` — Backend HTTP/AG-UI API client, domain models, citation extraction
 - `soliplex_client_native` — Native HTTP client (iOS/macOS via cupertino_http)
