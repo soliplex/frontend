@@ -111,7 +111,7 @@ void main() {
   /// text.
   Finder menuItem(String label) => find.ancestor(
         of: find.text(label),
-        matching: find.byType(CheckedPopupMenuItem<VoidCallback>),
+        matching: find.byType(CheckedPopupMenuItem<VoidCallback?>),
       );
 
   Future<void> toggleView(WidgetTester tester, String label) async {
@@ -127,7 +127,7 @@ void main() {
     await tester.tap(find.byTooltip('View'));
     await tester.pumpAndSettle();
     final checked = tester
-        .widget<CheckedPopupMenuItem<VoidCallback>>(menuItem(label))
+        .widget<CheckedPopupMenuItem<VoidCallback?>>(menuItem(label))
         .checked;
     await tester.tapAt(const Offset(4, 4));
     await tester.pumpAndSettle();
@@ -1112,7 +1112,7 @@ void main() {
           page: page, left: 10, top: 500, right: 300, bottom: 450);
       final offPages = PdfPassage(
         anchor: [on(0), kept, on(9)],
-        context: [on(7)],
+        context: [on(7), on(3)],
       );
 
       late MemorySink sink;
@@ -1173,7 +1173,10 @@ void main() {
 
         await toggleView(tester, 'Show context');
 
-        expect(views.document.passages.last, const PdfPassage(anchor: [kept]));
+        expect(
+          views.document.passages.last,
+          PdfPassage(anchor: const [kept], context: [on(3)]),
+        );
       });
 
       testWidgets('marks the context when the anchor is all off the document',
@@ -1392,6 +1395,94 @@ void main() {
       expect(await checkedInView(tester, 'Only cited pages'), isTrue);
       expect(await checkedInView(tester, 'Show context'), isFalse);
       expect(await checkedInView(tester, 'Show indexed text'), isFalse);
+    });
+
+    PdfPassageBox on(int page) =>
+        PdfPassageBox(page: page, left: 10, top: 500, right: 300, bottom: 450);
+
+    /// The View menu's *Show context* entry for [passage], read with the
+    /// menu open.
+    Future<CheckedPopupMenuItem<VoidCallback?>> contextItem(
+      WidgetTester tester,
+      PdfPassage passage,
+    ) async {
+      await open(tester, passage: passage);
+      await tester.tap(find.byTooltip('View'));
+      await tester.pumpAndSettle();
+      return tester.widget<CheckedPopupMenuItem<VoidCallback?>>(
+        menuItem('Show context'),
+      );
+    }
+
+    testWidgets('offers Show context, off, for an anchor and its context',
+        (tester) async {
+      final item = await contextItem(
+        tester,
+        PdfPassage(anchor: [on(2)], context: [on(3)]),
+      );
+
+      expect(item.enabled, isTrue);
+      expect(item.checked, isFalse);
+    });
+
+    // The fake document has five pages.
+    for (final (name, shown) in <(String, PdfPassage)>[
+      ('no context', PdfPassage(anchor: [on(2)])),
+      (
+        'its context all off the document',
+        PdfPassage(anchor: [on(2)], context: [on(9)]),
+      ),
+    ]) {
+      testWidgets('shows Show context off and fixed for a passage with $name',
+          (tester) async {
+        final item = await contextItem(tester, shown);
+
+        expect(item.enabled, isFalse);
+        expect(item.checked, isFalse);
+        expect(find.text('This passage has no context'), findsOneWidget);
+        Color? colorOf(String text) => tester
+            .widget<RichText>(
+              find.descendant(
+                of: find.text(text),
+                matching: find.byType(RichText),
+              ),
+            )
+            .text
+            .style
+            ?.color;
+        expect(
+          colorOf('This passage has no context'),
+          colorOf('Show context'),
+          reason: 'the note greys with its entry',
+        );
+      });
+    }
+
+    for (final (name, shown) in <(String, PdfPassage)>[
+      ('context alone', PdfPassage(anchor: const [], context: [on(3)])),
+      (
+        'its anchor all off the document',
+        PdfPassage(anchor: [on(9)], context: [on(3)]),
+      ),
+    ]) {
+      testWidgets('shows Show context on and fixed for a passage with $name',
+          (tester) async {
+        final item = await contextItem(tester, shown);
+
+        expect(item.enabled, isFalse);
+        expect(item.checked, isTrue);
+        expect(find.text('Only the context could be marked'), findsOneWidget);
+      });
+    }
+
+    testWidgets('offers no Show context without a passage', (tester) async {
+      await open(tester, passage: null);
+
+      await tester.tap(find.byTooltip('View'));
+      await tester.pumpAndSettle();
+
+      expect(menuItem('Only cited pages'), findsOneWidget);
+      expect(menuItem('Show context'), findsNothing);
     });
 
     testWidgets('shows every page once Only cited pages is off',
@@ -2114,9 +2205,9 @@ void main() {
 
       await tester.tap(find.byTooltip('View'));
       await tester.pumpAndSettle();
-      final item = tester.widget<CheckedPopupMenuItem<VoidCallback>>(
+      final item = tester.widget<CheckedPopupMenuItem<VoidCallback?>>(
         find.widgetWithText(
-            CheckedPopupMenuItem<VoidCallback>, 'Only cited pages'),
+            CheckedPopupMenuItem<VoidCallback?>, 'Only cited pages'),
       );
       expect(item.checked, isFalse);
     });
