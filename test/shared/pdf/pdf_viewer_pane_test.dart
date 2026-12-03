@@ -1735,6 +1735,106 @@ void main() {
       await readAt((page: 2, top: 640));
       expect(fill('1.1 Scope'), current);
       expect(fill('1 Introduction'), isNot(current));
+
+      // Collapsed, the heading the reader is inside stands for 1.1.
+      await tester.tap(find.bySemanticsLabel('Collapse'));
+      await tester.pump();
+      expect(find.text('1.1 Scope'), findsNothing);
+      expect(fill('1 Introduction'), current);
+    });
+
+    testWidgets('opens scrolled to the heading the reader is in',
+        (tester) async {
+      views.document.outline = [
+        for (var page = 1; page <= 60; page++)
+          PdfTocEntry(title: 'Chapter $page', page: page),
+      ];
+      await pump(tester, bytesSource());
+      await tester.pump();
+      views.ready();
+      await tester.pump();
+      views.document.report(
+        const PdfViewStatus(
+          pageNumber: 50,
+          readingPosition: (page: 50, top: 792),
+        ),
+      );
+      await tester.tap(find.byTooltip('Contents'));
+      await tester.pump();
+      await tester.pump();
+
+      final list = tester.getRect(
+        find
+            .ancestor(
+              of: find.text('Chapter 1'),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      final row = tester.getRect(find.text('Chapter 50'));
+      expect(list.top <= row.top && row.bottom <= list.bottom, isTrue);
+    });
+
+    testWidgets('keeps every row as the mark moves', (tester) async {
+      await open(tester);
+      await tester.tap(find.byTooltip('Contents'));
+      await tester.pump();
+      final scope = tester.element(find.text('1.1 Scope'));
+
+      views.document.report(
+        const PdfViewStatus(
+          pageNumber: 2,
+          readingPosition: (page: 2, top: 640),
+        ),
+      );
+      await tester.pump();
+
+      // A row built anew gets a new semantics node, which the web engine
+      // leaves without aria-current.
+      expect(tester.element(find.text('1.1 Scope')), same(scope));
+    });
+
+    testWidgets('tells assistive technology which heading is current',
+        (tester) async {
+      final semantics = tester.ensureSemantics();
+      try {
+        await open(tester);
+        await tester.tap(find.byTooltip('Contents'));
+        await tester.pump();
+        views.document.report(
+          const PdfViewStatus(
+            pageNumber: 2,
+            readingPosition: (page: 2, top: 640),
+          ),
+        );
+        await tester.pump();
+
+        expect(
+          tester.getSemantics(find.text('1.1 Scope')),
+          isSemantics(isSelected: true),
+        );
+        // Only the current heading carries the state, so no other reads as
+        // "not selected".
+        expect(
+          tester.getSemantics(find.text('2 Method')),
+          isNot(isSemantics(hasSelectedState: true)),
+        );
+
+        // A heading with headings under it, whose row also holds a toggle.
+        views.document.report(
+          const PdfViewStatus(
+            pageNumber: 2,
+            readingPosition: (page: 2, top: 700),
+          ),
+        );
+        await tester.pump();
+        expect(
+          tester.getSemantics(find.text('1 Introduction')),
+          isSemantics(isSelected: true),
+        );
+      } finally {
+        semantics.dispose();
+      }
     });
 
     testWidgets('opens in a sheet on a narrow pane, which a jump closes',
