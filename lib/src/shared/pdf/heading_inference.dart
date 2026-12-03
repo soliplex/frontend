@@ -14,8 +14,8 @@ import 'pdf_toc.dart';
 ///    count of numbers is the depth.
 /// 2. **Size.** A heading block's box is tight around its glyphs, so a
 ///    one-line heading's height is its font size. Sizes are grouped at the
-///    gaps between them — larger than OCR's jitter, smaller than any type
-///    scale's step — the larger group nesting the smaller.
+///    gaps between them wider than OCR's jitter, the larger group nesting
+///    the smaller; see [_sameSize].
 /// 3. **Indent**, within a size: the man page's three tiers of headings
 ///    differ by a tenth in size, too little to tell, but by 15 points in
 ///    indent.
@@ -88,9 +88,10 @@ const _mostLines = 2;
 /// Longer than this and a "heading" is a paragraph the indexer mislabelled.
 const _longestTitle = 120;
 
-/// Sizes closer than this ratio are one size: OCR's boxes jitter by up to
-/// a tenth between headings of one size, and a type scale's smallest common
-/// step (a major second, 1.125) and those in use for headings are wider.
+/// Consecutive sizes, largest first, closer than this ratio are one size:
+/// OCR's boxes for headings of one size differ by up to a tenth from one to
+/// the next. Heading sizes a smaller step apart — a major second, 1.125,
+/// as in Google Docs' 16 and 14 points — are one size too.
 const _sameSize = 1.15;
 
 /// Indents closer than this, in points, are one indent.
@@ -129,7 +130,9 @@ class _Heading {
     final box = block.box;
     final width = (box.right - box.left).abs();
     final height = (box.top - box.bottom).abs();
-    if (width <= 0 || height <= 0) return null;
+    if (!width.isFinite || !height.isFinite || width <= 0 || height <= 0) {
+      return null;
+    }
     final lines = linesIn(
       characters: title.replaceAll(' ', '').length,
       width: width,
@@ -172,8 +175,9 @@ int linesIn({
 
 /// Each heading's depth, 1-based, from its numbering; null unless most
 /// headings are numbered. An unnumbered heading in a numbered document —
-/// *Contents*, *Abstract* — sits at the top.
-List<int>? _numberedLevels(List<_Heading> headings) {
+/// *Contents*, *Abstract*, an *Example* between two sections — has no
+/// depth: see [_tree].
+List<int?>? _numberedLevels(List<_Heading> headings) {
   final depths = [
     for (final heading in headings)
       switch (_numbering.firstMatch(heading.title)) {
@@ -183,7 +187,10 @@ List<int>? _numberedLevels(List<_Heading> headings) {
   ];
   final numbered = depths.whereType<int>().length;
   if (numbered * 2 <= headings.length) return null;
-  return [for (final depth in depths) math.min(depth ?? 1, _deepest)];
+  return [
+    for (final depth in depths)
+      if (depth == null) null else math.min(depth, _deepest),
+  ];
 }
 
 /// Each heading's depth, 1-based, from its size and then its indent; 0 for
@@ -262,13 +269,20 @@ int _groupOf(List<_Group> groups, double value) =>
     math.max(0, groups.lastIndexWhere((g) => g.top >= value));
 
 /// [headings], depths [levels], nested in reading order: each under the
-/// last heading shallower than it. A depth of 0 is a title, kept at the top
-/// with nothing under it.
-List<PdfTocEntry> _tree(List<_Heading> headings, List<int> levels) {
+/// last heading shallower than it. A depth of 0 is a title: at the top,
+/// holding nothing, and closing every heading before it. A heading with no
+/// depth is at the top, holding nothing, and closes none: the headings
+/// after it nest as if it weren't there.
+List<PdfTocEntry> _tree(List<_Heading> headings, List<int?> levels) {
   final roots = <_Node>[];
   final open = <_Node>[];
   for (final (i, heading) in headings.indexed) {
-    final node = _Node(heading, levels[i]);
+    final level = levels[i];
+    if (level == null) {
+      roots.add(_Node(heading, 0));
+      continue;
+    }
+    final node = _Node(heading, level);
     while (open.isNotEmpty && open.last.level >= node.level) {
       open.removeLast();
     }

@@ -63,6 +63,24 @@ void main() {
       ]);
     });
 
+    test('keeps an unnumbered heading at the top, holding nothing', () {
+      final entries = inferHeadings([
+        _block('2 Methods'),
+        _block('2.1 Data', top: 650),
+        _block('Example', top: 600),
+        _block('2.2 Model', top: 550),
+        _block('3 Results', top: 500),
+      ]);
+
+      expect(_outline(entries), [
+        '2 Methods',
+        '  2.1 Data',
+        '  2.2 Model',
+        'Example',
+        '3 Results',
+      ]);
+    });
+
     test('keeps where each heading is', () {
       final entries = inferHeadings([
         _block('1 Scope', page: 3, top: 640),
@@ -218,6 +236,18 @@ void main() {
           height: 40,
           width: 60,
         ),
+        _block('EXAMPLES', top: 500),
+      ]);
+
+      expect(_outline(entries), ['NAME', 'EXAMPLES']);
+    });
+
+    test('leaves out a heading whose box has no finite size', () {
+      // A coordinate past a double's range decodes from JSON as Infinity.
+      final entries = inferHeadings([
+        _block('NAME'),
+        _block('Endless', top: 650, height: double.infinity),
+        _block('Flat', top: 640, height: 0),
         _block('EXAMPLES', top: 500),
       ]);
 

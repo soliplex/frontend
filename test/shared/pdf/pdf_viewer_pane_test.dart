@@ -1436,6 +1436,33 @@ void main() {
       );
     });
 
+    testWidgets('a reopened document does not fetch a failed text again',
+        (tester) async {
+      final sink = MemorySink();
+      LogManager.instance.addSink(sink);
+      addTearDown(LogManager.instance.reset);
+      await open(
+        tester,
+        status: typed,
+        load: () async {
+          loads++;
+          throw StateError('boom');
+        },
+      );
+      expect(loads, 1, reason: 'fetched for the headings');
+
+      views.last.onReady(views.document);
+      await tester.pump();
+      await tester.pump();
+
+      expect(loads, 1);
+      expect(
+        sink.records
+            .where((r) => r.message == 'Fetching the indexed text failed'),
+        hasLength(1),
+      );
+    });
+
     testWidgets('shows the blocks again in a reopened document',
         (tester) async {
       await open(tester);
