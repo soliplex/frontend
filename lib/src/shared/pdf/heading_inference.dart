@@ -8,17 +8,18 @@ import 'pdf_toc.dart';
 /// worth one.
 ///
 /// The indexer has already said which blocks are headings; what it does not
-/// say is how they nest. That comes, in order, from:
+/// say is how they nest. That comes from one of:
 ///
-/// 1. **Numbering.** Where most headings start `2`, `2.3`, `2.3.1`, the
-///    count of numbers is the depth.
-/// 2. **Size.** A heading block's box is tight around its glyphs, so a
-///    one-line heading's height is its font size. Sizes are grouped at the
-///    gaps between them wider than OCR's jitter, the larger group nesting
-///    the smaller; see [_sameSize].
-/// 3. **Indent**, within a size: the man page's three tiers of headings
-///    differ by a tenth in size, too little to tell, but by 15 points in
-///    indent.
+/// - **Numbering**, where most headings start `2`, `2.3`, `2.3.1`: the
+///   count of numbers is the depth.
+/// - Otherwise **size, then indent.** A heading block's box is tight
+///   around its glyphs, so a one-line heading's height is its font size.
+///   Sizes are grouped at the gaps between them wider than OCR's jitter,
+///   the larger group nesting the smaller; see [_sameSize]. Within a size,
+///   the less indented nests the more: a man page's subsections are too
+///   little smaller than its sections to tell, but further in. A heading
+///   the indexer calls the title, or a lone heading larger than all the
+///   rest, is the document's title: at the top, holding nothing.
 List<PdfTocEntry> inferHeadings(List<PdfTextBlock> blocks) {
   final headings = [
     for (final block in blocks)
@@ -33,13 +34,13 @@ List<PdfTocEntry> inferHeadings(List<PdfTextBlock> blocks) {
 /// Places each of [headings] in its column, measures its indent from that
 /// column's edge, and puts them in the order a reader meets them: by page,
 /// then by column, then down the page. The indexer's reading order is not
-/// always that — on a man page it put a heading at the foot of the page
-/// before those above it — and a heading misplaced nests under the wrong
-/// one.
+/// always that — it can give a heading at the foot of a page before those
+/// above it — and a heading out of order nests under the wrong one.
 ///
-/// A block starting right of the middle of the widest text on its page is
-/// in the second column; a column's edge is where its leftmost block
-/// starts.
+/// A block starting right of the middle of its page's text, from the
+/// leftmost block's left edge to the rightmost block's right edge, is in
+/// the second column; no more than two columns are told apart. A column's
+/// edge is where its leftmost block starts.
 void _place(List<_Heading> headings, List<PdfTextBlock> blocks) {
   final spans = <int, (double, double)>{};
   for (final PdfTextBlock(:box) in blocks) {
@@ -115,7 +116,8 @@ class _Heading {
 
   /// [block] as a heading; null when it isn't labelled one, or looks like
   /// something else the indexer labelled one: an option or a path (`-p
-  /// paper`, `/usr/bin/foo2zjs`), a lone number, or a paragraph.
+  /// paper`, `/usr/bin/foo2zjs`), text with no letter in it (a lone
+  /// number), a paragraph, or a box of no finite size.
   static _Heading? from(PdfTextBlock block) {
     final isTitle = block.label == 'title';
     if (!isTitle && block.label != 'section_header') return null;
@@ -216,7 +218,8 @@ List<int> _layoutLevels(List<_Heading> headings) {
       key: _groups(
         value,
         apart: (a, b) => b - a > _sameIndent,
-        // An indent only one heading has is a centred heading, not a tier.
+        // An indent only one heading of its size has is taken for a centred
+        // heading, not a tier.
         fewest: 2,
       ),
   };
@@ -241,8 +244,9 @@ typedef _Group = ({double top, int count});
 
 /// [values] grouped, largest first, breaking wherever two consecutive
 /// values are [apart]: each group as its largest value and its size.
-/// Groups of fewer than [fewest] are dropped, their values falling into
-/// the group above, unless that would drop them all.
+/// Groups of fewer than [fewest] are dropped, unless that would drop them
+/// all; [_groupOf] then puts their values in the nearest larger group kept,
+/// or the largest kept when none is larger.
 List<_Group> _groups(
   Iterable<double> values, {
   required bool Function(double smaller, double larger) apart,

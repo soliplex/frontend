@@ -110,8 +110,9 @@ class PdfViewerPane extends StatefulWidget {
   final PdfDownload? download;
 
   /// Fetches the document's text as it was indexed, block by block, OCR
-  /// included. Its blocks make a scanned page's paragraphs tappable, and
-  /// *Show indexed text* frames them all. Null offers neither.
+  /// included. Its blocks make a scanned page's paragraphs tappable,
+  /// *Show indexed text* frames them all, and its headings give the
+  /// Contents of a document without an outline. Null offers none of these.
   final Future<List<PdfTextBlock>> Function()? loadIndexedText;
 
   /// The pages the document's citations come from, 1-based: *Only cited
@@ -402,7 +403,8 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
   }
 
   /// Reads the document's table of contents: its outline, or, for an
-  /// indexed document without one, the headings its indexed text shows.
+  /// indexed document whose outline is empty or can't be read, the headings
+  /// its indexed text shows.
   Future<void> _loadContents(PdfDocumentController document) async {
     var entries = const <PdfTocEntry>[];
     try {

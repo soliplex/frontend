@@ -198,8 +198,8 @@ class PdfPassage {
       Object.hash(Object.hashAll(anchor), Object.hashAll(context));
 }
 
-/// A block of the document's text as it was indexed — by OCR, on a page
-/// with no text of its own — and the [box] it was read from.
+/// A block of the document's text as it was indexed — read by OCR where a
+/// page has no text of its own — and the [box] it was read from.
 @immutable
 class PdfTextBlock {
   const PdfTextBlock({required this.box, required this.text, this.label});

@@ -122,8 +122,9 @@ RagDocumentPdf ragDocumentPdf(RagDocument document, {required String roomId}) =>
     );
 
 /// How the viewer fetches [target]'s text as the server indexed it — by
-/// OCR, for a scan — for a scanned page's paragraphs and *Show indexed
-/// text*; null for a file not opened from the room's RAG documents.
+/// OCR, for a scan — for a scanned page's paragraphs, *Show indexed text*,
+/// and the Contents of a document without an outline; null for a file not
+/// opened from the room's RAG documents.
 Future<List<PdfTextBlock>> Function()? indexedTextFor(
   PdfOpenTarget target,
   SoliplexApi api,
