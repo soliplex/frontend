@@ -1,14 +1,16 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show kIsWeb, setEquals;
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart'
-    show BrowserContextMenu, HardwareKeyboard, LogicalKeyboardKey;
+    show HardwareKeyboard, LogicalKeyboardKey;
 import 'package:pdfrx/pdfrx.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:soliplex_design/soliplex_design.dart';
 
+import '../browser_menu.dart'
+    if (dart.library.js_interop) '../browser_menu_web.dart';
 import '../markdown/launch_markdown_link.dart';
 import '../no_browser_menu.dart';
 import 'only_pages_layout.dart';
@@ -646,15 +648,9 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
       ),
       // On the web the browser's own menu would open over the view's:
       // pdfrx blocks it only while the viewer has the keyboard focus.
-      child: kIsWeb
-          ? NoBrowserMenu(setBrowserMenu: _setBrowserMenu, child: viewer)
-          : viewer,
+      child: NoBrowserMenu(blockBrowserMenu: blockBrowserMenu, child: viewer),
     );
   }
-
-  static Future<void> _setBrowserMenu(bool enabled) => enabled
-      ? BrowserContextMenu.enableContextMenu()
-      : BrowserContextMenu.disableContextMenu();
 }
 
 /// [nodes] as table of contents entries. A node that leads nowhere — no
