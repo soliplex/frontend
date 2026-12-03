@@ -41,8 +41,8 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   page.
 - **Contents** for an indexed PDF without an outline, from the headings the
   server found when it indexed the document, scanned pages included: nested
-  by their numbering, else by their size and indent. The panel says the
-  headings were detected automatically.
+  by their numbering where most are numbered, else by their size and
+  indent. The panel says the headings were detected automatically.
 
 ### Changed
 
