@@ -186,8 +186,9 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
   List<PdfTextBlock>? _blocks;
   Future<List<PdfTextBlock>?>? _fetchingBlocks;
 
-  /// Set when a fetch of the blocks failed, so a status change does not
-  /// try again; turning on *Show indexed text* still does.
+  /// Set when a fetch of the blocks failed, so neither a status change nor
+  /// reading the contents tries again; turning on *Show indexed text*
+  /// still does.
   var _blocksFailed = false;
 
   /// Stops watching the open document's status.
@@ -430,7 +431,8 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
       );
       return;
     }
-    if (widget.loadIndexedText == null) return;
+    if (widget.loadIndexedText == null || _blocksFailed) return;
+    // Fetched unasked, so a failure is only logged, by the fetch.
     final blocks = await _loadBlocks();
     if (blocks == null || !mounted || !identical(_document, document)) return;
     final inferred = inferHeadings(blocks);
