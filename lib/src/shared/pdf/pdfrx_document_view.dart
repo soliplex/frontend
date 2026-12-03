@@ -56,9 +56,13 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
   /// where it left it.
   PdfTocJump? _jumpedTo;
 
-  /// The page a paging key last went to, until the view gets there; the
+  /// The page a paging key last went to, until the view comes to rest; the
   /// next press steps on from it, as pdfrx's own paging does.
   int? _pagedTo;
+
+  /// Whether the document allows copying its text; where it doesn't, its
+  /// text can't be selected either, since a selection could go nowhere.
+  var _copyAllowed = true;
   var _reportedFailure = false;
 
   @override
@@ -103,24 +107,33 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
   void _onViewChanged() => _readPosition(settled: false);
 
   /// pdfrx calls this once the view comes to rest, also after an animation
-  /// another move cancelled, whose jump then never lands.
-  void _onViewSettled() => _readPosition(settled: true);
+  /// another move cancelled, whose jump then never lands, and whose future
+  /// never completes: so a paging key's target ([_pagedTo]) is dropped
+  /// here rather than when its jump returns.
+  void _onViewSettled() {
+    _pagedTo = null;
+    _readPosition(settled: true);
+  }
 
+  /// Reads the page being read, and the reading position, off the view;
+  /// pdfrx's own current page can name a page out of view, or a hidden one.
   void _readPosition({required bool settled}) {
     if (!_viewer.isReady) return;
     final layout = _viewer.layout;
+    final view = _viewer.visibleRect;
     final (:position, :jump) = readingPositionIn(
       pageLayouts: layout.pageLayouts,
       pageHeights: [for (final page in _viewer.document.pages) page.height],
-      view: _viewer.visibleRect,
+      view: view,
       documentHeight: layout.documentSize.height,
       jumpedTo: _jumpedTo,
       settled: settled,
     );
     _jumpedTo = jump;
-    if (position != null) {
-      _update((s) => s.copyWith(readingPosition: position));
-    }
+    final page = pageBeingRead(layout.pageLayouts, view);
+    _update(
+      (s) => s.copyWith(pageNumber: page, readingPosition: position),
+    );
   }
 
   void _onSearchChanged() => _update(
@@ -180,36 +193,44 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     return mounted;
   }
 
-  /// Steps the paging keys between the pages shown, where pdfrx's own
-  /// paging would step through hidden ones one press at a time; null
-  /// leaves the key, and a step with no page shown that way, to pdfrx.
+  /// With pages hidden, steps the paging keys between the pages shown, as
+  /// [pagingStep] says, where pdfrx's own paging would step through hidden
+  /// ones one press at a time while the view stands still. A step starts
+  /// from the page a paging key last went to while the view still moves,
+  /// else from the page being read. Also takes what [takesSelectAll] says.
+  /// Null leaves every other key to pdfrx.
   bool? _onKey(
     PdfViewerKeyHandlerParams params,
     LogicalKeyboardKey key,
     bool isRealKeyPress,
   ) {
+    final keyboard = HardwareKeyboard.instance;
+    if (takesSelectAll(
+      key,
+      commandPressed: keyboard.isMetaPressed || keyboard.isControlPressed,
+      copyAllowed: _copyAllowed,
+    )) {
+      return true;
+    }
     final only = _onlyPages;
     if (only == null || !_viewer.isReady) return null;
-    final forward = switch (key) {
-      LogicalKeyboardKey.pageDown => true,
-      LogicalKeyboardKey.pageUp => false,
-      LogicalKeyboardKey.space => !HardwareKeyboard.instance.isShiftPressed,
-      _ => null,
-    };
-    final from = _pagedTo ?? _shownPage(_viewer.pageNumber);
-    if (forward == null || from == null) return null;
-    final page = nextShownPage(only, from: from, forward: forward);
-    if (page == null) return null;
-    _pagedTo = page;
+    final from = _pagedTo ??
+        pageBeingRead(_viewer.layout.pageLayouts, _viewer.visibleRect);
+    if (from == null) return null;
+    final step = pagingStep(
+      key,
+      shiftPressed: keyboard.isShiftPressed,
+      shown: only,
+      from: from,
+    );
+    if (step == null) return null;
+    _pagedTo = step.page;
     unawaited(
-      _viewer
-          .goToPage(
-        pageNumber: page,
+      _viewer.goToPage(
+        pageNumber: step.page,
+        anchor: step.anchor,
         duration: const Duration(milliseconds: 100),
-      )
-          .whenComplete(() {
-        if (_pagedTo == page) _pagedTo = null;
-      }),
+      ),
     );
     return true;
   }
@@ -250,10 +271,9 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
   }
 
   @override
-  Future<PdfSelectionResult?> takeSelection() async {
+  Future<PdfSelectedText?> takeSelection() async {
     final selection = _viewer.textSelectionDelegate;
     if (!selection.hasSelectedText) return null;
-    if (!selection.isCopyAllowed) return const PdfSelectionCopyForbidden();
     final ranges = await selection.getSelectedTextRanges();
     if (ranges.isEmpty) return null;
     final text = ranges
@@ -302,9 +322,10 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     return (page: page, rect: onPage.reduce((a, b) => a.merge(b)));
   }
 
-  /// Where to land once [shown] are the pages shown: the page in view, at
-  /// the same point, if it still shows; else the nearest that does. Null
-  /// before the document has laid out, or when no page shows.
+  /// Where to land once [shown] are the pages shown: the page being read
+  /// ([pageBeingRead]), at the same point, if it still shows; else the top
+  /// of the nearest page that does. Null before the document has laid out,
+  /// or when no page shows.
   PdfPlace? _placeOnceShown(Set<int>? shown) {
     if (!_viewer.isReady) return null;
     return placeOnceShown(
@@ -314,14 +335,14 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     );
   }
 
-  /// The page that shows where pdfrx's current [page] lies. pdfrx can name a
-  /// hidden page: the target of a jump to one (End goes to the last page),
-  /// or, with three or more pages fully in view, one picked by scroll
-  /// position over every page.
-  int? _shownPage(int? page) {
-    if (page == null || !_viewer.isReady) return page;
-    return pageShownFor(_viewer.layout.pageLayouts, page) ?? page;
-  }
+  /// The pages with paragraphs of indexed text, which can be tapped where a
+  /// page has no text of its own ([_blocksOn]).
+  Set<int> get _paragraphPages => widget.request.onTextBlockTap == null
+      ? const {}
+      : {
+          for (final block in _textBlocks ?? const <PdfTextBlock>[])
+            block.box.page
+        };
 
   /// The page shown under [local], a point in the viewer; null between
   /// pages and off them.
@@ -376,6 +397,8 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     if (!mounted || setEquals(pages, _onlyPages)) return;
     final shown = pages == null ? null : Set<int>.unmodifiable(pages);
     _place.pending = _placeOnceShown(shown);
+    // A paging key's target belongs to the pages shown before.
+    _pagedTo = null;
     // Taken as the pages are laid out again, in this frame; dropped after
     // it if they weren't, so a later relayout doesn't use it.
     SchedulerBinding.instance
@@ -467,12 +490,9 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
   }
 
   void _onViewerReady(PdfDocument document, PdfViewerController viewer) {
-    _update(
-      (s) => s.copyWith(
-        pageCount: document.pages.length,
-        pageNumber: _shownPage(viewer.pageNumber),
-      ),
-    );
+    final copyAllowed = document.permissions?.allowsCopying != false;
+    if (copyAllowed != _copyAllowed) setState(() => _copyAllowed = copyAllowed);
+    _update((s) => s.copyWith(pageCount: document.pages.length));
     _onViewChanged();
     if (_reportedReady) return;
     _reportedReady = true;
@@ -515,11 +535,64 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     }
   }
 
+  Widget? _buildTextMenu(
+    BuildContext context,
+    PdfViewerContextMenuBuilderParams params,
+  ) {
+    final onAskAbout = widget.request.onAskAbout;
+    final selection = params.textSelectionDelegate;
+    final status = _status.value;
+    final menu = textMenuFor(
+      hasSelection: selection.hasSelectedText,
+      canAskAbout: onAskAbout != null,
+      selectingAll: selection.isSelectingAllText,
+      copyAllowed: selection.isCopyAllowed,
+      // The menu shows at anchorA, so it offers what acts there. pdfrx puts
+      // anchorA at the press for a menu a press opens, except on desktop
+      // and the web after a word was long-pressed, when it puts it at the
+      // selection's end; one it opens by itself goes near the selection.
+      pressedPage: _pageShownAt(params.anchorA),
+      textlessPages: status.textlessPages,
+      pageCount: status.pageCount ?? 0,
+      paragraphPages: _paragraphPages,
+    );
+    if (menu == null) return null;
+    return Align(
+      alignment: Alignment.topLeft,
+      child: PdfTextMenu(
+        anchors: TextSelectionToolbarAnchors(
+          primaryAnchor: params.anchorA,
+          secondaryAnchor: params.anchorB,
+        ),
+        note: menu.note,
+        items: [
+          for (final item in menu.items)
+            switch (item) {
+              PdfMenuItem.askAbout => ContextMenuButtonItem(
+                  label: 'Ask about this',
+                  onPressed: () {
+                    params.dismissContextMenu();
+                    onAskAbout?.call();
+                  },
+                ),
+              PdfMenuItem.copy => ContextMenuButtonItem(
+                  onPressed: () => selection.copyTextSelection(),
+                  type: ContextMenuButtonType.copy,
+                ),
+              PdfMenuItem.selectAll => ContextMenuButtonItem(
+                  onPressed: () => selection.selectAllText(),
+                  type: ContextMenuButtonType.selectAll,
+                ),
+            },
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final request = widget.request;
-    final onAskAbout = request.onAskAbout;
     final params = PdfViewerParams(
       backgroundColor: theme.colorScheme.surfaceContainerLow,
       sizeDelegateProvider: KeepPlaceSizeDelegateProvider(_place),
@@ -530,60 +603,16 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
       onViewerReady: _onViewerReady,
       onKey: _onKey,
       onAnimationEnd: _onViewSettled,
-      onPageChanged: (page) =>
-          _update((s) => s.copyWith(pageNumber: _shownPage(page))),
       // The passage first, so a search match shows on top of it.
       pagePaintCallbacks: [_paintPassage, _paintTextBlocks, _paintMatches],
       pageOverlaysBuilder: _textBlockTargets,
       textSelectionParams: PdfTextSelectionParams(
+        enabled: _copyAllowed,
         onTextSelectionChange: (selection) => _update(
           (s) => s.copyWith(hasSelection: selection.hasSelectedText),
         ),
       ),
-      buildContextMenu: (context, params) {
-        final selection = params.textSelectionDelegate;
-        final status = _status.value;
-        final menu = textMenuFor(
-          [
-            if (onAskAbout != null && selection.hasSelectedText)
-              ContextMenuButtonItem(
-                label: 'Ask about this',
-                onPressed: () {
-                  params.dismissContextMenu();
-                  onAskAbout();
-                },
-              ),
-            // The items pdfrx's own menu offers.
-            if (params.isTextSelectionEnabled &&
-                selection.isCopyAllowed &&
-                selection.hasSelectedText)
-              ContextMenuButtonItem(
-                onPressed: () => selection.copyTextSelection(),
-                type: ContextMenuButtonType.copy,
-              ),
-            if (params.isTextSelectionEnabled && !selection.isSelectingAllText)
-              ContextMenuButtonItem(
-                onPressed: () => selection.selectAllText(),
-                type: ContextMenuButtonType.selectAll,
-              ),
-          ],
-          pressedPage: _pageShownAt(params.anchorA),
-          textlessPages: status.textlessPages,
-          pageCount: status.pageCount ?? 0,
-        );
-        if (menu.note == null && menu.items.isEmpty) return null;
-        return Align(
-          alignment: Alignment.topLeft,
-          child: PdfTextMenu(
-            anchors: TextSelectionToolbarAnchors(
-              primaryAnchor: params.anchorA,
-              secondaryAnchor: params.anchorB,
-            ),
-            note: menu.note,
-            items: menu.items,
-          ),
-        );
-      },
+      buildContextMenu: _buildTextMenu,
       errorBannerBuilder: (context, error, stackTrace, _) =>
           _onLoadError(error, stackTrace),
       linkHandlerParams: PdfLinkHandlerParams(onLinkTap: _onLinkTap),
@@ -615,20 +644,17 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
           selectionColor: PaperHighlights.selection,
         ),
       ),
-      // On the web the browser's own menu would open over the view's.
+      // On the web the browser's own menu would open over the view's:
+      // pdfrx blocks it only while the viewer has the keyboard focus.
       child: kIsWeb
           ? NoBrowserMenu(setBrowserMenu: _setBrowserMenu, child: viewer)
           : viewer,
     );
   }
 
-  /// A failure reaches the global handler, which logs it: the platform
-  /// call carries no input.
-  static void _setBrowserMenu(bool enabled) => unawaited(
-        enabled
-            ? BrowserContextMenu.enableContextMenu()
-            : BrowserContextMenu.disableContextMenu(),
-      );
+  static Future<void> _setBrowserMenu(bool enabled) => enabled
+      ? BrowserContextMenu.enableContextMenu()
+      : BrowserContextMenu.disableContextMenu();
 }
 
 /// [nodes] as table of contents entries. A node that leads nowhere — no
@@ -721,32 +747,58 @@ int nextMatchIndex(int? current, int count) =>
 int previousMatchIndex(int? current, int count) =>
     current == null ? count - 1 : (current - 1 + count) % count;
 
-/// The text menu for [items], pressed on [pressedPage] (null: off the
-/// pages), with a note in place of *Select all* when there is no text to
-/// select there: on any page when none of the [pageCount] pages has text,
-/// and on [pressedPage] when it has none, since *Select all* would then
-/// select only other pages' text, out of sight. [textlessPages] are the
-/// pages found with no text.
+/// What the text menu can offer.
+enum PdfMenuItem { askAbout, copy, selectAll }
+
+/// The text menu pressed on [pressedPage] (null: off the pages), offering
+/// only what does something visible there.
+///
+/// Where there is no text to select, it is a note alone: on any page when
+/// none of the [pageCount] pages has text, and on [pressedPage] when it is
+/// one of the [textlessPages], since each item would act only on other
+/// pages' text, out of sight. The note tells how to read [pressedPage] when
+/// it is one of the [paragraphPages]. A document that doesn't
+/// [copyAllowed] has no text to select either, and says so.
+///
+/// Otherwise: *Ask about this* over a selection when [canAskAbout], *Copy*
+/// over a selection, and *Select all* unless everything is being selected.
+/// Null with nothing to offer.
 @visibleForTesting
-({String? note, List<ContextMenuButtonItem> items}) textMenuFor(
-  List<ContextMenuButtonItem> items, {
+({String? note, List<PdfMenuItem> items})? textMenuFor({
+  required bool hasSelection,
+  required bool canAskAbout,
+  required bool selectingAll,
+  required bool copyAllowed,
   required int? pressedPage,
   required Set<int> textlessPages,
   required int pageCount,
+  required Set<int> paragraphPages,
 }) {
-  final note = pageCount > 0 && textlessPages.length >= pageCount
-      ? 'There is no text to select'
-      : pressedPage != null && textlessPages.contains(pressedPage)
-          ? 'This page has no text to select'
-          : null;
-  if (note == null) return (note: null, items: items);
-  return (
-    note: note,
-    items: [
-      for (final item in items)
-        if (item.type != ContextMenuButtonType.selectAll) item,
-    ],
-  );
+  final String? noText;
+  if (pageCount > 0 && textlessPages.length >= pageCount) {
+    noText = 'There is no text to select.';
+  } else if (textlessPages.contains(pressedPage)) {
+    noText = 'This page has no text to select.';
+  } else {
+    noText = null;
+  }
+  if (noText != null) {
+    return (
+      note: paragraphPages.contains(pressedPage)
+          ? '$noText Tap a paragraph to read its scanned text.'
+          : noText,
+      items: const [],
+    );
+  }
+  if (!copyAllowed) {
+    return (note: "This PDF doesn't allow copying its text.", items: const []);
+  }
+  final items = [
+    if (hasSelection && canAskAbout) PdfMenuItem.askAbout,
+    if (hasSelection) PdfMenuItem.copy,
+    if (!selectingAll) PdfMenuItem.selectAll,
+  ];
+  return items.isEmpty ? null : (note: null, items: items);
 }
 
 /// The text menu: the platform's toolbar with [note] first, as text
@@ -789,3 +841,44 @@ class PdfTextMenu extends StatelessWidget {
     );
   }
 }
+
+/// Where a paging [key] goes from page [from] among the pages [shown], and
+/// which edge of it to put in view: Page Down and Space go to the top of
+/// the next page shown, Page Up and Shift+Space to the top of the previous
+/// one. Past the last page shown it stays on that page and goes to its end;
+/// before the first, to its top. Null for any other key.
+///
+/// The edge is always named: pdfrx lands a jump with none on the document's
+/// last page at its end.
+@visibleForTesting
+({int page, PdfPageAnchor anchor})? pagingStep(
+  LogicalKeyboardKey key, {
+  required bool shiftPressed,
+  required Set<int> shown,
+  required int from,
+}) {
+  final forward = switch (key) {
+    LogicalKeyboardKey.pageDown => true,
+    LogicalKeyboardKey.pageUp => false,
+    LogicalKeyboardKey.space => !shiftPressed,
+    _ => null,
+  };
+  if (forward == null) return null;
+  final next = nextShownPage(shown, from: from, forward: forward);
+  if (next != null) return (page: next, anchor: PdfPageAnchor.top);
+  return (
+    page: from,
+    anchor: forward ? PdfPageAnchor.bottom : PdfPageAnchor.top,
+  );
+}
+
+/// Whether the view takes [key] from pdfrx as a select-all it must not
+/// make: Cmd/Ctrl+A where the document forbids copying. pdfrx selects all
+/// on it even with selection turned off, and paints none of it.
+@visibleForTesting
+bool takesSelectAll(
+  LogicalKeyboardKey key, {
+  required bool commandPressed,
+  required bool copyAllowed,
+}) =>
+    !copyAllowed && commandPressed && key == LogicalKeyboardKey.keyA;

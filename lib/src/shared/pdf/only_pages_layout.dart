@@ -257,11 +257,36 @@ int? pageShownFor(List<Rect> pageLayouts, int page) {
 int? pageShownAt(List<Rect> pageLayouts, Offset point) {
   for (var page = 1; page <= pageLayouts.length; page++) {
     final rect = pageLayouts[page - 1];
-    if (rect.width > 0 && rect.height > 0 && rect.contains(point)) {
+    if (!rect.isEmpty && rect.contains(point)) {
       return page;
     }
   }
   return null;
+}
+
+/// The page being read through [view], 1-based, in [pageLayouts]: the page
+/// shown with the largest share of its own height in view, the first on a
+/// tie, so a sliver of a page above doesn't outweigh the page below it, and
+/// of several pages fully in view the first is read. With no page shown in
+/// view, the first shown below the view's top, or the last shown when none
+/// is. Null when no page shows.
+int? pageBeingRead(List<Rect> pageLayouts, Rect view) {
+  int? read;
+  var readShare = 0.0;
+  int? below;
+  int? last;
+  for (var page = 1; page <= pageLayouts.length; page++) {
+    final rect = pageLayouts[page - 1];
+    if (rect.isEmpty) continue;
+    last = page;
+    if (rect.bottom > view.top) below ??= page;
+    final share = rect.intersect(view).height / rect.height;
+    if (share > readShare) {
+      read = page;
+      readShare = share;
+    }
+  }
+  return read ?? below ?? last;
 }
 
 /// The page of [shown] nearest past [from] going [forward], or back; null
@@ -278,21 +303,14 @@ int? nextShownPage(Set<int> shown, {required int from, required bool forward}) {
 }
 
 /// Where to land once [shownAfter] are the pages shown (null: every page),
-/// with [view] over [pageLayouts]: see [placeAfter]. The page placed by is
-/// the first shown that reaches below the view's top edge, or the last
-/// shown when none does. Null when no page shows.
+/// with [view] over [pageLayouts]: see [placeAfter], placing by
+/// [pageBeingRead]. Null when no page shows.
 PdfPlace? placeOnceShown({
   required List<Rect> pageLayouts,
   required Rect view,
   required Set<int>? shownAfter,
 }) {
-  int? shown;
-  for (var page = 1; page <= pageLayouts.length; page++) {
-    final rect = pageLayouts[page - 1];
-    if (rect.width <= 0 || rect.height <= 0) continue;
-    shown = page;
-    if (rect.bottom > view.top) break;
-  }
+  final shown = pageBeingRead(pageLayouts, view);
   if (shown == null) return null;
   final rect = pageLayouts[shown - 1];
   return placeAfter(

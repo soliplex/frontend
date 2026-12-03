@@ -1,6 +1,8 @@
 import 'package:flutter/cupertino.dart' show CupertinoButton;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pdfrx/pdfrx.dart' show PdfPageAnchor;
 import 'package:soliplex_frontend/src/shared/pdf/pdfrx_document_view.dart';
 
 void main() {
@@ -32,78 +34,235 @@ void main() {
     });
   });
 
-  group('textMenuFor', () {
-    final copy = ContextMenuButtonItem(
-      onPressed: () {},
-      type: ContextMenuButtonType.copy,
-    );
-    final selectAll = ContextMenuButtonItem(
-      onPressed: () {},
-      type: ContextMenuButtonType.selectAll,
-    );
+  group('pagingStep', () {
+    const shown = {2, 4, 6};
+    const top = PdfPageAnchor.top;
+    const end = PdfPageAnchor.bottom;
 
-    test('leaves the menu of a page with text as it is', () {
-      final menu = textMenuFor(
-        [copy, selectAll],
-        pressedPage: 1,
-        textlessPages: const {2},
-        pageCount: 3,
-      );
+    ({int page, PdfPageAnchor anchor})? step(
+      LogicalKeyboardKey key, {
+      required int from,
+      bool shift = false,
+    }) =>
+        pagingStep(key, shiftPressed: shift, shown: shown, from: from);
 
-      expect(menu.note, isNull);
-      expect(menu.items, [copy, selectAll]);
+    test('Page Down and Space go to the top of the next page shown', () {
+      expect(
+          step(LogicalKeyboardKey.pageDown, from: 2), (page: 4, anchor: top));
+      expect(step(LogicalKeyboardKey.space, from: 4), (page: 6, anchor: top));
     });
 
-    test('leaves the menu as it is when pressed off the pages', () {
-      final menu = textMenuFor(
-        [selectAll],
-        pressedPage: null,
-        textlessPages: const {2},
-        pageCount: 3,
+    test('Page Up and Shift+Space go to the top of the previous page shown',
+        () {
+      expect(step(LogicalKeyboardKey.pageUp, from: 6), (page: 4, anchor: top));
+      expect(
+        step(LogicalKeyboardKey.space, from: 4, shift: true),
+        (page: 2, anchor: top),
       );
-
-      expect(menu.note, isNull);
-      expect(menu.items, [selectAll]);
     });
 
-    test('says a textless page has no text, in place of Select all', () {
-      // Select all would select only other pages' text, out of sight.
-      final menu = textMenuFor(
-        [copy, selectAll],
-        pressedPage: 2,
-        textlessPages: const {2},
-        pageCount: 3,
-      );
-
-      expect(menu.note, 'This page has no text to select');
-      expect(menu.items, [copy]);
+    test('going on from the last page shown goes to its end', () {
+      expect(
+          step(LogicalKeyboardKey.pageDown, from: 6), (page: 6, anchor: end));
+      expect(step(LogicalKeyboardKey.space, from: 6), (page: 6, anchor: end));
     });
 
-    test('says a document with no text has none, in place of Select all', () {
-      final menu = textMenuFor(
-        [copy, selectAll],
-        pressedPage: 2,
-        textlessPages: const {1, 2, 3},
-        pageCount: 3,
+    test('going back from the first page shown goes to its top', () {
+      expect(step(LogicalKeyboardKey.pageUp, from: 2), (page: 2, anchor: top));
+      expect(
+        step(LogicalKeyboardKey.space, from: 2, shift: true),
+        (page: 2, anchor: top),
       );
-
-      expect(menu.note, 'There is no text to select');
-      expect(menu.items, [copy]);
     });
 
-    test('says so for a document with no text wherever it is pressed', () {
-      final menu = textMenuFor(
-        [selectAll],
-        pressedPage: null,
-        textlessPages: const {1, 2},
-        pageCount: 2,
-      );
-
-      expect(menu.note, 'There is no text to select');
-      expect(menu.items, isEmpty);
+    test('is null for any other key', () {
+      expect(step(LogicalKeyboardKey.arrowDown, from: 2), isNull);
+      expect(step(LogicalKeyboardKey.home, from: 4), isNull);
     });
   });
 
+  group('takesSelectAll', () {
+    test('takes Cmd/Ctrl+A where the document forbids copying', () {
+      expect(
+        takesSelectAll(
+          LogicalKeyboardKey.keyA,
+          commandPressed: true,
+          copyAllowed: false,
+        ),
+        isTrue,
+      );
+    });
+
+    test('leaves Cmd/Ctrl+A to select all where copying is allowed', () {
+      expect(
+        takesSelectAll(
+          LogicalKeyboardKey.keyA,
+          commandPressed: true,
+          copyAllowed: true,
+        ),
+        isFalse,
+      );
+    });
+
+    test('leaves A alone without Cmd or Ctrl', () {
+      expect(
+        takesSelectAll(
+          LogicalKeyboardKey.keyA,
+          commandPressed: false,
+          copyAllowed: false,
+        ),
+        isFalse,
+      );
+    });
+
+    test('leaves other keys alone', () {
+      expect(
+        takesSelectAll(
+          LogicalKeyboardKey.keyC,
+          commandPressed: true,
+          copyAllowed: false,
+        ),
+        isFalse,
+      );
+    });
+  });
+
+  group('textMenuFor', () {
+    ({String? note, List<PdfMenuItem> items})? menu({
+      bool hasSelection = true,
+      bool canAskAbout = true,
+      bool selectingAll = false,
+      bool copyAllowed = true,
+      int? pressedPage = 1,
+      Set<int> textlessPages = const {2},
+      int pageCount = 3,
+      Set<int> paragraphPages = const {},
+    }) =>
+        textMenuFor(
+          hasSelection: hasSelection,
+          canAskAbout: canAskAbout,
+          selectingAll: selectingAll,
+          copyAllowed: copyAllowed,
+          pressedPage: pressedPage,
+          textlessPages: textlessPages,
+          pageCount: pageCount,
+          paragraphPages: paragraphPages,
+        );
+
+    Matcher isMenu(String? note, List<PdfMenuItem> items) =>
+        isA<({String? note, List<PdfMenuItem> items})>()
+            .having((m) => m.note, 'note', note)
+            .having((m) => m.items, 'items', items);
+
+    const noTextHere = 'This page has no text to select.';
+    const noTextAnywhere = 'There is no text to select.';
+    const tapHint = 'Tap a paragraph to read its scanned text.';
+
+    test('offers Ask about this, Copy and Select all over a selection', () {
+      expect(
+        menu(),
+        isMenu(
+          null,
+          [PdfMenuItem.askAbout, PdfMenuItem.copy, PdfMenuItem.selectAll],
+        ),
+      );
+    });
+
+    test('offers only Select all with nothing selected', () {
+      expect(
+        menu(hasSelection: false),
+        isMenu(null, [PdfMenuItem.selectAll]),
+      );
+    });
+
+    test('offers no Ask about this when nothing asks', () {
+      expect(
+        menu(canAskAbout: false),
+        isMenu(null, [PdfMenuItem.copy, PdfMenuItem.selectAll]),
+      );
+    });
+
+    test('offers no Select all while everything is selected', () {
+      expect(
+        menu(selectingAll: true),
+        isMenu(null, [PdfMenuItem.askAbout, PdfMenuItem.copy]),
+      );
+    });
+
+    test('is null with nothing to offer', () {
+      expect(menu(hasSelection: false, selectingAll: true), isNull);
+    });
+
+    test('offers the items when pressed off the pages', () {
+      expect(
+        menu(pressedPage: null, hasSelection: false),
+        isMenu(null, [PdfMenuItem.selectAll]),
+      );
+    });
+
+    test('is only a note on a textless page, a selection elsewhere or not', () {
+      // Each item would act only on other pages' text, out of sight.
+      expect(menu(pressedPage: 2), isMenu(noTextHere, const []));
+      expect(
+        menu(pressedPage: 2, hasSelection: false),
+        isMenu(noTextHere, const []),
+      );
+    });
+
+    test('tells how to read a textless page that has paragraphs', () {
+      expect(
+        menu(pressedPage: 2, paragraphPages: {2}),
+        isMenu('$noTextHere $tapHint', const []),
+      );
+    });
+
+    test('gives no hint for paragraphs only on other pages', () {
+      expect(
+        menu(pressedPage: 2, paragraphPages: {3}),
+        isMenu(noTextHere, const []),
+      );
+    });
+
+    test('says a document with no text has none, wherever it is pressed', () {
+      expect(
+        menu(textlessPages: {1, 2, 3}),
+        isMenu(noTextAnywhere, const []),
+      );
+      expect(
+        menu(textlessPages: {1, 2, 3}, pressedPage: null),
+        isMenu(noTextAnywhere, const []),
+      );
+    });
+
+    test('tells how to read a document with no text, on a page with paragraphs',
+        () {
+      expect(
+        menu(textlessPages: {1, 2, 3}, pressedPage: 1, paragraphPages: {1}),
+        isMenu('$noTextAnywhere $tapHint', const []),
+      );
+    });
+
+    test('says nothing of text before the pages are counted', () {
+      expect(
+        menu(textlessPages: const {}, pageCount: 0, hasSelection: false),
+        isMenu(null, [PdfMenuItem.selectAll]),
+      );
+    });
+
+    test('says a PDF that forbids copying allows none', () {
+      expect(
+        menu(copyAllowed: false, hasSelection: false),
+        isMenu("This PDF doesn't allow copying its text.", const []),
+      );
+    });
+
+    test('says a textless page has no text, in a PDF that forbids copying', () {
+      expect(
+        menu(copyAllowed: false, hasSelection: false, pressedPage: 2),
+        isMenu(noTextHere, const []),
+      );
+    });
+  });
   group('PdfTextMenu', () {
     Future<void> show(WidgetTester tester, {required String? note}) =>
         tester.pumpWidget(
@@ -137,10 +296,10 @@ void main() {
     testWidgets(
       'shows its note as text, not as a button',
       (tester) async {
-        await show(tester, note: 'This page has no text to select');
+        await show(tester, note: 'This page has no text to select.');
 
         final note = tester.element(
-          find.text('This page has no text to select'),
+          find.text('This page has no text to select.'),
         );
         var insideButton = false;
         note.visitAncestorElements((ancestor) {
