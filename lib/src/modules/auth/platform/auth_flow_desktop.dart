@@ -20,12 +20,20 @@ final Logger _logger =
 ///
 /// The IdP client must allow loopback redirect URIs.
 class DesktopAuthFlow implements AuthFlow {
-  DesktopAuthFlow({http.Client? httpClient, Duration? timeout})
-      : _http = httpClient ?? http.Client(),
-        _timeout = timeout ?? const Duration(minutes: 5);
+  DesktopAuthFlow({
+    http.Client? httpClient,
+    Duration? timeout,
+    Future<bool> Function(Uri url)? launcher,
+  })  : _http = httpClient ?? http.Client(),
+        _timeout = timeout ?? const Duration(minutes: 5),
+        _launch = launcher ?? _launchExternal;
 
   final http.Client _http;
   final Duration _timeout;
+  final Future<bool> Function(Uri url) _launch;
+
+  static Future<bool> _launchExternal(Uri url) =>
+      launchUrl(url, mode: LaunchMode.externalApplication);
 
   @override
   Future<AuthResult> authenticate(
@@ -66,7 +74,7 @@ class DesktopAuthFlow implements AuthFlow {
         },
       );
 
-      if (!await launchUrl(authUri, mode: LaunchMode.externalApplication)) {
+      if (!await _launch(authUri)) {
         throw const AuthException(
           'Could not open the system browser',
           kind: AuthFailureKind.noBrowser,
@@ -146,9 +154,13 @@ class DesktopAuthFlow implements AuthFlow {
         }
         req.response
           ..headers.contentType = ContentType.html
+          // Browsers only honour window.close() for some tabs, so the text
+          // stays as the fallback.
           ..write('<html><body style="font-family:sans-serif">'
               '<h3>Signed in. You can close this tab and return to '
-              'Soliplex.</h3></body></html>');
+              'Soliplex.</h3>'
+              '<script>setTimeout(function(){window.close();},1500);'
+              '</script></body></html>');
         await req.response.close();
         return req.uri.queryParameters;
       }
@@ -242,7 +254,7 @@ class DesktopAuthFlow implements AuthFlow {
         if (idToken != null) 'id_token_hint': idToken,
       },
     );
-    await launchUrl(uri, mode: LaunchMode.externalApplication);
+    await _launch(uri);
   }
 
   static String _randomString(int length) {
