@@ -48,7 +48,7 @@ class SourceReference {
     required this.documentUri,
     required this.content,
     required this.chunkId,
-    this.chunkIds = const [],
+    List<String> chunkIds = const [],
     this.documentTitle,
     this.sourceUrl,
     this.headings = const [],
@@ -59,7 +59,7 @@ class SourceReference {
     this.figures = const [],
     this.index,
     this.database,
-  });
+  }) : _chunkIds = chunkIds;
 
   /// Unique identifier for the document.
   final String documentId;
@@ -76,9 +76,10 @@ class SourceReference {
   /// Every chunk this citation stands for: several when it merged more than
   /// one search hit, [chunkId] among them. Their own items are the passage to
   /// highlight; [chunkDocItemRefs] holds [chunkId]'s alone. A citation that
-  /// reports none stands for [chunkId] alone; empty only on a reference built
-  /// without them.
-  final List<String> chunkIds;
+  /// reports none stands for [chunkId] alone.
+  List<String> get chunkIds => _chunkIds.isEmpty ? [chunkId] : _chunkIds;
+
+  final List<String> _chunkIds;
 
   /// Human-readable document title, if available.
   final String? documentTitle;

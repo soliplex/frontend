@@ -45,6 +45,24 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 - The PDF viewer shows that a PDF is opening until it is ready to read,
   including while a linked PDF downloads, rather than a blank pane.
 
+### Fixed
+
+- Tapping a citation, a quote card or a file whose PDF is already open goes
+  back to its page and passage, wherever the viewer was scrolled since,
+  instead of doing nothing.
+- A cited PDF's strip shows the citation's number only when the server
+  numbered it, so it no longer shows a number that differs from the
+  citation's chip.
+- A cited passage on pages the PDF does not have no longer fails silently:
+  the strip says it couldn't be marked, and the viewer opens at the
+  citation's page. Boxes on such pages are left out of a passage that has
+  others, and the viewer opens at those.
+- When a cited passage cannot be marked and the citation names no page, the
+  strip says so without naming page 1.
+- A passage the server failed to send, through a server error (other than a
+  missing passage) or a lost connection, is asked for again the next time its citation shows, instead
+  of staying unmarked until the viewer closes.
+
 ## [0.121.0+111] - 2026-12-01
 
 ### Changed

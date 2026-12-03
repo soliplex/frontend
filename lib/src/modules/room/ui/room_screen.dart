@@ -429,6 +429,10 @@ class _RoomScreenState extends State<RoomScreen> {
   PdfOpenTarget? _pdfTarget;
   var _pdfPage = 1;
 
+  /// How many times a PDF has been opened here, each a reader's tap: opening
+  /// the one showing again takes the viewer back to its page and passage.
+  var _pdfOpens = 0;
+
   /// The viewer's share of the content area's width, beside the chat.
   var _pdfPaneFraction = 0.45;
 
@@ -2211,6 +2215,7 @@ class _RoomScreenState extends State<RoomScreen> {
     setState(() {
       _pdfTarget = target;
       _pdfPage = page;
+      _pdfOpens++;
     });
   }
 
@@ -2233,7 +2238,12 @@ class _RoomScreenState extends State<RoomScreen> {
   void _showCitationPages(SourceReference citation, VoidCallback close) {
     _logger.info(
       'Cited PDF unavailable; showing its rendered pages',
-      attributes: {'document': citation.documentId},
+      attributes: {
+        'room': widget.roomId,
+        'database': citation.database,
+        'document': citation.documentId,
+        'chunk': citation.chunkId,
+      },
     );
     close();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -2333,6 +2343,7 @@ class _RoomScreenState extends State<RoomScreen> {
           required passage,
           required banner,
           required citedPages,
+          required onPageCount,
         }) =>
             _pdfViewerPane(
           target,
@@ -2341,6 +2352,7 @@ class _RoomScreenState extends State<RoomScreen> {
           passage: passage,
           banner: banner,
           citedPages: citedPages,
+          onPageCount: onPageCount,
           onClose: onClose,
           onQuoteAdded: onQuoteAdded,
         ),
@@ -2364,15 +2376,18 @@ class _RoomScreenState extends State<RoomScreen> {
     PdfPassage? passage,
     Widget? banner,
     Set<int>? citedPages,
+    void Function(int pageCount)? onPageCount,
   }) =>
       PdfViewerPane(
         source: source,
         initialPage: page,
+        openCount: _pdfOpens,
         passage: passage,
         banner: banner,
         loadIndexedText:
             indexedTextFor(target, widget.serverEntry.connection.api),
         citedPages: citedPages,
+        onPageCount: onPageCount,
         documentViewFactory: widget.pdfDocumentViewFactory,
         onClose: onClose,
         onAskAbout: (selection) {

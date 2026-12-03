@@ -1448,12 +1448,12 @@ class SoliplexApi {
   /// - [database]: The RAG database the citation came from
   ///
   /// Throws:
-  /// - [ArgumentError] if [roomId] or [documentId] is empty, or [chunkIds]
-  ///   is
+  /// - [ArgumentError] if [roomId], [documentId] or [chunkIds] is empty
   /// - [NotFoundException] if a chunk is unknown or not in the document, the
   ///   document has no layout data (404), or the server is too old to have
   ///   the route
   /// - [AuthException] if not authenticated (401/403)
+  /// - [MalformedResponseException] if the body is not the expected boxes
   /// - [NetworkException] if connection fails
   /// - [ApiException] for other server errors
   /// - [CancelledException] if cancelled via [cancelToken]

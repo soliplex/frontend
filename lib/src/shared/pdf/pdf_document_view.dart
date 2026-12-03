@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:collection/collection.dart' show IterableIntegerExtension;
 import 'package:flutter/foundation.dart' show listEquals, setEquals;
 import 'package:flutter/widgets.dart';
 import 'package:signals_flutter/signals_flutter.dart';
@@ -163,9 +164,28 @@ class PdfPassage {
   final List<PdfPassageBox> anchor;
   final List<PdfPassageBox> context;
 
-  /// The page to show the passage on: its anchor's first, else its
-  /// context's; null when it has no boxes at all.
-  int? get firstPage => anchor.firstOrNull?.page ?? context.firstOrNull?.page;
+  /// The page to show the passage on: the lowest its anchor is on, else
+  /// the lowest its context is on; null when it has no boxes at all.
+  int? get firstPage => _lowestPage(anchor) ?? _lowestPage(context);
+
+  static int? _lowestPage(List<PdfPassageBox> boxes) =>
+      boxes.map((box) => box.page).minOrNull;
+
+  /// The passage as a document of [pageCount] pages can mark it: its boxes
+  /// on the pages it has; null when it has none of them.
+  PdfPassage? inDocument(int pageCount) {
+    final kept = pagesInDocument(pages, pageCount: pageCount);
+    if (kept == null) return null;
+    return PdfPassage(
+      anchor: [...anchor.where((box) => kept.contains(box.page))],
+      context: [...context.where((box) => kept.contains(box.page))],
+    );
+  }
+
+  /// Every page the passage has a box on.
+  Set<int> get pages => {
+        for (final box in [...anchor, ...context]) box.page
+      };
 
   @override
   bool operator ==(Object other) =>

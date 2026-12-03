@@ -70,6 +70,7 @@ void main() {
     WidgetTester tester,
     PdfViewerSource source, {
     int initialPage = 1,
+    int openCount = 0,
     PdfPassage? passage,
     Widget? banner,
     bool canAsk = true,
@@ -84,6 +85,7 @@ void main() {
             body: PdfViewerPane(
               source: source,
               initialPage: initialPage,
+              openCount: openCount,
               passage: passage,
               banner: banner,
               documentViewFactory: views.call,
@@ -1027,6 +1029,21 @@ void main() {
       expect(fetches, 1, reason: 'not fetched again');
     });
 
+    testWidgets('opened again at the same page, goes back to it',
+        (tester) async {
+      await pump(tester, bytesSource(), initialPage: 4);
+      await tester.pump();
+      views.ready();
+      await tester.pump();
+
+      await pump(tester, bytesSource(), initialPage: 4);
+      expect(views.document.calls, isEmpty, reason: 'not opened again');
+
+      await pump(tester, bytesSource(), initialPage: 4, openCount: 1);
+      expect(views.document.calls, ['goToPage 4']);
+      expect(fetches, 1, reason: 'not fetched again');
+    });
+
     testWidgets('another document replaces this one', (tester) async {
       await pump(tester, bytesSource());
       await tester.pump();
@@ -1083,6 +1100,116 @@ void main() {
       expect(fetches, 1, reason: 'not fetched again');
     });
 
+    group('with boxes on pages the document lacks', () {
+      const kept = PdfPassageBox(
+        page: 2,
+        left: 10,
+        top: 700,
+        right: 300,
+        bottom: 650,
+      );
+      PdfPassageBox on(int page) => PdfPassageBox(
+          page: page, left: 10, top: 500, right: 300, bottom: 450);
+      final offPages = PdfPassage(
+        anchor: [on(0), kept, on(9)],
+        context: [on(7)],
+      );
+
+      late MemorySink sink;
+
+      setUp(() {
+        sink = MemorySink();
+        LogManager.instance.addSink(sink);
+      });
+
+      tearDown(LogManager.instance.reset);
+
+      List<LogRecord> dropped() => sink.records
+          .where(
+            (r) =>
+                r.message == 'Passage boxes fall on pages the document lacks',
+          )
+          .toList();
+
+      testWidgets('marks only the boxes it has, and logs the rest',
+          (tester) async {
+        await pump(tester, bytesSource(), passage: offPages);
+        await tester.pump();
+        views.ready();
+        await tester.pump();
+
+        expect(views.document.passages, [
+          const PdfPassage(anchor: [kept]),
+        ]);
+        final record = dropped().single;
+        expect(record.level, LogLevel.warning);
+        expect(record.attributes, {
+          'source': 'thread-upload:r/t/report.pdf',
+          'pages': [0, 7, 9],
+          'pageCount': 5,
+        });
+      });
+
+      testWidgets('logs them for another passage in the same document',
+          (tester) async {
+        await pump(tester, bytesSource(), passage: first);
+        await tester.pump();
+        views.ready();
+        await tester.pump();
+        expect(dropped(), isEmpty);
+
+        await pump(tester, bytesSource(), passage: offPages);
+
+        expect(views.document.passages.last, const PdfPassage(anchor: [kept]));
+        expect(dropped().single.attributes['pages'], [0, 7, 9]);
+      });
+
+      testWidgets('leaves out context boxes it lacks, with Show context on',
+          (tester) async {
+        await pump(tester, bytesSource(), passage: offPages);
+        await tester.pump();
+        views.ready();
+        await tester.pump();
+
+        await toggleView(tester, 'Show context');
+
+        expect(views.document.passages.last, const PdfPassage(anchor: [kept]));
+      });
+
+      testWidgets('marks the context when the anchor is all off the document',
+          (tester) async {
+        final contextOnly = PdfPassage(anchor: [on(9)], context: [kept]);
+        await pump(tester, bytesSource(), passage: contextOnly);
+        await tester.pump();
+        views.ready();
+        await tester.pump();
+
+        expect(views.document.passages, [
+          const PdfPassage(anchor: [], context: [kept]),
+        ]);
+      });
+    });
+
+    testWidgets('opened again with the same passage, marks it and moves to it',
+        (tester) async {
+      await pump(tester, bytesSource(), initialPage: 2, passage: first);
+      await tester.pump();
+      views.ready();
+      await tester.pump();
+
+      await pump(
+        tester,
+        bytesSource(),
+        initialPage: 2,
+        passage: first,
+        openCount: 1,
+      );
+
+      expect(views.document.passages, [first, first]);
+      expect(views.document.reveals, [true, true]);
+      expect(views.document.calls, ['goToPage 2']);
+    });
+
     testWidgets('shows the banner under the header', (tester) async {
       await pump(
         tester,
@@ -1092,7 +1219,8 @@ void main() {
       expect(find.text('Citation 1 of 2'), findsOneWidget);
     });
 
-    test('a passage starts on its anchor, else its context', () {
+    test("a passage starts on its anchor's lowest page, else its context's",
+        () {
       expect(first.firstPage, 2);
       expect(
         const PdfPassage(anchor: [], context: [
@@ -1101,6 +1229,13 @@ void main() {
         5,
       );
       expect(const PdfPassage(anchor: []).firstPage, isNull);
+      PdfPassageBox on(int page) =>
+          PdfPassageBox(page: page, left: 0, top: 1, right: 1, bottom: 0);
+      expect(PdfPassage(anchor: [on(4), on(2), on(3)]).firstPage, 2);
+      expect(
+        PdfPassage(anchor: const [], context: [on(6), on(5)]).firstPage,
+        5,
+      );
       expect(second, isNot(first));
       expect(
         second.hashCode,
@@ -1155,27 +1290,99 @@ void main() {
       );
     });
 
-    testWidgets('leaves out cited pages the document does not have',
-        (tester) async {
-      await open(tester, citedPages: const {2, 99});
+    group('cited pages the document lacks', () {
+      late MemorySink sink;
 
-      expect(views.document.onlyPages.last, {2, 3});
-      expect(find.textContaining('2 cited pages shown'), findsOneWidget);
-    });
+      setUp(() {
+        sink = MemorySink();
+        LogManager.instance.addSink(sink);
+      });
 
-    testWidgets('offers no Only cited pages when the document has none',
-        (tester) async {
-      await open(
-        tester,
-        citedPages: const {99},
-        passage: null,
-        load: () async => const [],
-      );
+      tearDown(LogManager.instance.reset);
 
-      expect(views.document.onlyPages.last, isNull);
-      await tester.tap(find.byTooltip('View'));
-      await tester.pumpAndSettle();
-      expect(find.text('Only cited pages'), findsNothing);
+      List<LogRecord> dropped() => sink.records
+          .where((r) => r.message == 'Cited pages fall outside the document')
+          .toList();
+
+      testWidgets('are left out, and logged', (tester) async {
+        await open(tester, citedPages: const {2, 99});
+
+        expect(views.document.onlyPages.last, {2, 3});
+        expect(find.textContaining('2 cited pages shown'), findsOneWidget);
+        final record = dropped().single;
+        expect(record.level, LogLevel.warning);
+        expect(record.attributes, {
+          'source': 'thread-upload:r/t/report.pdf',
+          'requested': [2, 99],
+          'kept': [2],
+          'pageCount': 5,
+        });
+      });
+
+      testWidgets('leave no Only cited pages when they are all it names',
+          (tester) async {
+        await open(
+          tester,
+          citedPages: const {99},
+          passage: null,
+          load: () async => const [],
+        );
+
+        expect(views.document.onlyPages.last, isNull);
+        await tester.tap(find.byTooltip('View'));
+        await tester.pumpAndSettle();
+        expect(find.text('Only cited pages'), findsNothing);
+        expect(dropped().single.attributes['kept'], isEmpty);
+      });
+
+      testWidgets('are logged once more when the cited pages change',
+          (tester) async {
+        await open(tester);
+        expect(dropped(), isEmpty, reason: 'all in the document');
+
+        await pump(
+          tester,
+          bytesSource(),
+          passage: passage,
+          citedPages: const {2, 98},
+        );
+        await toggleView(tester, 'Show context');
+
+        expect(dropped().single.attributes['requested'], [2, 98]);
+      });
+
+      testWidgets('are not logged again for another passage', (tester) async {
+        await open(tester, citedPages: const {2, 99});
+
+        await pump(
+          tester,
+          bytesSource(),
+          passage: const PdfPassage(
+            anchor: [
+              PdfPassageBox(
+                  page: 4, left: 10, top: 500, right: 300, bottom: 450),
+            ],
+          ),
+          citedPages: const {2, 99},
+        );
+
+        expect(dropped(), hasLength(1));
+      });
+
+      testWidgets("leave a passage's pages the document lacks to its own log",
+          (tester) async {
+        await open(
+          tester,
+          passage: const PdfPassage(
+            anchor: [
+              PdfPassageBox(
+                  page: 9, left: 10, top: 500, right: 300, bottom: 450),
+            ],
+          ),
+        );
+
+        expect(dropped(), isEmpty);
+      });
     });
 
     testWidgets('lists what the document offers, with its defaults',
@@ -1655,6 +1862,44 @@ void main() {
 
       expect(find.byTooltip('Contents'), findsNothing);
       expect(find.byIcon(Icons.picture_as_pdf_outlined), findsOneWidget);
+    });
+
+    testWidgets(
+        'an Error reading the outline offers no Contents, logged by type',
+        (tester) async {
+      final sink = MemorySink();
+      LogManager.instance.addSink(sink);
+      addTearDown(LogManager.instance.reset);
+      views.document.outlineError = StateError('text its thrower wrote');
+      await open(tester);
+
+      expect(find.byTooltip('Contents'), findsNothing);
+      final record = sink.records
+          .where((r) => r.message == 'Reading the PDF outline failed')
+          .single;
+      expect(record.error, isNull);
+      expect(record.stackTrace, isNotNull);
+      expect(record.attributes, {
+        'source': 'thread-upload:r/t/report.pdf',
+        'failure': 'StateError',
+      });
+    });
+
+    testWidgets('keeps the whole of an Exception reading the outline',
+        (tester) async {
+      final sink = MemorySink();
+      LogManager.instance.addSink(sink);
+      addTearDown(LogManager.instance.reset);
+      final failure = Exception('outline: error 3');
+      views.document.outlineError = failure;
+      await open(tester);
+
+      expect(find.byTooltip('Contents'), findsNothing);
+      final record = sink.records
+          .where((r) => r.message == 'Reading the PDF outline failed')
+          .single;
+      expect(record.error, same(failure));
+      expect(record.attributes, {'source': 'thread-upload:r/t/report.pdf'});
     });
 
     testWidgets('opens beside the document on a wide pane', (tester) async {
