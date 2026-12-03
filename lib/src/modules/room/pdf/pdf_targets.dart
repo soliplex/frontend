@@ -163,6 +163,7 @@ Future<List<PdfTextBlock>> _indexedText(
           bottom: block.box.bottom,
         ),
         text: block.text,
+        label: block.label,
       ),
   ];
 }

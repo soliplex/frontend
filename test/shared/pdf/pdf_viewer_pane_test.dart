@@ -1605,6 +1605,9 @@ void main() {
     });
 
     testWidgets('waits for a page without text of its own', (tester) async {
+      // With an outline, nothing else asks for the text: a document without
+      // one fetches it at once, for its headings.
+      views.document.outline = const [PdfTocEntry(title: 'One', page: 1)];
       await open(tester, status: typed);
 
       expect(loads, 0);
@@ -1763,6 +1766,9 @@ void main() {
 
     testWidgets('says nothing of a fetch for a document since replaced',
         (tester) async {
+      // With an outline, the next document doesn't fetch its own text for
+      // headings, so any blocks shown would be the replaced fetch's.
+      views.document.outline = const [PdfTocEntry(title: 'One', page: 1)];
       final fetch = Completer<List<PdfTextBlock>>();
       await open(
         tester,
@@ -2210,6 +2216,84 @@ void main() {
             CheckedPopupMenuItem<VoidCallback?>, 'Only cited pages'),
       );
       expect(item.checked, isFalse);
+    });
+
+    PdfTextBlock heading(String text, {int page = 1, double top = 700}) =>
+        PdfTextBlock(
+          box: PdfPassageBox(
+            page: page,
+            left: 72,
+            top: top,
+            right: 72 + text.length * 6.0,
+            bottom: top - 10,
+          ),
+          text: text,
+          label: 'section_header',
+        );
+
+    testWidgets('infers headings from the indexed text without an outline',
+        (tester) async {
+      var loads = 0;
+      await pump(
+        tester,
+        bytesSource(),
+        loadIndexedText: () async {
+          loads++;
+          return [heading('1 Scope'), heading('2 Method', page: 3)];
+        },
+      );
+      await tester.pump();
+      views.ready();
+      await tester.pump();
+      await tester.pump();
+
+      expect(loads, 1);
+      await tester.tap(find.byTooltip('Contents'));
+      await tester.pump();
+      expect(find.text('Headings detected automatically'), findsOneWidget);
+      expect(find.text('1 Scope'), findsOneWidget);
+
+      await tester.tap(find.text('2 Method'));
+      await tester.pump();
+      expect(views.document.entries.single.page, 3);
+    });
+
+    testWidgets('prefers the outline to inferring headings', (tester) async {
+      var loads = 0;
+      views.document.outline = const [intro, method];
+      await pump(
+        tester,
+        bytesSource(),
+        loadIndexedText: () async {
+          loads++;
+          return [heading('1 Scope'), heading('2 Method')];
+        },
+      );
+      await tester.pump();
+      views.ready();
+      await tester.pump();
+      await tester.pump();
+
+      expect(loads, 0);
+      await tester.tap(find.byTooltip('Contents'));
+      await tester.pump();
+      expect(find.text('1 Introduction'), findsOneWidget);
+      expect(find.text('Headings detected automatically'), findsNothing);
+    });
+
+    testWidgets('offers no Contents when the indexed text has no headings',
+        (tester) async {
+      await pump(
+        tester,
+        bytesSource(),
+        loadIndexedText: () async => [heading('Only one')],
+      );
+      await tester.pump();
+      views.ready();
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.byTooltip('Contents'), findsNothing);
     });
 
     testWidgets("reads the next document's outline afresh", (tester) async {

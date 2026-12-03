@@ -39,6 +39,10 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   on a narrow one. Tapping a heading goes to it, and the heading being read
   is marked. Going to one on a page *Only cited pages* hides shows every
   page.
+- **Contents** for an indexed PDF without an outline, from the headings the
+  server found when it indexed the document, scanned pages included: nested
+  by their numbering, else by their size and indent. The panel says the
+  headings were detected automatically.
 
 ### Changed
 

@@ -15,6 +15,7 @@ import '../notice_pill.dart';
 import '../progress_ring.dart';
 import '../reduced_url.dart';
 import '../selectable_content.dart';
+import 'heading_inference.dart';
 import 'pdf_document_view.dart';
 import 'pdf_fetch_failure.dart';
 import 'pdf_password_dialog.dart';
@@ -399,9 +400,10 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
     unawaited(_loadContents(document));
   }
 
-  /// Reads the document's outline into its table of contents.
+  /// Reads the document's table of contents: its outline, or, for an
+  /// indexed document without one, the headings its indexed text shows.
   Future<void> _loadContents(PdfDocumentController document) async {
-    final List<PdfTocEntry> entries;
+    var entries = const <PdfTocEntry>[];
     try {
       entries = await document.loadOutline();
     } on Object catch (error, stackTrace) {
@@ -420,13 +422,21 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
           if (!isException) 'failure': describeFailure(error),
         },
       );
+    }
+    if (!mounted || !identical(_document, document)) return;
+    if (entries.isNotEmpty) {
+      setState(
+        () => _toc = PdfToc(source: PdfTocSource.outline, entries: entries),
+      );
       return;
     }
-    if (!mounted || !identical(_document, document) || entries.isEmpty) {
-      return;
-    }
+    if (widget.loadIndexedText == null) return;
+    final blocks = await _loadBlocks();
+    if (blocks == null || !mounted || !identical(_document, document)) return;
+    final inferred = inferHeadings(blocks);
+    if (inferred.isEmpty) return;
     setState(
-      () => _toc = PdfToc(source: PdfTocSource.outline, entries: entries),
+      () => _toc = PdfToc(source: PdfTocSource.inferred, entries: inferred),
     );
   }
 
