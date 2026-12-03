@@ -176,8 +176,8 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
   final _searchFocus = FocusNode(debugLabel: 'PDF search');
 
   /// The View menu's options. Only cited pages starts on; it goes off when
-  /// the reader turns it off, or when a search match on a hidden page shows
-  /// every page.
+  /// the reader turns it off, or when a search match or a Contents heading
+  /// on a hidden page shows every page.
   var _onlyCited = true;
   var _showContext = false;
   var _showIndexed = false;
@@ -264,12 +264,13 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
       ? b == null
       : b != null && a.length == b.length && a.containsAll(b);
 
-  /// The citations' pages, and the passage's own in case its boxes say more
-  /// than the citation did; null when none were cited.
+  /// The citations' pages, and the pages of what is marked of the passage
+  /// ([_passageToShow]) in case its boxes say more than the citation did;
+  /// null when none were cited.
   Set<int>? get _citedPagesAsked {
     final cited = widget.citedPages;
     if (cited == null || cited.isEmpty) return null;
-    return {...cited, ...?widget.passage?.anchor.map((box) => box.page)};
+    return {...cited, ...?_passageToShow?.pages};
   }
 
   /// The pages *Only cited pages* shows: those of [_citedPagesAsked] the
@@ -376,9 +377,10 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
     _stopWatching = effect(() {
       final status = document.status.value;
       untracked(() {
-        // Pages hidden a moment ago all show now, and the pane didn't ask:
-        // a search went to a match on a hidden one.
-        if (shown != null && status.onlyPages == null && _onlyCited) {
+        // Pages hidden a moment ago all show now, though the pane would
+        // still hide some: a search match or a Contents heading on a
+        // hidden page showed them.
+        if (shown != null && status.onlyPages == null && _pagesToShow != null) {
           setState(() => _onlyCited = false);
         }
         shown = status.onlyPages;
@@ -656,6 +658,7 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
     setState(() => _showContext = !_showContext);
     final document = _document;
     if (document != null) {
+      document.showOnlyPages(_pagesToShow);
       unawaited(document.showPassage(_passageToShow, reveal: false));
     }
   }
@@ -1288,8 +1291,11 @@ class _SearchBar extends StatelessWidget {
             builder: (context, _) => Watch((context) {
               final s = document.status.value;
               final hasMatches = s.matchCount > 0;
+              final current = s.currentMatch;
               final label = hasMatches
-                  ? '${(s.currentMatch ?? 0) + 1} of ${s.matchCount}'
+                  ? current == null
+                      ? '${s.matchCount} match${s.matchCount == 1 ? '' : 'es'}'
+                      : '${current + 1} of ${s.matchCount}'
                   : s.searching
                       ? 'Searching…'
                       : query.text.trim().isEmpty

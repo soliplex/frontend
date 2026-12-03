@@ -143,7 +143,6 @@ void main() {
       expect(
         placeOnceShown(
           pageLayouts: layouts,
-          page: 4,
           view: viewAt(fourth, const Offset(0.25, 0.5)),
           shownAfter: null,
         ),
@@ -151,39 +150,64 @@ void main() {
       );
     });
 
-    test('places a hidden page past the last shown by that page', () {
-      // As pdfrx reports it at the end of the document: the last page, laid
-      // flat at the bottom of the last one shown.
+    test('places by the page at the top of the view, with another below', () {
+      // pdfrx's own current page can be one further down, or a hidden one
+      // picked by scroll position over every page.
       expect(
         placeOnceShown(
           pageLayouts: layouts,
-          page: 5,
-          view: viewAt(fourth, const Offset(0, 0.75)),
+          view: viewAt(second, const Offset(0, 0.5)),
           shownAfter: null,
         ),
-        (page: 4, fraction: const Offset(0, 0.75)),
+        (page: 2, fraction: const Offset(0, 0.5)),
       );
     });
 
-    test('places a hidden page by the next page shown', () {
+    test('places by the next page shown when the top is in a gap', () {
+      final gapTop = (second.bottom + fourth.top) / 2;
+      final place = placeOnceShown(
+        pageLayouts: layouts,
+        view: Rect.fromLTWH(fourth.left, gapTop, 400, 300),
+        shownAfter: null,
+      );
+
+      expect(place?.page, 4);
+      expect(place!.fraction.dy, lessThan(0));
+    });
+
+    test('places by the last page shown when the top is past it', () {
       expect(
         placeOnceShown(
           pageLayouts: layouts,
-          page: 3,
-          view: viewAt(fourth, const Offset(0, 0.25)),
+          view: viewAt(fourth, const Offset(0, 1.5)),
           shownAfter: null,
-        ),
-        (page: 4, fraction: const Offset(0, 0.25)),
+        )?.page,
+        4,
       );
-      expect(
-        placeOnceShown(
-          pageLayouts: layouts,
-          page: 1,
-          view: viewAt(second, Offset.zero),
-          shownAfter: null,
-        ),
-        (page: 2, fraction: Offset.zero),
-      );
+    });
+  });
+
+  group('nextShownPage', () {
+    const shown = {1, 4, 6};
+
+    test('steps to the next page shown, over hidden ones', () {
+      expect(nextShownPage(shown, from: 1, forward: true), 4);
+      expect(nextShownPage(shown, from: 4, forward: true), 6);
+    });
+
+    test('steps back to the previous page shown, over hidden ones', () {
+      expect(nextShownPage(shown, from: 6, forward: false), 4);
+      expect(nextShownPage(shown, from: 4, forward: false), 1);
+    });
+
+    test('steps from a hidden page to the nearest shown that way', () {
+      expect(nextShownPage(shown, from: 2, forward: true), 4);
+      expect(nextShownPage(shown, from: 5, forward: false), 4);
+    });
+
+    test('is null with no page shown that way', () {
+      expect(nextShownPage(shown, from: 6, forward: true), isNull);
+      expect(nextShownPage(shown, from: 1, forward: false), isNull);
     });
   });
 }

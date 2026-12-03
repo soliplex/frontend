@@ -1554,8 +1554,12 @@ void main() {
       views.ready();
       await tester.pump();
 
-      // Citations c2 and c4: their pages, with no request for them.
-      expect(views.document.onlyPages.last, containsAll(<int>{2, 4}));
+      // Citations c2 and c4: their pages, with no request for them beyond
+      // the shown citation's passage.
+      expect(views.document.onlyPages.last, {2, 4});
+      expect(api.boxesAsked.map((asked) => asked.$1), [
+        ['c2'],
+      ]);
       expect(find.byTooltip('View'), findsOneWidget);
     });
 
@@ -1567,7 +1571,7 @@ void main() {
       await openFirst(tester);
       views.ready();
       views.document.report(
-        const PdfViewStatus(pageNumber: 2, textlessPages: {2}),
+        views.document.status.value.copyWith(textlessPages: {2}),
       );
       await tester.pumpAndSettle();
 
