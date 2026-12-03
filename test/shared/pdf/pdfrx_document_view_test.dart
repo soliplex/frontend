@@ -66,16 +66,17 @@ void main() {
       expect(menu.items, [selectAll]);
     });
 
-    test('says a textless page has no text, keeping Select all', () {
+    test('says a textless page has no text, in place of Select all', () {
+      // Select all would select only other pages' text, out of sight.
       final menu = textMenuFor(
-        [selectAll],
+        [copy, selectAll],
         pressedPage: 2,
         textlessPages: const {2},
         pageCount: 3,
       );
 
       expect(menu.note, 'This page has no text to select');
-      expect(menu.items, [selectAll]);
+      expect(menu.items, [copy]);
     });
 
     test('says a document with no text has none, in place of Select all', () {
