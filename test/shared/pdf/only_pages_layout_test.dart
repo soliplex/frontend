@@ -210,4 +210,22 @@ void main() {
       expect(nextShownPage(shown, from: 1, forward: false), isNull);
     });
   });
+
+  group('pageShownAt', () {
+    final layouts = resolve(const OnlyPagesLayout({2, 4}), pages).pageLayouts;
+
+    test('names the shown page under the point', () {
+      expect(pageShownAt(layouts, layouts[3].center), 4);
+      expect(pageShownAt(layouts, layouts[1].topLeft), 2);
+    });
+
+    test('is null between pages and off them', () {
+      final gap = Offset(
+        layouts[3].center.dx,
+        (layouts[1].bottom + layouts[3].top) / 2,
+      );
+      expect(pageShownAt(layouts, gap), isNull);
+      expect(pageShownAt(layouts, const Offset(-1, -1)), isNull);
+    });
+  });
 }

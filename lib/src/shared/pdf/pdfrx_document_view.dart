@@ -322,6 +322,16 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     return pageShownFor(_viewer.layout.pageLayouts, page) ?? page;
   }
 
+  /// The page shown under [local], a point in the viewer; null between
+  /// pages and off them.
+  int? _pageShownAt(Offset local) {
+    if (!_viewer.isReady) return null;
+    return pageShownAt(
+      _viewer.layout.pageLayouts,
+      _viewer.localToDocument(local),
+    );
+  }
+
   /// A box as pdfrx's rect, its edges ordered whichever way they came.
   static PdfRect _pdfRect(PdfPassageBox box) => PdfRect(
         box.left < box.right ? box.left : box.right,
@@ -529,21 +539,50 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
           (s) => s.copyWith(hasSelection: selection.hasSelectedText),
         ),
       ),
-      customizeContextMenuItems: onAskAbout == null
-          ? null
-          : (params, items) {
-              if (!params.textSelectionDelegate.hasSelectedText) return;
-              items.insert(
-                0,
-                ContextMenuButtonItem(
-                  label: 'Ask about this',
-                  onPressed: () {
-                    params.dismissContextMenu();
-                    onAskAbout();
-                  },
-                ),
-              );
-            },
+      buildContextMenu: (context, params) {
+        final selection = params.textSelectionDelegate;
+        final status = _status.value;
+        final menu = textMenuFor(
+          [
+            if (onAskAbout != null && selection.hasSelectedText)
+              ContextMenuButtonItem(
+                label: 'Ask about this',
+                onPressed: () {
+                  params.dismissContextMenu();
+                  onAskAbout();
+                },
+              ),
+            // The items pdfrx's own menu offers.
+            if (params.isTextSelectionEnabled &&
+                selection.isCopyAllowed &&
+                selection.hasSelectedText)
+              ContextMenuButtonItem(
+                onPressed: () => selection.copyTextSelection(),
+                type: ContextMenuButtonType.copy,
+              ),
+            if (params.isTextSelectionEnabled && !selection.isSelectingAllText)
+              ContextMenuButtonItem(
+                onPressed: () => selection.selectAllText(),
+                type: ContextMenuButtonType.selectAll,
+              ),
+          ],
+          pressedPage: _pageShownAt(params.anchorA),
+          textlessPages: status.textlessPages,
+          pageCount: status.pageCount ?? 0,
+        );
+        if (menu.note == null && menu.items.isEmpty) return null;
+        return Align(
+          alignment: Alignment.topLeft,
+          child: PdfTextMenu(
+            anchors: TextSelectionToolbarAnchors(
+              primaryAnchor: params.anchorA,
+              secondaryAnchor: params.anchorB,
+            ),
+            note: menu.note,
+            items: menu.items,
+          ),
+        );
+      },
       errorBannerBuilder: (context, error, stackTrace, _) =>
           _onLoadError(error, stackTrace),
       linkHandlerParams: PdfLinkHandlerParams(onLinkTap: _onLinkTap),
@@ -669,3 +708,71 @@ int nextMatchIndex(int? current, int count) =>
 @visibleForTesting
 int previousMatchIndex(int? current, int count) =>
     current == null ? count - 1 : (current - 1 + count) % count;
+
+/// The text menu for [items], pressed on [pressedPage] (null: off the
+/// pages), with a note when there is no text to select there: in place of
+/// *Select all* when none of the [pageCount] pages has text, since it would
+/// select nothing; beside it when only that page has none, since it still
+/// selects the others'. [textlessPages] are the pages found with no text.
+@visibleForTesting
+({String? note, List<ContextMenuButtonItem> items}) textMenuFor(
+  List<ContextMenuButtonItem> items, {
+  required int? pressedPage,
+  required Set<int> textlessPages,
+  required int pageCount,
+}) {
+  if (pageCount > 0 && textlessPages.length >= pageCount) {
+    return (
+      note: 'There is no text to select',
+      items: [
+        for (final item in items)
+          if (item.type != ContextMenuButtonType.selectAll) item,
+      ],
+    );
+  }
+  if (pressedPage != null && textlessPages.contains(pressedPage)) {
+    return (note: 'This page has no text to select', items: items);
+  }
+  return (note: null, items: items);
+}
+
+/// The text menu: the platform's toolbar with [note] first, as text
+/// rather than a disabled button — the macOS toolbar draws a disabled
+/// button as an enabled one — then [items].
+class PdfTextMenu extends StatelessWidget {
+  const PdfTextMenu({
+    super.key,
+    required this.anchors,
+    required this.note,
+    required this.items,
+  });
+
+  final TextSelectionToolbarAnchors anchors;
+  final String? note;
+  final List<ContextMenuButtonItem> items;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final note = this.note;
+    return AdaptiveTextSelectionToolbar(
+      anchors: anchors,
+      children: [
+        if (note != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: SoliplexSpacing.s2,
+              vertical: SoliplexSpacing.s1,
+            ),
+            child: Text(
+              note,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ...AdaptiveTextSelectionToolbar.getAdaptiveButtons(context, items),
+      ],
+    );
+  }
+}

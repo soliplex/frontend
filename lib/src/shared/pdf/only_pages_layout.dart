@@ -252,6 +252,18 @@ int? pageShownFor(List<Rect> pageLayouts, int page) {
   return null;
 }
 
+/// The page shown under [point], 1-based, in [pageLayouts]; null between
+/// pages and off them.
+int? pageShownAt(List<Rect> pageLayouts, Offset point) {
+  for (var page = 1; page <= pageLayouts.length; page++) {
+    final rect = pageLayouts[page - 1];
+    if (rect.width > 0 && rect.height > 0 && rect.contains(point)) {
+      return page;
+    }
+  }
+  return null;
+}
+
 /// The page of [shown] nearest past [from] going [forward], or back; null
 /// when none lies that way.
 int? nextShownPage(Set<int> shown, {required int from, required bool forward}) {
