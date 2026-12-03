@@ -154,18 +154,21 @@ Future<List<PdfTextBlock>> _indexedText(
     database: database,
   );
   return [
+    // A block with no text would get a frame and a tap target that opens
+    // an empty sheet.
     for (final block in text.blocks)
-      PdfTextBlock(
-        box: PdfPassageBox(
-          page: block.box.page,
-          left: block.box.left,
-          top: block.box.top,
-          right: block.box.right,
-          bottom: block.box.bottom,
+      if (block.text.trim().isNotEmpty)
+        PdfTextBlock(
+          box: PdfPassageBox(
+            page: block.box.page,
+            left: block.box.left,
+            top: block.box.top,
+            right: block.box.right,
+            bottom: block.box.bottom,
+          ),
+          text: block.text,
+          label: block.label,
         ),
-        text: block.text,
-        label: block.label,
-      ),
   ];
 }
 

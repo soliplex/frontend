@@ -35,6 +35,38 @@ class _EchoTextApi extends FakeSoliplexApi {
       );
 }
 
+/// Answers every text request with one block per entry of [texts].
+class _TextApi extends FakeSoliplexApi {
+  _TextApi(this.texts);
+
+  final List<String> texts;
+
+  @override
+  Future<DocumentText> getDocumentText(
+    String roomId,
+    String documentId, {
+    String? database,
+    CancelToken? cancelToken,
+  }) async =>
+      DocumentText(
+        documentId: documentId,
+        blocks: [
+          for (final text in texts)
+            DocumentTextBlock(
+              box: const PassageBox(
+                page: 1,
+                left: 0,
+                top: 10,
+                right: 10,
+                bottom: 0,
+              ),
+              text: text,
+              label: 'text',
+            ),
+        ],
+      );
+}
+
 SourceReference _cited(
   String chunkId, {
   String documentId = 'doc-1',
@@ -516,6 +548,14 @@ void main() {
         api,
       );
       expect((await load!()).single.text, 'r/notes/doc-1');
+    });
+
+    test('leaves out blocks with no text', () async {
+      final load = indexedTextFor(
+        const RagDocumentPdf(roomId: 'r', documentId: 'doc-1', title: 'x'),
+        _TextApi(['', 'Kept', ' \n\t']),
+      );
+      expect([for (final block in await load!()) block.text], ['Kept']);
     });
 
     test('none for a file that was never indexed', () {
