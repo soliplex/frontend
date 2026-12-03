@@ -488,7 +488,7 @@ void main() {
   group('indexedTextFor', () {
     final api = _EchoTextApi();
 
-    test("a listed document's text, with each block's page and edges",
+    test("a listed document's text, with each block's page, edges and label",
         () async {
       final load = indexedTextFor(
         const RagDocumentPdf(roomId: 'r', documentId: 'doc-1', title: 'x'),
@@ -496,6 +496,7 @@ void main() {
       );
       final block = (await load!()).single;
       expect(block.text, 'r/null/doc-1');
+      expect(block.label, 'text');
       expect(
         [
           block.box.page,

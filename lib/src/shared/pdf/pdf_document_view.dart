@@ -178,21 +178,28 @@ class PdfPassage {
       Object.hash(Object.hashAll(anchor), Object.hashAll(context));
 }
 
-/// A block of text recovered for a page that has none of its own — by OCR,
-/// when the document was ingested — and the [box] it was read from.
+/// A block of the document's text as it was indexed — by OCR, on a page
+/// with no text of its own — and the [box] it was read from.
 @immutable
 class PdfTextBlock {
-  const PdfTextBlock({required this.box, required this.text});
+  const PdfTextBlock({required this.box, required this.text, this.label});
 
   final PdfPassageBox box;
   final String text;
 
-  @override
-  bool operator ==(Object other) =>
-      other is PdfTextBlock && other.box == box && other.text == text;
+  /// What the indexer took the block for — `text`, `section_header`,
+  /// `title`, `page_header`…; null when it didn't say.
+  final String? label;
 
   @override
-  int get hashCode => Object.hash(box, text);
+  bool operator ==(Object other) =>
+      other is PdfTextBlock &&
+      other.box == box &&
+      other.text == text &&
+      other.label == label;
+
+  @override
+  int get hashCode => Object.hash(box, text, label);
 }
 
 /// Drives an open document. The pane holds one per document it shows; the

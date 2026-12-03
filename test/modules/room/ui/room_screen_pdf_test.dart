@@ -1158,6 +1158,7 @@ void main() {
             bottom: 650,
           ),
           text: 'Recovered by OCR',
+          label: 'text',
         ),
       ]);
     });
