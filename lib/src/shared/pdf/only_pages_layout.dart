@@ -252,17 +252,35 @@ int? pageShownFor(List<Rect> pageLayouts, int page) {
   return null;
 }
 
+/// The page of [shown] nearest past [from] going [forward], or back; null
+/// when none lies that way.
+int? nextShownPage(Set<int> shown, {required int from, required bool forward}) {
+  int? next;
+  for (final page in shown) {
+    final past = forward ? page > from : page < from;
+    if (past && (next == null || (page - from).abs() < (next - from).abs())) {
+      next = page;
+    }
+  }
+  return next;
+}
+
 /// Where to land once [shownAfter] are the pages shown (null: every page),
-/// with [page] in [view], laid out as [pageLayouts]: see [placeAfter]. A
-/// hidden [page] has no size to place by, so [pageShownFor] stands in for
-/// it. Null when no page shows.
+/// with [view] over [pageLayouts]: see [placeAfter]. The page placed by is
+/// the first shown that reaches below the view's top edge, or the last
+/// shown when none does. Null when no page shows.
 PdfPlace? placeOnceShown({
   required List<Rect> pageLayouts,
-  required int page,
   required Rect view,
   required Set<int>? shownAfter,
 }) {
-  final shown = pageShownFor(pageLayouts, page);
+  int? shown;
+  for (var page = 1; page <= pageLayouts.length; page++) {
+    final rect = pageLayouts[page - 1];
+    if (rect.width <= 0 || rect.height <= 0) continue;
+    shown = page;
+    if (rect.bottom > view.top) break;
+  }
   if (shown == null) return null;
   final rect = pageLayouts[shown - 1];
   return placeAfter(

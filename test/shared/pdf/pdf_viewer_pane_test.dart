@@ -975,6 +975,24 @@ void main() {
       expect(find.byType(TextField), findsNothing);
     });
 
+    // With pages hidden, a search finds matches without going to one.
+    for (final (count, label) in [(3, '3 matches'), (1, '1 match')]) {
+      testWidgets('counts $label while none is chosen', (tester) async {
+        await pump(tester, bytesSource());
+        await tester.pump();
+        views.ready();
+        await tester.pump();
+        await tester.tap(find.byTooltip('Search in document'));
+        await tester.pump();
+        await tester.enterText(find.byType(TextField), 'retrieval');
+
+        views.document.report(PdfViewStatus(matchCount: count));
+        await tester.pump();
+
+        expect(find.text(label), findsOneWidget);
+      });
+    }
+
     testWidgets('says when nothing matched', (tester) async {
       await pump(tester, bytesSource());
       await tester.pump();
@@ -1485,6 +1503,79 @@ void main() {
       expect(menuItem('Show context'), findsNothing);
     });
 
+    // The fake document has five pages; the citations name 2 and 4.
+    for (final (name, contextOnly) in <(String, PdfPassage)>[
+      ('context alone', PdfPassage(anchor: const [], context: [on(5)])),
+      (
+        'its anchor all off the document',
+        PdfPassage(anchor: [on(9)], context: [on(5)]),
+      ),
+    ]) {
+      testWidgets('shows the context page of a passage with $name',
+          (tester) async {
+        await open(tester, passage: contextOnly);
+
+        expect(views.document.onlyPages.last, {2, 4, 5});
+      });
+    }
+
+    testWidgets("shows the context's pages while Show context is on",
+        (tester) async {
+      await open(tester,
+          passage: PdfPassage(anchor: [on(3)], context: [on(5)]));
+      expect(views.document.onlyPages.last, {2, 3, 4});
+
+      await toggleView(tester, 'Show context');
+      expect(views.document.onlyPages.last, {2, 3, 4, 5});
+
+      await toggleView(tester, 'Show context');
+      expect(views.document.onlyPages.last, {2, 3, 4});
+    });
+
+    testWidgets("adds a new passage's page to the cited pages", (tester) async {
+      await open(tester);
+
+      await pump(
+        tester,
+        bytesSource(),
+        passage: PdfPassage(anchor: [on(5)]),
+        citedPages: const {2, 4},
+      );
+
+      expect(views.document.onlyPages.last, {2, 4, 5});
+    });
+
+    testWidgets('follows the cited pages when only they change',
+        (tester) async {
+      await open(tester);
+
+      await pump(
+        tester,
+        bytesSource(),
+        passage: passage,
+        citedPages: const {1, 2},
+      );
+
+      expect(views.document.onlyPages.last, {1, 2, 3});
+    });
+
+    for (final (name, uncited) in <(String, Set<int>?)>[
+      ('none', null),
+      ('only pages the document lacks', {99}),
+    ]) {
+      testWidgets('keeps Only cited pages on through citations naming $name',
+          (tester) async {
+        // Without a passage, whose page would show on its own.
+        await open(tester, passage: null);
+
+        await pump(tester, bytesSource(), citedPages: uncited);
+        expect(views.document.onlyPages.last, isNull);
+
+        await pump(tester, bytesSource(), citedPages: const {2, 4});
+        expect(views.document.onlyPages.last, {2, 4});
+      });
+    }
+
     testWidgets('shows every page once Only cited pages is off',
         (tester) async {
       await open(tester);
@@ -1517,8 +1608,6 @@ void main() {
       );
       await tester.pump();
 
-      expect(await checkedInView(tester, 'Only cited pages'), isFalse);
-
       // A new passage, stepping to another citation, keeps every page.
       await pump(
         tester,
@@ -1531,6 +1620,10 @@ void main() {
         citedPages: const {2, 4},
       );
       expect(views.document.onlyPages.last, isNull);
+
+      // The option is off, so choosing it turns it on.
+      await toggleView(tester, 'Only cited pages');
+      expect(views.document.onlyPages.last, {2, 4});
     });
 
     testWidgets('expects the page count before the document is handed over',

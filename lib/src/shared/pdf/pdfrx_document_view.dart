@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart'
+    show HardwareKeyboard, LogicalKeyboardKey;
 import 'package:pdfrx/pdfrx.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:soliplex_design/soliplex_design.dart';
@@ -52,6 +54,10 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
   /// The last jump to a heading, while it lands and while the view stays
   /// where it left it.
   PdfTocJump? _jumpedTo;
+
+  /// The page a paging key last went to, until the view gets there; the
+  /// next press steps on from it, as pdfrx's own paging does.
+  int? _pagedTo;
   var _reportedFailure = false;
 
   @override
@@ -148,15 +154,10 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
   }
 
   @override
-  Future<void> nextMatch() => _goToMatch(
-        (current, count) => current == null ? 0 : (current + 1) % count,
-      );
+  Future<void> nextMatch() => _goToMatch(nextMatchIndex);
 
   @override
-  Future<void> previousMatch() => _goToMatch(
-        (current, count) =>
-            current == null ? count - 1 : (current - 1 + count) % count,
-      );
+  Future<void> previousMatch() => _goToMatch(previousMatchIndex);
 
   /// Goes to the match [pick] chooses, showing every page first when it is
   /// on a hidden one.
@@ -176,6 +177,40 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     showOnlyPages(null);
     await SchedulerBinding.instance.endOfFrame;
     return mounted;
+  }
+
+  /// Steps the paging keys between the pages shown, where pdfrx's own
+  /// paging would step through hidden ones one press at a time; null
+  /// leaves the key, and a step with no page shown that way, to pdfrx.
+  bool? _onKey(
+    PdfViewerKeyHandlerParams params,
+    LogicalKeyboardKey key,
+    bool isRealKeyPress,
+  ) {
+    final only = _onlyPages;
+    if (only == null || !_viewer.isReady) return null;
+    final forward = switch (key) {
+      LogicalKeyboardKey.pageDown => true,
+      LogicalKeyboardKey.pageUp => false,
+      LogicalKeyboardKey.space => !HardwareKeyboard.instance.isShiftPressed,
+      _ => null,
+    };
+    final from = _pagedTo ?? _shownPage(_viewer.pageNumber);
+    if (forward == null || from == null) return null;
+    final page = nextShownPage(only, from: from, forward: forward);
+    if (page == null) return null;
+    _pagedTo = page;
+    unawaited(
+      _viewer
+          .goToPage(
+        pageNumber: page,
+        duration: const Duration(milliseconds: 100),
+      )
+          .whenComplete(() {
+        if (_pagedTo == page) _pagedTo = null;
+      }),
+    );
+    return true;
   }
 
   @override
@@ -268,14 +303,11 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
 
   /// Where to land once [shown] are the pages shown: the page in view, at
   /// the same point, if it still shows; else the nearest that does. Null
-  /// before the document has laid out.
+  /// before the document has laid out, or when no page shows.
   PdfPlace? _placeOnceShown(Set<int>? shown) {
     if (!_viewer.isReady) return null;
-    final page = _viewer.pageNumber;
-    if (page == null) return null;
     return placeOnceShown(
       pageLayouts: _viewer.layout.pageLayouts,
-      page: page,
       view: _viewer.visibleRect,
       shownAfter: shown,
     );
@@ -485,6 +517,7 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
         null => const SequentialPagesLayout(),
       },
       onViewerReady: _onViewerReady,
+      onKey: _onKey,
       onAnimationEnd: _onViewSettled,
       onPageChanged: (page) =>
           _update((s) => s.copyWith(pageNumber: _shownPage(page))),
@@ -624,3 +657,15 @@ typedef PdfTocJump = ({PdfReadingPosition at, Rect? view});
   }
   return (position: last, jump: null);
 }
+
+/// The match after [current] of [count]: the first when none is chosen,
+/// and after the last, the first again.
+@visibleForTesting
+int nextMatchIndex(int? current, int count) =>
+    current == null ? 0 : (current + 1) % count;
+
+/// The match before [current] of [count]: the last when none is chosen,
+/// and before the first, the last again.
+@visibleForTesting
+int previousMatchIndex(int? current, int count) =>
+    current == null ? count - 1 : (current - 1 + count) % count;

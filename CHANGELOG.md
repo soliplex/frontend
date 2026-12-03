@@ -48,6 +48,8 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 
 - The PDF viewer shows that a PDF is opening until it is ready to read,
   including while a linked PDF downloads, rather than a blank pane.
+- In a PDF search, *Next match* on the last match goes to the first, and
+  *Previous match* on the first goes to the last, instead of doing nothing.
 
 ### Fixed
 
@@ -70,6 +72,16 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 - A passage the server failed to send, through a server error (other than a
   missing passage) or a lost connection, is asked for again the next time its citation shows, instead
   of staying unmarked until the viewer closes.
+- With *Only cited pages* on, a cited passage that could be marked only by
+  its context opens on its context's page instead of a neighbouring page
+  with nothing marked. *Show context* shows the pages its context is on.
+- A search in a cited PDF with *Only cited pages* on reads "3 matches"
+  until a match is chosen, instead of "1 of 3" with none chosen.
+- With *Only cited pages* on, Page Up, Page Down and Space go to the
+  previous or next page shown, instead of stepping through hidden pages one
+  press at a time while the view stands still.
+- Turning *Only cited pages* off with several pages in view keeps the
+  reader's place, instead of landing pages further on.
 
 ## [0.121.0+111] - 2026-12-01
 
