@@ -11,7 +11,7 @@ class FakePdfDocument implements PdfDocumentController {
   final searches = <String>[];
 
   /// What [takeSelection] gives next.
-  PdfSelectionResult? selection;
+  PdfSelectedText? selection;
 
   /// Every passage [showPassage] was asked to mark, in order.
   final passages = <PdfPassage?>[];
@@ -93,7 +93,7 @@ class FakePdfDocument implements PdfDocumentController {
   Future<void> goToEntry(PdfTocEntry entry) async => entries.add(entry);
 
   @override
-  Future<PdfSelectionResult?> takeSelection() async {
+  Future<PdfSelectedText?> takeSelection() async {
     calls.add('takeSelection');
     final taken = selection;
     selection = null;

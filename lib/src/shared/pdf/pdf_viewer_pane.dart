@@ -592,23 +592,9 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
     final document = _document;
     final onAskAbout = widget.onAskAbout;
     if (document == null || onAskAbout == null) return;
-    final result = await document.takeSelection();
-    if (!mounted) return;
-    switch (result) {
-      case null:
-        return;
-      case PdfSelectionCopyForbidden():
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          const SnackBar(
-            content: Text(
-              "This PDF doesn't allow copying its text, so it can't be "
-              'quoted.',
-            ),
-          ),
-        );
-      case final PdfSelectedText selection:
-        onAskAbout(selection);
-    }
+    final selection = await document.takeSelection();
+    if (!mounted || selection == null) return;
+    onAskAbout(selection);
   }
 
   /// The indexed text: kept once fetched, the fetch shared while it runs.
@@ -1292,15 +1278,18 @@ class _SearchBar extends StatelessWidget {
               final s = document.status.value;
               final hasMatches = s.matchCount > 0;
               final current = s.currentMatch;
-              final label = hasMatches
-                  ? current == null
-                      ? '${s.matchCount} match${s.matchCount == 1 ? '' : 'es'}'
-                      : '${current + 1} of ${s.matchCount}'
-                  : s.searching
-                      ? 'Searching…'
-                      : query.text.trim().isEmpty
-                          ? ''
-                          : 'No matches';
+              final String label;
+              if (hasMatches && current != null) {
+                label = '${current + 1} of ${s.matchCount}';
+              } else if (hasMatches) {
+                label = '${s.matchCount} match${s.matchCount == 1 ? '' : 'es'}';
+              } else if (s.searching) {
+                label = 'Searching…';
+              } else if (query.text.trim().isEmpty) {
+                label = '';
+              } else {
+                label = 'No matches';
+              }
               return Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [

@@ -50,6 +50,10 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   including while a linked PDF downloads, rather than a blank pane.
 - In a PDF search, *Next match* on the last match goes to the first, and
   *Previous match* on the first goes to the last, instead of doing nothing.
+- In a PDF that doesn't allow copying its text, the text can no longer be
+  selected, since it could be neither copied nor asked about; the text
+  menu (long press or right-click) says "This PDF doesn't allow copying
+  its text.", or over a page with no text, that it has none.
 
 ### Fixed
 
@@ -74,20 +78,26 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   of staying unmarked until the viewer closes.
 - With *Only cited pages* on, a cited passage that could be marked only by
   its context opens on its context's page instead of a neighbouring page
-  with nothing marked. *Show context* shows the pages its context is on.
+  with nothing marked. *Show context* shows, and hides again, the pages its
+  context is on.
 - A search in a cited PDF with *Only cited pages* on reads "3 matches"
   until a match is chosen, instead of "1 of 3" with none chosen.
 - With *Only cited pages* on, Page Up, Page Down and Space go to the
-  previous or next page shown, instead of stepping through hidden pages one
-  press at a time while the view stands still.
-- Turning *Only cited pages* off with several pages in view keeps the
-  reader's place, instead of landing pages further on.
-- The PDF viewer's text menu (long press or right-click) on a page with no
-  text of its own, such as a scan, says "This page has no text to select"
-  in place of *Select all*, which selected only other pages' text, out of
-  sight. In a PDF with no text at all it says "There is no text to select".
-- On the web, right-clicking a PDF page no longer opens the browser's own
-  menu over the viewer's.
+  previous or next page shown, and past the last one to its end, instead
+  of stepping through hidden pages one press at a time while the view
+  stands still.
+- Turning *Only cited pages* on or off keeps the reader on the page they
+  are reading, instead of at times landing pages away from it.
+- With *Only cited pages* on, the PDF viewer's page number names the page
+  being read, instead of at times a page out of view.
+- The PDF viewer's text menu on a page with no text of its own, such as a
+  scan, says "This page has no text to select." and offers nothing else,
+  where its items acted only on other pages' text, out of sight. On a
+  scanned page with paragraphs to tap it adds "Tap a paragraph to read its
+  scanned text." In a PDF with no text at all it says "There is no text to
+  select."
+- On the web, right-clicking a PDF page before clicking into it no longer
+  opens the browser's own menu over the viewer's.
 
 ## [0.121.0+111] - 2026-12-01
 

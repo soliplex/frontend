@@ -150,16 +150,21 @@ void main() {
       );
     });
 
-    test('places by the page at the top of the view, with another below', () {
+    test('places by the page with more of its height in view than the next',
+        () {
       // pdfrx's own current page can be one further down, or a hidden one
       // picked by scroll position over every page.
+      final view = Rect.fromLTWH(
+        second.left,
+        second.top + 0.6 * second.height,
+        400,
+        400,
+      );
+      expect(view.overlaps(fourth), isTrue, reason: 'page 4 partly in view');
+
       expect(
-        placeOnceShown(
-          pageLayouts: layouts,
-          view: viewAt(second, const Offset(0, 0.5)),
-          shownAfter: null,
-        ),
-        (page: 2, fraction: const Offset(0, 0.5)),
+        placeOnceShown(pageLayouts: layouts, view: view, shownAfter: null),
+        (page: 2, fraction: const Offset(0, 0.6)),
       );
     });
 
@@ -184,6 +189,76 @@ void main() {
         )?.page,
         4,
       );
+    });
+
+    test('places by the page read, not a sliver of the one above it', () {
+      final all = resolve(const SequentialPagesLayout(), pages).pageLayouts;
+      final view = Rect.fromLTWH(all[3].left, all[2].bottom - 1, 400, 300);
+
+      final place = placeOnceShown(
+        pageLayouts: all,
+        view: view,
+        shownAfter: {2, 4},
+      );
+
+      expect(place?.page, 4);
+      expect(place!.fraction.dy, (view.top - all[3].top) / all[3].height);
+    });
+
+    test('goes to the nearest page shown when the page read is hidden', () {
+      final all = resolve(const SequentialPagesLayout(), pages).pageLayouts;
+
+      expect(
+        placeOnceShown(
+          pageLayouts: all,
+          view: viewAt(all[2], const Offset(0.25, 0.5)),
+          shownAfter: {1, 4},
+        ),
+        (page: 4, fraction: const Offset(0.25, 0)),
+      );
+    });
+  });
+
+  group('pageBeingRead', () {
+    final all = resolve(const SequentialPagesLayout(), pages).pageLayouts;
+
+    test('is the page with the most of its height in view', () {
+      // A sliver of page 3 above most of page 4.
+      final view = Rect.fromLTWH(all[3].left, all[2].bottom - 1, 400, 300);
+      expect(pageBeingRead(all, view), 4);
+    });
+
+    test('is the first of the pages fully in view', () {
+      final view = Rect.fromLTRB(
+        all[0].left,
+        all[0].bottom - 10,
+        all[0].right,
+        all[4].bottom + 10,
+      );
+      expect(pageBeingRead(all, view), 2);
+    });
+
+    test('skips hidden pages', () {
+      final layouts = resolve(const OnlyPagesLayout({2, 4}), pages).pageLayouts;
+      expect(pageBeingRead(layouts, layouts[3].deflate(10)), 4);
+    });
+
+    test('is the next page shown when none is in view', () {
+      final layouts =
+          resolve(const OnlyPagesLayout({2, 4, 5}), pages).pageLayouts;
+      final gapTop = layouts[1].bottom + 1;
+      final view = Rect.fromLTWH(layouts[3].left, gapTop, 400, 1);
+      expect(pageBeingRead(layouts, view), 4);
+    });
+
+    test('is the last page shown when the view is past it', () {
+      final layouts = resolve(const OnlyPagesLayout({2, 4}), pages).pageLayouts;
+      expect(
+          pageBeingRead(layouts, layouts[3].shift(const Offset(0, 2000))), 4);
+    });
+
+    test('is null with no page shown', () {
+      expect(pageBeingRead(const [], Rect.largest), isNull);
     });
   });
 

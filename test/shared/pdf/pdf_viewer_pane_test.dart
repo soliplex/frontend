@@ -916,21 +916,6 @@ void main() {
       expect(asked.single.text, 'from the menu');
     });
 
-    testWidgets('explains a document that forbids copying', (tester) async {
-      await pump(tester, bytesSource());
-      await tester.pump();
-      views.ready();
-      views.document
-        ..report(const PdfViewStatus(hasSelection: true))
-        ..selection = const PdfSelectionCopyForbidden();
-      await tester.pump();
-      await tester.tap(find.text('Ask about this'));
-      await tester.pump();
-
-      expect(asked, isEmpty);
-      expect(find.textContaining("doesn't allow copying"), findsOneWidget);
-    });
-
     testWidgets('is not offered where there is nothing to ask', (tester) async {
       await pump(tester, bytesSource(), canAsk: false);
       await tester.pump();

@@ -23,7 +23,10 @@ class PdfViewStatus {
     this.readingPosition,
   });
 
-  /// The page in view, 1-based; null until the document has laid out.
+  /// The page being read, 1-based: the page shown with the largest share
+  /// of its own height in view, the first on a tie; with none in view, the
+  /// first shown below the view's top, else the last shown. Null until the
+  /// document has laid out.
   final int? pageNumber;
   final int? pageCount;
 
@@ -105,22 +108,12 @@ class PdfViewStatus {
       );
 }
 
-/// What taking the selection for a quote gave.
-sealed class PdfSelectionResult {
-  const PdfSelectionResult();
-}
-
 /// The selected text, whitespace collapsed, and the page it starts on.
-final class PdfSelectedText extends PdfSelectionResult {
+final class PdfSelectedText {
   const PdfSelectedText({required this.text, required this.pageNumber});
 
   final String text;
   final int pageNumber;
-}
-
-/// The document forbids copying its text, so it cannot be quoted.
-final class PdfSelectionCopyForbidden extends PdfSelectionResult {
-  const PdfSelectionCopyForbidden();
 }
 
 /// One box on a page of the document, in PDF points with the origin at the
@@ -239,8 +232,9 @@ abstract interface class PdfDocumentController {
   Future<void> previousMatch();
 
   /// Takes the selected text for a quote and clears the selection; null when
-  /// nothing is selected.
-  Future<PdfSelectionResult?> takeSelection();
+  /// nothing is selected. A document that forbids copying its text has no
+  /// selection, so its text is never taken.
+  Future<PdfSelectedText?> takeSelection();
 
   /// Marks [passage] in the document, replacing any passage marked before;
   /// null clears the marks. With [reveal], it also brings its first page's
