@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -25,6 +26,7 @@ import 'package:soliplex_frontend/src/shared/pdf/pdf_document_view.dart';
 import 'package:soliplex_frontend/src/shared/pdf/pdf_viewer_pane.dart';
 import 'package:soliplex_frontend/src/stores/document_selections.dart';
 import 'package:soliplex_frontend/src/stores/run_registry.dart';
+import 'package:soliplex_logging/soliplex_logging.dart';
 
 import '../../../helpers/fakes.dart';
 import '../../../helpers/test_server_entry.dart';
@@ -54,6 +56,9 @@ class _PdfApi extends FakeSoliplexApi {
   /// Whether the server has the cited documents' files.
   var hasDocumentFiles = true;
 
+  /// Thrown by every cited document's file fetch from now on, when set.
+  Object? documentFileError;
+
   @override
   Future<Uint8List> getRagDocumentFile(
     String roomId,
@@ -66,12 +71,16 @@ class _PdfApi extends FakeSoliplexApi {
     if (!hasDocumentFiles) {
       throw const NotFoundException(message: 'document not a local file');
     }
+    if (documentFileError case final error?) throw error;
     return utf8.encode('%PDF $roomId/$database/$documentId');
   }
 
   /// The boxes requests made, as their chunk ids; [boxes] answers them.
   final boxesAsked = <(List<String>, List<String>)>[];
   DocumentBoxes? Function(List<String> chunkIds) boxes = _boxesFor;
+
+  /// Boxes requests held until their completer completes, by first chunk id.
+  final heldBoxes = <String, Completer<void>>{};
 
   @override
   Future<DocumentBoxes> getDocumentBoxes(
@@ -83,6 +92,7 @@ class _PdfApi extends FakeSoliplexApi {
     CancelToken? cancelToken,
   }) async {
     boxesAsked.add((chunkIds, contextRefs));
+    if (heldBoxes[chunkIds.first] case final held?) await held.future;
     return boxes(chunkIds) ??
         (throw const ApiException(statusCode: 500, message: 'boom'));
   }
@@ -874,6 +884,43 @@ void main() {
       expect(find.byType(PdfViewerPane), findsOneWidget);
       expect(views.last.initialPage, 7);
     });
+
+    testWidgets('a quote card tapped again goes back to its page',
+        (tester) async {
+      setWindow(tester, const Size(1600, 900));
+      roomQuotes().add('thread-1', _waiting);
+      api.nextThreadHistory = ThreadHistory(
+        messages: [
+          TextMessage(
+            id: 'u1',
+            user: ChatUser.user,
+            createdAt: DateTime(2026, 3, 1),
+            text: '${formatQuotedContext([
+                  const PdfQuote(
+                    text: 'Earlier.',
+                    documentTitle: 'brief.pdf',
+                    pageNumber: 7,
+                  ),
+                ])}Why?',
+          ),
+        ],
+      );
+      await pump(tester);
+      await openFromChip(tester);
+      final card = find.descendant(
+        of: find.byType(QuoteCard),
+        matching: find.text('p. 7 · brief.pdf'),
+      );
+      await tester.tap(card);
+      await tester.pumpAndSettle();
+      expect(views.document.calls, ['goToPage 7']);
+
+      await tester.tap(card);
+      await tester.pumpAndSettle();
+
+      expect(views.document.calls, ['goToPage 7', 'goToPage 7']);
+      expect(api.fetched, hasLength(1), reason: 'the same file');
+    });
   });
 
   group('from the document filter', () {
@@ -1014,7 +1061,14 @@ void main() {
   });
 
   group('from a citation', () {
-    SourceReference cited(String chunkId, {List<String>? chunkIds}) =>
+    SourceReference cited(
+      String chunkId, {
+      List<String>? chunkIds,
+      List<int>? pages,
+      List<int> pageNumbers = const [],
+      List<String> headings = const [],
+      int? index,
+    }) =>
         SourceReference(
           documentId: 'doc-1',
           documentUri: 'file:///srv/notes.pdf',
@@ -1023,11 +1077,14 @@ void main() {
           chunkIds: chunkIds ?? [chunkId],
           documentTitle: 'notes.pdf',
           docItemRefs: ['#/texts/$chunkId'],
-          chunkPageNumbers: [int.parse(chunkId.substring(1))],
+          chunkPageNumbers: pages ?? [int.parse(chunkId.substring(1))],
+          pageNumbers: pageNumbers,
+          headings: headings,
           database: 'notes',
+          index: index,
         );
 
-    void seedCitations() {
+    void seedCitations([List<SourceReference>? references]) {
       api.nextThreadHistory = ThreadHistory(
         messages: [
           TextMessage(
@@ -1046,10 +1103,11 @@ void main() {
         messageStates: {
           'u1': MessageState(
             userMessageId: 'u1',
-            sourceReferences: [
-              cited('c2'),
-              cited('c4', chunkIds: ['c4', 'c5']),
-            ],
+            sourceReferences: references ??
+                [
+                  cited('c2'),
+                  cited('c4', chunkIds: ['c4', 'c5']),
+                ],
           ),
         },
       );
@@ -1064,6 +1122,8 @@ void main() {
         (tester) async {
       setWindow(tester, const Size(1600, 900));
       seedCitations();
+      // The passage's boxes sit on page 4, off the page c2 names.
+      api.boxes = (_) => _boxesFor(['c4']);
       await pump(tester);
 
       await openFirst(tester);
@@ -1073,14 +1133,82 @@ void main() {
       expect(api.boxesAsked, hasLength(1));
       expect(api.boxesAsked.single.$1, ['c2']);
       expect(api.boxesAsked.single.$2, ['#/texts/c2']);
-      expect(views.last.initialPage, 2);
+      expect(views.last.initialPage, 4, reason: "the passage's page");
       expect(find.text('1 / 2'), findsOneWidget);
 
       views.ready();
       await tester.pump();
       expect(views.document.passages, [
-        _passageOf(['c2'])
+        _passageOf(['c4']),
       ]);
+    });
+
+    for (final (citation, where) in [
+      (cited('c3'), 'p. 3'),
+      (cited('c3', pages: const [5, 3, 4]), 'pp. 3–5'),
+      (cited('c3', headings: const ['Intro']), 'p. 3 · Intro'),
+      (
+        cited('c3', headings: const ['notes', 'Intro', 'Scope']),
+        'p. 3 · Intro · Scope',
+      ),
+      (cited('c3', pages: const [], headings: const ['Intro']), 'Intro'),
+    ]) {
+      testWidgets('its strip says where the citation is: $where',
+          (tester) async {
+        setWindow(tester, const Size(1600, 900));
+        seedCitations([citation]);
+        await pump(tester);
+
+        await openFirst(tester);
+
+        expect(
+          find.descendant(
+            of: find.byType(PdfViewerPane),
+            matching: find.text(where),
+          ),
+          findsOneWidget,
+        );
+      });
+    }
+
+    testWidgets('steps only as far as the first and last citation',
+        (tester) async {
+      setWindow(tester, const Size(1600, 900));
+      seedCitations();
+      await pump(tester);
+      await openFirst(tester);
+
+      bool enabled(String tooltip) =>
+          tester
+              .widget<IconButton>(
+                find.ancestor(
+                  of: find.byTooltip(tooltip),
+                  matching: find.byType(IconButton),
+                ),
+              )
+              .onPressed !=
+          null;
+      expect(enabled('Previous citation'), isFalse);
+      expect(enabled('Next citation'), isTrue);
+
+      await tester.tap(find.byTooltip('Next citation'));
+      await tester.pumpAndSettle();
+
+      expect(enabled('Previous citation'), isTrue);
+      expect(enabled('Next citation'), isFalse);
+    });
+
+    testWidgets('offers no stepping for a single citation', (tester) async {
+      setWindow(tester, const Size(1600, 900));
+      seedCitations([cited('c2')]);
+      await pump(tester);
+
+      await openFirst(tester);
+
+      expect(find.byType(PdfViewerPane), findsOneWidget);
+      expect(find.byTooltip('Next citation'), findsNothing);
+      expect(find.byTooltip('Previous citation'), findsNothing);
+      expect(find.text('1 / 1'), findsNothing);
     });
 
     testWidgets('steps to the next citation, with every chunk it merged',
@@ -1106,6 +1234,94 @@ void main() {
       expect(api.boxesAsked, hasLength(2), reason: 'kept from before');
     });
 
+    /// The badge on the viewer's citation strip.
+    Finder stripBadge() => find.descendant(
+          of: find.byType(PdfViewerPane),
+          matching: find.byType(SoliplexBadge),
+        );
+
+    testWidgets('numbers its strip as the backend numbered the citation',
+        (tester) async {
+      setWindow(tester, const Size(1600, 900));
+      seedCitations([cited('c2', index: 7)]);
+      await pump(tester);
+
+      await openFirst(tester);
+
+      expect(
+        find.descendant(of: stripBadge(), matching: find.text('7')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('shows no number on its strip when the backend gave none',
+        (tester) async {
+      setWindow(tester, const Size(1600, 900));
+      seedCitations();
+      await pump(tester);
+
+      await openFirst(tester);
+      await tester.tap(find.byTooltip('Next citation'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('2 / 2'), findsOneWidget);
+      expect(stripBadge(), findsNothing);
+    });
+
+    testWidgets('tapped again, goes back to its passage', (tester) async {
+      setWindow(tester, const Size(1600, 900));
+      seedCitations();
+      await pump(tester);
+      await openFirst(tester);
+      expect(views.document.passages, [
+        _passageOf(['c2']),
+      ]);
+
+      await openFirst(tester);
+
+      expect(views.document.calls, ['goToPage 2']);
+      expect(views.document.passages, [
+        _passageOf(['c2']),
+        _passageOf(['c2']),
+      ]);
+      expect(views.document.reveals.last, isTrue);
+      expect(api.boxesAsked, hasLength(1), reason: 'kept from before');
+    });
+
+    testWidgets("another of the document's citations opens in the same viewer",
+        (tester) async {
+      setWindow(tester, const Size(1600, 900));
+      seedCitations();
+      await pump(tester);
+      await openFirst(tester);
+
+      await tester.tap(find.byTooltip('View source PDF').at(1));
+      await tester.pumpAndSettle();
+
+      expect(find.text('2 / 2'), findsOneWidget);
+      expect(api.boxesAsked.last.$1, ['c4', 'c5']);
+      expect(views.document.passages.last, _passageOf(['c4', 'c5']));
+      expect(api.fetched, hasLength(1), reason: 'the same file');
+    });
+
+    testWidgets('a passage that arrives after stepping away stays unshown',
+        (tester) async {
+      setWindow(tester, const Size(1600, 900));
+      seedCitations();
+      final held = api.heldBoxes['c2'] = Completer<void>();
+      await pump(tester);
+      await openFirst(tester);
+
+      await tester.tap(find.byTooltip('Next citation'));
+      await tester.pumpAndSettle();
+      held.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.text('2 / 2'), findsOneWidget);
+      expect(views.document.passages.last, _passageOf(['c4', 'c5']));
+      expect(views.document.passages, isNot(contains(_passageOf(['c2']))));
+    });
+
     testWidgets("says which page a passage it couldn't mark is on",
         (tester) async {
       setWindow(tester, const Size(1600, 900));
@@ -1120,6 +1336,214 @@ void main() {
         findsOneWidget,
       );
       expect(views.last.initialPage, 2);
+    });
+
+    for (final (name, citation, page) in [
+      ("its chunk's lowest page", cited('c2', pages: const [5, 3, 4]), 3),
+      (
+        'the lowest page it cites, when its chunk names none',
+        cited('c2', pages: const [], pageNumbers: const [6, 4]),
+        4,
+      ),
+    ]) {
+      testWidgets("opens a passage it couldn't mark at $name", (tester) async {
+        setWindow(tester, const Size(1600, 900));
+        seedCitations([citation]);
+        api.boxes = (_) => null;
+        await pump(tester);
+
+        await openFirst(tester);
+
+        expect(
+          find.text("Couldn't mark the passage — it's on page $page."),
+          findsOneWidget,
+        );
+        expect(views.last.initialPage, page);
+      });
+    }
+
+    testWidgets(
+        "names no page for a passage it couldn't mark when none is known",
+        (tester) async {
+      setWindow(tester, const Size(1600, 900));
+      seedCitations([cited('c2', pages: const [])]);
+      api.boxes = (_) => null;
+      await pump(tester);
+
+      await openFirst(tester);
+
+      expect(find.text("Couldn't mark the passage."), findsOneWidget);
+      expect(views.last.initialPage, 1);
+    });
+
+    /// The boxes requests made for [chunkId]'s passage.
+    int askedFor(String chunkId) =>
+        api.boxesAsked.where((asked) => asked.$1.first == chunkId).length;
+
+    /// Steps to the second citation and back to the first.
+    Future<void> stepAwayAndBack(WidgetTester tester) async {
+      await tester.tap(find.byTooltip('Next citation'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Previous citation'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('asks again for a passage a server error kept from it',
+        (tester) async {
+      setWindow(tester, const Size(1600, 900));
+      seedCitations();
+      api.boxes =
+          (_) => throw const ApiException(statusCode: 500, message: 'boom');
+      await pump(tester);
+      await openFirst(tester);
+      expect(
+        find.text("Couldn't mark the passage — it's on page 2."),
+        findsOneWidget,
+      );
+
+      api.boxes = _boxesFor;
+      await stepAwayAndBack(tester);
+
+      expect(askedFor('c2'), 2);
+      expect(find.textContaining("Couldn't mark"), findsNothing);
+      expect(views.document.passages.last, _passageOf(['c2']));
+    });
+
+    for (final (name, boxes)
+        in <(String, DocumentBoxes? Function(List<String>))>[
+      ('is missing', (_) => throw const NotFoundException(message: 'gone')),
+      (
+        'has no boxes',
+        (_) => DocumentBoxes(
+            documentId: 'doc-1', anchor: const [], context: const []),
+      ),
+    ]) {
+      testWidgets('does not ask again for a passage that $name',
+          (tester) async {
+        setWindow(tester, const Size(1600, 900));
+        seedCitations();
+        api.boxes = boxes;
+        await pump(tester);
+        await openFirst(tester);
+
+        await stepAwayAndBack(tester);
+
+        expect(askedFor('c2'), 1);
+        expect(
+          find.text("Couldn't mark the passage — it's on page 2."),
+          findsOneWidget,
+        );
+      });
+    }
+
+    testWidgets(
+        "says it couldn't mark a passage on pages the document lacks, "
+        "and opens at the citation's page", (tester) async {
+      setWindow(tester, const Size(1600, 900));
+      seedCitations();
+      // The fake document has five pages.
+      api.boxes = (_) => _boxesFor(['c9']);
+      await pump(tester);
+
+      await openFirst(tester);
+
+      expect(
+        find.text("Couldn't mark the passage — it's on page 2."),
+        findsOneWidget,
+      );
+      expect(views.last.initialPage, 2);
+      // Nothing is marked: at most an empty passage before the page count
+      // is known, and none after.
+      expect(
+        views.document.passages.nonNulls
+            .expand((passage) => [...passage.anchor, ...passage.context]),
+        isEmpty,
+      );
+      expect(views.document.passages.last, isNull);
+    });
+
+    testWidgets(
+        'opens at the context the document has when the anchor is off it',
+        (tester) async {
+      setWindow(tester, const Size(1600, 900));
+      seedCitations();
+      // The fake document has five pages.
+      const onPage4 =
+          PassageBox(page: 4, left: 10, top: 700, right: 300, bottom: 650);
+      api.boxes = (_) => DocumentBoxes(
+            documentId: 'doc-1',
+            anchor: _boxesFor(['c9']).anchor,
+            context: const [onPage4],
+          );
+      await pump(tester);
+
+      await openFirst(tester);
+
+      expect(views.last.initialPage, 4);
+      expect(find.textContaining("Couldn't mark"), findsNothing);
+      expect(
+        views.document.passages.last,
+        const PdfPassage(
+          anchor: [],
+          context: [
+            PdfPassageBox(page: 4, left: 10, top: 700, right: 300, bottom: 650),
+          ],
+        ),
+      );
+    });
+
+    testWidgets('a cancelled passage fetch says nothing, and is asked again',
+        (tester) async {
+      final sink = MemorySink();
+      LogManager.instance.addSink(sink);
+      addTearDown(LogManager.instance.reset);
+      setWindow(tester, const Size(1600, 900));
+      seedCitations();
+      api.boxes =
+          (_) => throw const CancelledException(reason: 'HTTP client closed');
+      await pump(tester);
+      await openFirst(tester);
+
+      expect(find.textContaining("Couldn't mark"), findsNothing);
+      expect(
+        sink.records
+            .where((r) => r.message == "Fetching a citation's passage failed"),
+        isEmpty,
+      );
+
+      api.boxes = _boxesFor;
+      await stepAwayAndBack(tester);
+
+      expect(askedFor('c2'), 2);
+      expect(views.document.passages.last, _passageOf(['c2']));
+    });
+
+    testWidgets('an Error fetching the passage leaves it unmarked, and says so',
+        (tester) async {
+      final sink = MemorySink();
+      LogManager.instance.addSink(sink);
+      addTearDown(LogManager.instance.reset);
+      setWindow(tester, const Size(1600, 900));
+      seedCitations();
+      api.boxes = (_) => throw StateError('text its thrower wrote');
+      await pump(tester);
+
+      await openFirst(tester);
+
+      expect(
+        find.text("Couldn't mark the passage — it's on page 2."),
+        findsOneWidget,
+      );
+      final record = sink.records
+          .where((r) => r.message == "Fetching a citation's passage failed")
+          .single;
+      expect(record.error, isNull);
+      expect(record.stackTrace, isNotNull);
+      expect(record.attributes, {
+        'document': 'doc-1',
+        'chunk': 'c2',
+        'failure': 'StateError',
+      });
     });
 
     testWidgets('shows only the pages its citations come from', (tester) async {
@@ -1188,6 +1612,67 @@ void main() {
 
       expect(find.byType(PdfViewerPane), findsNothing);
       expect(find.byType(ChunkVisualizationPage), findsOneWidget);
+    });
+
+    testWidgets(
+        'on a phone, shows the rendered pages of a document with no file '
+        'in place of the viewer', (tester) async {
+      setWindow(tester, const Size(400, 800));
+      seedCitations();
+      api.hasDocumentFiles = false;
+      await pump(tester);
+
+      await openFirst(tester);
+      expect(find.byType(ChunkVisualizationPage), findsOneWidget);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ChunkVisualizationPage), findsNothing);
+      expect(find.byType(PdfViewerPane), findsNothing, reason: 'closed');
+      expect(find.byType(ChatInput), findsOneWidget);
+    });
+
+    testWidgets('a server error on the file offers a retry, not the pages',
+        (tester) async {
+      setWindow(tester, const Size(1600, 900));
+      seedCitations();
+      api.documentFileError =
+          const ApiException(statusCode: 500, message: 'boom');
+      await pump(tester);
+
+      await openFirst(tester);
+
+      expect(find.byType(PdfViewerPane), findsOneWidget);
+      expect(find.byType(ChunkVisualizationPage), findsNothing);
+      expect(find.text('Retry'), findsOneWidget);
+    });
+
+    testWidgets('logs which citation fell back to its rendered pages',
+        (tester) async {
+      final sink = MemorySink();
+      LogManager.instance.addSink(sink);
+      addTearDown(LogManager.instance.reset);
+      setWindow(tester, const Size(1600, 900));
+      seedCitations();
+      api.hasDocumentFiles = false;
+      await pump(tester);
+
+      await openFirst(tester);
+
+      final record = sink.records
+          .where(
+            (r) =>
+                r.message ==
+                'Cited PDF unavailable; showing its rendered pages',
+          )
+          .single;
+      expect(record.attributes, {
+        'room': 'room-1',
+        'database': 'notes',
+        'document': 'doc-1',
+        'chunk': 'c2',
+      });
     });
   });
 }

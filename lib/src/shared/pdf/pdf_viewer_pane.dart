@@ -16,47 +16,13 @@ import '../progress_ring.dart';
 import '../reduced_url.dart';
 import '../selectable_content.dart';
 import 'pdf_document_view.dart';
+import 'pdf_fetch_failure.dart';
 import 'pdf_password_dialog.dart';
 import 'pdf_source.dart';
 import 'pdf_toc.dart';
 import 'pdf_toc_panel.dart';
 
 final _logger = LogManager.instance.getLogger('soliplex_frontend.pdf_viewer');
-
-/// Logs a failed fetch of the document [source] names, or of its indexed
-/// text.
-void _logFetchFailure(
-  String message,
-  Object error,
-  StackTrace stackTrace, {
-  required String source,
-}) {
-  if (error is Exception || error is ArgumentError) {
-    // The fetches call the API client — the file fetches and the
-    // getDocumentText fetch pdf_targets.dart builds: its exceptions carry
-    // status codes, hosts, paths and the server's own reason — the token
-    // travels in a header the transport does not quote — and its
-    // ArgumentError holds the id, name or path it refused, which `source`
-    // names anyway; a RangeError, also an ArgumentError, holds only a
-    // number. None is a credential.
-    _logger.warning(
-      message,
-      error: error,
-      stackTrace: stackTrace,
-      attributes: {'source': source},
-    );
-  } else {
-    // Anything else, an Error above all, may hold text written by whoever
-    // threw it, which nothing here can vouch for: describeFailure keeps
-    // only its type — a TypeError whole, since the runtime builds it from
-    // type names.
-    _logger.warning(
-      message,
-      stackTrace: stackTrace,
-      attributes: {'source': source, 'failure': describeFailure(error)},
-    );
-  }
-}
 
 /// The largest file the viewer opens. A PDF is held in memory whole, once as
 /// fetched bytes and again in PDFium, so past this a phone risks running out;
@@ -99,12 +65,14 @@ class PdfViewerPane extends StatefulWidget {
     required this.documentViewFactory,
     required this.onClose,
     this.initialPage = 1,
+    this.openCount = 0,
     this.passage,
     this.banner,
     this.onAskAbout,
     this.download,
     this.loadIndexedText,
     this.citedPages,
+    this.onPageCount,
   });
 
   /// Narrower than this, the header's controls stop fitting.
@@ -117,6 +85,11 @@ class PdfViewerPane extends StatefulWidget {
   final PdfDocumentViewFactory documentViewFactory;
   final VoidCallback onClose;
   final int initialPage;
+
+  /// Changes each time the caller opens a document. A change for the same
+  /// [source] goes back to [initialPage] and [passage], wherever the reader
+  /// has moved since.
+  final int openCount;
 
   /// A passage to mark — a citation's — once the document is open. Null
   /// marks none.
@@ -144,6 +117,10 @@ class PdfViewerPane extends StatefulWidget {
   /// pages*, on by default, shows just these. Null — not opened from a
   /// citation — offers no such option.
   final Set<int>? citedPages;
+
+  /// Told the document's page count once it opens, so whoever supplies the
+  /// [passage] can tell one the document has no page of.
+  final void Function(int pageCount)? onPageCount;
 
   @override
   State<PdfViewerPane> createState() => _PdfViewerPaneState();
@@ -261,17 +238,21 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
       _contentsOpen = false;
       unawaited(_load());
     } else {
-      if (oldWidget.initialPage != widget.initialPage) {
-        unawaited(_document?.goToPage(widget.initialPage));
-      }
       final document = _document;
-      if (document != null &&
-          (oldWidget.passage != widget.passage ||
-              !_sameSet(oldWidget.citedPages, widget.citedPages))) {
+      if (document == null) return;
+      final reopened = oldWidget.openCount != widget.openCount;
+      if (reopened || oldWidget.initialPage != widget.initialPage) {
+        unawaited(document.goToPage(widget.initialPage));
+      }
+      final passageChanged = oldWidget.passage != widget.passage;
+      final citedChanged = !_sameSet(oldWidget.citedPages, widget.citedPages);
+      if (passageChanged || citedChanged) {
+        if (citedChanged) _logCitedPagesOffDocument();
         document.showOnlyPages(_pagesToShow);
-        if (oldWidget.passage != widget.passage) {
-          unawaited(document.showPassage(_passageToShow));
-        }
+        if (passageChanged) _logPassageOffDocument();
+      }
+      if (passageChanged || reopened) {
+        unawaited(document.showPassage(_passageToShow));
       }
     }
   }
@@ -280,29 +261,72 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
       ? b == null
       : b != null && a.length == b.length && a.containsAll(b);
 
-  /// The pages *Only cited pages* shows: the citations', and the passage's
-  /// own in case its boxes say more than the citation did, of those the
-  /// document has; null when none were cited or it has none of them.
-  Set<int>? get _citedPagesShown {
+  /// The citations' pages, and the passage's own in case its boxes say more
+  /// than the citation did; null when none were cited.
+  Set<int>? get _citedPagesAsked {
     final cited = widget.citedPages;
     if (cited == null || cited.isEmpty) return null;
-    return pagesInDocument(
-      {...cited, ...?widget.passage?.anchor.map((box) => box.page)},
-      pageCount: _document?.status.value.pageCount ?? 0,
+    return {...cited, ...?widget.passage?.anchor.map((box) => box.page)};
+  }
+
+  /// The pages *Only cited pages* shows: those of [_citedPagesAsked] the
+  /// document has; null when none were cited or it has none of them.
+  Set<int>? get _citedPagesShown =>
+      pagesInDocument(_citedPagesAsked, pageCount: _pageCount);
+
+  /// Logs the pages the citations name that the document lacks — the index
+  /// and the file disagree, and those pages cannot show. The passage's own
+  /// pages are [_logPassageOffDocument]'s.
+  void _logCitedPagesOffDocument() {
+    final requested = widget.citedPages;
+    if (requested == null || requested.isEmpty) return;
+    final kept =
+        pagesInDocument(requested, pageCount: _pageCount) ?? const <int>{};
+    if (kept.length == requested.length) return;
+    _logger.warning(
+      'Cited pages fall outside the document',
+      attributes: {
+        'source': widget.source.cacheKey,
+        'requested': requested.toList()..sort(),
+        'kept': kept.toList()..sort(),
+        'pageCount': _pageCount,
+      },
     );
   }
 
   /// The pages to show; null shows all.
   Set<int>? get _pagesToShow => _onlyCited ? _citedPagesShown : null;
 
-  /// The passage as marked: without its context unless *Show context* is
-  /// on — or unless context is all it has.
+  int get _pageCount => _document?.status.value.pageCount ?? 0;
+
+  /// The passage as marked: its boxes on pages the document has, without
+  /// its context unless *Show context* is on — or unless context is all it
+  /// has there.
   PdfPassage? get _passageToShow {
-    final passage = widget.passage;
+    final passage = widget.passage?.inDocument(_pageCount);
     if (passage == null || _showContext || passage.anchor.isEmpty) {
       return passage;
     }
     return PdfPassage(anchor: passage.anchor);
+  }
+
+  /// Logs the pages of the passage's boxes the document lacks — the index
+  /// and the file disagree, and those boxes go unmarked.
+  void _logPassageOffDocument() {
+    final pages = widget.passage?.pages;
+    if (pages == null) return;
+    final missing = pages.difference(
+      pagesInDocument(pages, pageCount: _pageCount) ?? const <int>{},
+    );
+    if (missing.isEmpty) return;
+    _logger.warning(
+      'Passage boxes fall on pages the document lacks',
+      attributes: {
+        'source': widget.source.cacheKey,
+        'pages': missing.toList()..sort(),
+        'pageCount': _pageCount,
+      },
+    );
   }
 
   /// Applies everything the pane decides to a document just opened, and
@@ -313,6 +337,7 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
       document.status.value.pageCount != null,
       'The document view reports its page count before onReady.',
     );
+    widget.onPageCount?.call(_pageCount);
     _stopWatching?.call();
     Set<int>? shown;
     _stopWatching = effect(() {
@@ -334,7 +359,9 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
         }
       });
     });
+    _logCitedPagesOffDocument();
     document.showOnlyPages(_pagesToShow);
+    _logPassageOffDocument();
     final passage = _passageToShow;
     if (passage != null) unawaited(document.showPassage(passage));
     final blocks = _blocks;
@@ -347,14 +374,21 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
     final List<PdfTocEntry> entries;
     try {
       entries = await document.loadOutline();
-    } on Exception catch (error, stackTrace) {
-      // PDFium's errors name a stage and an error code, nothing from the
-      // file.
+    } on Object catch (error, stackTrace) {
+      // Its Exceptions are PDFium's, through pdfrx, which name a stage and
+      // an error code, nothing from the file. Anything else, an Error above
+      // all, may hold text written by whoever threw it: describeFailure
+      // keeps only its type — a TypeError whole, since the runtime builds it
+      // from type names.
+      final isException = error is Exception;
       _logger.warning(
         'Reading the PDF outline failed',
-        error: error,
+        error: isException ? error : null,
         stackTrace: stackTrace,
-        attributes: {'source': widget.source.cacheKey},
+        attributes: {
+          'source': widget.source.cacheKey,
+          if (!isException) 'failure': describeFailure(error),
+        },
       );
       return;
     }
@@ -423,11 +457,11 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
           bytes = await fetch();
         } on Object catch (error, stackTrace) {
           if (!mounted || generation != _generation) return;
-          _logFetchFailure(
+          logPdfFetchFailure(
             'Fetching a PDF failed',
             error,
             stackTrace,
-            source: source.cacheKey,
+            attributes: {'source': source.cacheKey},
           );
           _setPhase(
             _Failed(
@@ -549,11 +583,11 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
     } on CancelledException {
       return null;
     } on Object catch (error, stackTrace) {
-      _logFetchFailure(
+      logPdfFetchFailure(
         'Fetching the indexed text failed',
         error,
         stackTrace,
-        source: cacheKey,
+        attributes: {'source': cacheKey},
       );
       if (!mounted || widget.source.cacheKey != cacheKey) return null;
       _blocksFailed = true;

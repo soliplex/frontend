@@ -23,6 +23,38 @@ void main() {
     });
   });
 
+  group('PdfPassage.inDocument', () {
+    PdfPassageBox box(int page) =>
+        PdfPassageBox(page: page, left: 0, top: 10, right: 10, bottom: 0);
+
+    test('keeps the boxes on pages the document has, first and last', () {
+      final passage = PdfPassage(
+        anchor: [box(1), box(0), box(5)],
+        context: [box(6), box(3)],
+      );
+
+      expect(
+        passage.inDocument(5),
+        PdfPassage(anchor: [box(1), box(5)], context: [box(3)]),
+      );
+    });
+
+    test('keeps context the document has when its anchor is all off it', () {
+      final kept =
+          PdfPassage(anchor: [box(9)], context: [box(4)]).inDocument(5);
+
+      expect(kept, PdfPassage(anchor: const [], context: [box(4)]));
+      expect(kept?.firstPage, 4);
+    });
+
+    test('is null when the document has none of its pages', () {
+      expect(
+        PdfPassage(anchor: [box(6)], context: [box(0)]).inDocument(5),
+        isNull,
+      );
+    });
+  });
+
   group('PdfViewStatus', () {
     const status = PdfViewStatus(
       pageNumber: 2,

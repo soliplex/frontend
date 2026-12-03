@@ -80,8 +80,14 @@ class FakePdfDocument implements PdfDocumentController {
   /// Every entry [goToEntry] was asked to go to, in order.
   final entries = <PdfTocEntry>[];
 
+  /// Thrown by [loadOutline] in place of [outline], when set.
+  Object? outlineError;
+
   @override
-  Future<List<PdfTocEntry>> loadOutline() async => outline;
+  Future<List<PdfTocEntry>> loadOutline() async {
+    if (outlineError case final error?) throw error;
+    return outline;
+  }
 
   @override
   Future<void> goToEntry(PdfTocEntry entry) async => entries.add(entry);

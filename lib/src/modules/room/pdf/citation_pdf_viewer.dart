@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:collection/collection.dart' show IterableIntegerExtension;
 import 'package:flutter/material.dart';
 import 'package:soliplex_client/soliplex_client.dart'
     show
@@ -11,34 +12,36 @@ import 'package:soliplex_client/soliplex_client.dart'
         SoliplexApi,
         SourceReference;
 import 'package:soliplex_design/soliplex_design.dart';
-import 'package:soliplex_logging/soliplex_logging.dart';
 
 import '../../../shared/pdf/pdf_document_view.dart';
+import '../../../shared/pdf/pdf_fetch_failure.dart';
 import '../../../shared/pdf/pdf_source.dart';
-import '../citation_markers.dart';
+import 'passage_failure.dart';
 import 'pdf_quote.dart';
 import 'pdf_targets.dart';
 
-final _logger = LogManager.instance.getLogger('soliplex_frontend.pdf_viewer');
-
 /// Builds the viewer for a cited document: [source] opened at [page], with
 /// [passage] marked once it is known, [banner] under its header, and
-/// [citedPages] — the pages its citations come from — to show alone.
+/// [citedPages] — the pages its citations come from — to show alone; it
+/// tells [onPageCount] the document's page count once open.
 typedef CitationPaneBuilder = Widget Function(
   PdfViewerSource source, {
   required int page,
   required PdfPassage? passage,
   required Widget banner,
   required Set<int>? citedPages,
+  required void Function(int pageCount) onPageCount,
 });
 
 /// A cited document in the viewer, at the passage of the citation it was
 /// opened from, with a strip naming that citation and stepping between the
 /// thread's others in the same document.
 ///
-/// Each citation's passage is asked of the server the first time it shows,
-/// and kept. Until it arrives the viewer opens at the citation's page; if it
-/// cannot be had, the strip says which page the passage is on.
+/// Each citation's passage is asked of the server when it shows, and kept
+/// once had; a failure asking again may mend is asked again the next time.
+/// Until it arrives the viewer opens at the citation's page, or the first
+/// when it names none; if it cannot be had, the strip says so, with the page
+/// when the citation names one.
 class CitationPdfViewer extends StatefulWidget {
   const CitationPdfViewer({
     super.key,
@@ -64,12 +67,15 @@ class CitationPdfViewer extends StatefulWidget {
 class _CitationPdfViewerState extends State<CitationPdfViewer> {
   late int _index = widget.target.active;
 
-  /// Passages by chunk id, once loaded.
-  final _passages = <String, PdfPassage>{};
+  /// What each chunk's passage fetch came to; a chunk not here has had no
+  /// answer yet, or its fetch was cancelled.
+  final _passages = <String, _Passage>{};
+
+  /// Chunks whose passage is being fetched.
   final _loading = <String>{};
 
-  /// Chunks whose passage could not be had, or has no boxes to mark.
-  final _unmarked = <String>{};
+  /// The open document's page count, once it reports one.
+  int? _pageCount;
 
   SourceReference get _citation => widget.target.citations[_index];
 
@@ -83,10 +89,6 @@ class _CitationPdfViewerState extends State<CitationPdfViewer> {
   void didUpdateWidget(CitationPdfViewer oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (identical(oldWidget.target, widget.target)) return;
-    if (oldWidget.target.key != widget.target.key) {
-      _passages.clear();
-      _unmarked.clear();
-    }
     _index = widget.target.active;
     unawaited(_loadPassage());
   }
@@ -99,45 +101,47 @@ class _CitationPdfViewerState extends State<CitationPdfViewer> {
   Future<void> _loadPassage() async {
     final citation = _citation;
     final chunkId = citation.chunkId;
-    if (_passages.containsKey(chunkId) ||
-        _unmarked.contains(chunkId) ||
-        !_loading.add(chunkId)) {
-      return;
-    }
+    if (_passages[chunkId] case _Marked() || _Unmarkable()) return;
+    if (!_loading.add(chunkId)) return;
     final target = widget.target;
+    final DocumentBoxes boxes;
     try {
-      final boxes = await widget.api.getDocumentBoxes(
+      boxes = await widget.api.getDocumentBoxes(
         target.roomId,
         target.documentId,
-        chunkIds: citation.chunkIds.isEmpty ? [chunkId] : citation.chunkIds,
+        chunkIds: citation.chunkIds,
         contextRefs: citation.docItemRefs,
         database: target.database,
       );
-      if (!mounted) return;
-      final passage = _passageOf(boxes);
-      setState(() {
-        if (passage == null) {
-          _unmarked.add(chunkId);
-        } else {
-          _passages[chunkId] = passage;
-        }
-      });
     } on CancelledException {
-      // Nothing to show; asked again when the citation next shows.
-    } on Exception catch (error, stackTrace) {
-      // The API client's exceptions carry status codes, hosts, paths and
-      // the server's own reason; the ids are identifiers.
-      _logger.warning(
+      // The client closed mid-fetch — its server removed, or the app
+      // shutting down — or the browser aborted the request: nothing is
+      // wrong with the passage, which is asked again when the citation next
+      // shows.
+      return;
+    } on Object catch (error, stackTrace) {
+      logPdfFetchFailure(
         "Fetching a citation's passage failed",
-        error: error,
-        stackTrace: stackTrace,
+        error,
+        stackTrace,
         attributes: {'document': target.documentId, 'chunk': chunkId},
       );
       if (!mounted) return;
-      setState(() => _unmarked.add(chunkId));
+      setState(
+        () => _passages[chunkId] = isPermanentPassageFailure(error)
+            ? const _Unmarkable()
+            : const _Retry(),
+      );
+      return;
     } finally {
       _loading.remove(chunkId);
     }
+    if (!mounted) return;
+    final passage = _passageOf(boxes);
+    setState(
+      () => _passages[chunkId] =
+          passage == null ? const _Unmarkable() : _Marked(passage),
+    );
   }
 
   static PdfPassage? _passageOf(DocumentBoxes boxes) {
@@ -195,31 +199,77 @@ class _CitationPdfViewerState extends State<CitationPdfViewer> {
   Widget build(BuildContext context) {
     final citation = _citation;
     final chunkId = citation.chunkId;
-    final passage = _passages[chunkId];
+    final fetched = _passages[chunkId];
+    final loaded = switch (fetched) {
+      _Marked(:final passage) => passage,
+      _Unmarkable() || _Retry() || null => null,
+    };
+    final pageCount = _pageCount;
+    final passage = pageCount == null ? loaded : loaded?.inDocument(pageCount);
+    // The index and the file disagree, and there is nothing to mark.
+    final offDocument = loaded != null && passage == null;
     final page = _pageOf(citation);
+    final unmarked = offDocument ||
+        switch (fetched) {
+          _Unmarkable() || _Retry() => true,
+          _Marked() || null => false,
+        };
+    String? note;
+    if (unmarked) {
+      note = page == null
+          ? "Couldn't mark the passage."
+          : "Couldn't mark the passage — it's on page $page.";
+    }
     return widget.pane(
       _source(),
-      page: passage?.firstPage ?? page,
+      page: passage?.firstPage ?? page ?? 1,
       passage: passage,
       citedPages: _citedPages,
+      onPageCount: (count) {
+        if (count != _pageCount) setState(() => _pageCount = count);
+      },
       banner: _CitationStrip(
         citation: citation,
         position: _index,
         count: widget.target.citations.length,
-        note: _unmarked.contains(chunkId)
-            ? "Couldn't mark the passage — it's on page $page."
-            : null,
+        note: note,
         onSelect: _select,
       ),
     );
   }
 
-  static int _pageOf(SourceReference citation) {
+  /// The lowest page the citation names: its chunks', else what it cites';
+  /// null when it names none.
+  static int? _pageOf(SourceReference citation) {
     final pages = citation.chunkPageNumbers.isNotEmpty
         ? citation.chunkPageNumbers
         : citation.pageNumbers;
-    return pages.isEmpty ? 1 : pages.reduce((a, b) => a < b ? a : b);
+    return pages.minOrNull;
   }
+}
+
+/// What fetching a citation's passage came to.
+sealed class _Passage {
+  const _Passage();
+}
+
+/// Had, with boxes to mark.
+final class _Marked extends _Passage {
+  const _Marked(this.passage);
+
+  final PdfPassage passage;
+}
+
+/// Cannot be had, or has no boxes to mark; never asked again.
+final class _Unmarkable extends _Passage {
+  const _Unmarkable();
+}
+
+/// Failed in a way asking again may mend, such as a server error or a lost
+/// connection: asked again when the citation next shows, the note staying
+/// until an answer comes.
+final class _Retry extends _Passage {
+  const _Retry();
 }
 
 /// The citation the viewer is showing, and the way to the document's others.
@@ -269,15 +319,20 @@ class _CitationStrip extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Semantics(
-            label: 'Citation ${citationBadgeNumber(citation, position)}',
-            excludeSemantics: true,
-            child: SoliplexBadge(
-              label: Text('${citationBadgeNumber(citation, position)}'),
-              intent: BadgeIntent.warning,
+          // Only the backend's number names the citation as its chip does:
+          // without one, the chip is numbered by its place in its answer's
+          // list, which the strip, holding the whole thread's, cannot know.
+          if (citation.index case final index?) ...[
+            Semantics(
+              label: 'Citation $index',
+              excludeSemantics: true,
+              child: SoliplexBadge(
+                label: Text('$index'),
+                intent: BadgeIntent.warning,
+              ),
             ),
-          ),
-          const SizedBox(width: SoliplexSpacing.s2),
+            const SizedBox(width: SoliplexSpacing.s2),
+          ],
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,

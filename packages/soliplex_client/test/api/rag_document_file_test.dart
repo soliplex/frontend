@@ -184,7 +184,7 @@ void main() {
         ],
         'database': ['notes'],
       });
-      expect(call.fromJson, isNotNull);
+      expect(call.fromJson, DocumentBoxes.fromJson);
     });
 
     test('leaves out empty context refs and database', () async {
@@ -279,7 +279,7 @@ void main() {
       expect(call.uri.path, '/api/v1/rooms/room-1/documents/doc-1/text');
       expect(call.uri.queryParameters, {'database': 'notes'});
       expect(call.cancelToken, same(token));
-      expect(call.fromJson, isNotNull);
+      expect(call.fromJson, DocumentText.fromJson);
     });
 
     test('leaves an empty database out', () async {
@@ -355,7 +355,10 @@ void main() {
         'DocumentTextBlock(PassageBox(p.2, 56.8, 700.0, 561.6, 586.4), '
         'text, 23 chars)',
       );
-      expect(text.blocks.single.hashCode, isA<int>());
+      expect(
+        text.blocks.single.hashCode,
+        DocumentText.fromJson(json()).blocks.single.hashCode,
+      );
       expect(text, isNot(DocumentText.fromJson(json(blocks: const []))));
     });
 
@@ -448,7 +451,10 @@ void main() {
         boxes.anchor.single.toString(),
         'PassageBox(p.2, 56.8, 700.0, 561.6, 586.4)',
       );
-      expect(boxes.anchor.single.hashCode, isA<int>());
+      expect(
+        boxes.anchor.single.hashCode,
+        DocumentBoxes.fromJson(json()).anchor.single.hashCode,
+      );
     });
 
     test('differs when a box differs', () {

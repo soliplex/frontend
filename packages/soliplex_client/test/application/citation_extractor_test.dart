@@ -160,14 +160,16 @@ void main() {
           citationIndex: {
             'c1': createCitation(chunkId: 'c1', chunkIds: ['c1', 'c7']),
             'c2': createCitation(chunkId: 'c2'),
+            'c3': createCitation(chunkId: 'c3', chunkIds: []),
           },
-          citations: ['c1', 'c2'],
+          citations: ['c1', 'c2', 'c3'],
         );
 
         final refs = extract(state);
 
         expect(refs[0].chunkIds, ['c1', 'c7']);
         expect(refs[1].chunkIds, ['c2']);
+        expect(refs[2].chunkIds, ['c3']);
       });
 
       // haiku.rag gives a merged citation the union of its chunks' heading

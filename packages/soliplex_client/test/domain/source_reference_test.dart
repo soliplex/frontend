@@ -133,6 +133,23 @@ void main() {
         );
       });
 
+      test('no chunkIds stands for its own chunk alone', () {
+        SourceReference withIds(List<String> ids) => SourceReference(
+              documentId: 'doc-1',
+              documentUri: 'https://example.com/doc.pdf',
+              content: 'Test content',
+              chunkId: 'chunk-1',
+              chunkIds: ids,
+            );
+
+        expect(withIds(const []).chunkIds, ['chunk-1']);
+        expect(withIds(const []), equals(withIds(['chunk-1'])));
+        expect(
+          withIds(const []).hashCode,
+          equals(withIds(['chunk-1']).hashCode),
+        );
+      });
+
       test('different chunkDocItemRefs makes references unequal', () {
         expect(
           chunkRef(chunkDocItemRefs: ['#/texts/1']),
