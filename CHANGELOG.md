@@ -57,6 +57,10 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   the strip says it couldn't be marked, and the viewer opens at the
   citation's page. Boxes on such pages are left out of a passage that has
   others, and the viewer opens at those.
+- The PDF viewer's *Show context* option matches what is marked. For a
+  passage that is all context it shows on, and for one without context
+  (or whose context is all on pages the PDF does not have) it shows off;
+  either way it can't be changed, and a line under it says why.
 - When a cited passage cannot be marked and the citation names no page, the
   strip says so without naming page 1.
 - A passage the server failed to send, through a server error (other than a

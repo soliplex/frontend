@@ -303,12 +303,42 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
   /// its context unless *Show context* is on — or unless context is all it
   /// has there.
   PdfPassage? get _passageToShow {
-    final passage = widget.passage?.inDocument(_pageCount);
+    final passage = _passageInDocument;
     if (passage == null || _showContext || passage.anchor.isEmpty) {
       return passage;
     }
     return PdfPassage(anchor: passage.anchor);
   }
+
+  /// The passage's boxes on pages the document has; null when none are.
+  PdfPassage? get _passageInDocument => widget.passage?.inDocument(_pageCount);
+
+  /// *Show context* for [passage]: a toggle when the document has both its
+  /// anchor and some of its context; otherwise fixed at what is marked,
+  /// saying why.
+  _ViewOption _contextOption(PdfPassage passage) =>
+      switch ((passage.anchor.isEmpty, passage.context.isEmpty)) {
+        (false, false) => (
+            label: 'Show context',
+            checked: _showContext,
+            note: null,
+            onToggle: _toggleContext,
+          ),
+        (false, true) => (
+            label: 'Show context',
+            checked: false,
+            note: 'This passage has no context',
+            onToggle: null,
+          ),
+        // A passage in the document has a box, so with no anchor it has
+        // context, which is marked alone.
+        (true, _) => (
+            label: 'Show context',
+            checked: true,
+            note: 'Only the context could be marked',
+            onToggle: null,
+          ),
+      };
 
   /// Logs the pages of the passage's boxes the document lacks — the index
   /// and the file disagree, and those boxes go unmarked.
@@ -645,18 +675,15 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
           (
             label: 'Only cited pages',
             checked: document.status.value.onlyPages != null,
+            note: null,
             onToggle: _toggleOnlyCited,
           ),
-        if (widget.passage?.context.isNotEmpty ?? false)
-          (
-            label: 'Show context',
-            checked: _showContext,
-            onToggle: _toggleContext,
-          ),
+        if (_passageInDocument case final passage?) _contextOption(passage),
         if (widget.loadIndexedText != null)
           (
             label: 'Show indexed text',
             checked: _showIndexed,
+            note: null,
             onToggle: () => unawaited(_toggleIndexed()),
           ),
       ];
@@ -964,8 +991,14 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
   }
 }
 
-/// One entry of the View menu.
-typedef _ViewOption = ({String label, bool checked, VoidCallback onToggle});
+/// One entry of the View menu: [note], if any, says why it is as it is, and
+/// a null [onToggle] fixes it.
+typedef _ViewOption = ({
+  String label,
+  bool checked,
+  String? note,
+  VoidCallback? onToggle,
+});
 
 /// Says that the scanned pages' text is OCR, and how to reach it: nothing
 /// on the page shows it, and a drag selects nothing there.
@@ -1124,16 +1157,41 @@ class _Header extends StatelessWidget {
             ),
           ),
           if (viewOptions case final options?)
-            PopupMenuButton<VoidCallback>(
+            PopupMenuButton<VoidCallback?>(
               tooltip: 'View',
               icon: const Icon(Icons.tune),
-              onSelected: (toggle) => toggle(),
+              onSelected: (toggle) => toggle?.call(),
               itemBuilder: (context) => [
                 for (final option in options())
                   CheckedPopupMenuItem(
                     value: option.onToggle,
+                    enabled: option.onToggle != null,
                     checked: option.checked,
-                    child: Text(option.label),
+                    child: switch (option.note) {
+                      null => Text(option.label),
+                      final note => Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(option.label),
+                            // Takes the entry's colour, greyed when fixed,
+                            // where bodySmall would bring its own.
+                            Builder(
+                              builder: (context) => Text(
+                                note,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .bodySmall
+                                    ?.copyWith(
+                                      color: DefaultTextStyle.of(context)
+                                          .style
+                                          .color,
+                                    ),
+                              ),
+                            ),
+                          ],
+                        ),
+                    },
                   ),
               ],
             ),
