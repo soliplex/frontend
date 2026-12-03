@@ -1,15 +1,16 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show setEquals;
+import 'package:flutter/foundation.dart' show kIsWeb, setEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart'
-    show HardwareKeyboard, LogicalKeyboardKey;
+    show BrowserContextMenu, HardwareKeyboard, LogicalKeyboardKey;
 import 'package:pdfrx/pdfrx.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:soliplex_design/soliplex_design.dart';
 
 import '../markdown/launch_markdown_link.dart';
+import '../no_browser_menu.dart';
 import 'only_pages_layout.dart';
 import 'paper_highlight_painter.dart';
 import 'pdf_document_view.dart';
@@ -614,9 +615,20 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
           selectionColor: PaperHighlights.selection,
         ),
       ),
-      child: viewer,
+      // On the web the browser's own menu would open over the view's.
+      child: kIsWeb
+          ? NoBrowserMenu(setBrowserMenu: _setBrowserMenu, child: viewer)
+          : viewer,
     );
   }
+
+  /// A failure reaches the global handler, which logs it: the platform
+  /// call carries no input.
+  static void _setBrowserMenu(bool enabled) => unawaited(
+        enabled
+            ? BrowserContextMenu.enableContextMenu()
+            : BrowserContextMenu.disableContextMenu(),
+      );
 }
 
 /// [nodes] as table of contents entries. A node that leads nowhere — no
@@ -710,10 +722,11 @@ int previousMatchIndex(int? current, int count) =>
     current == null ? count - 1 : (current - 1 + count) % count;
 
 /// The text menu for [items], pressed on [pressedPage] (null: off the
-/// pages), with a note when there is no text to select there: in place of
-/// *Select all* when none of the [pageCount] pages has text, since it would
-/// select nothing; beside it when only that page has none, since it still
-/// selects the others'. [textlessPages] are the pages found with no text.
+/// pages), with a note in place of *Select all* when there is no text to
+/// select there: on any page when none of the [pageCount] pages has text,
+/// and on [pressedPage] when it has none, since *Select all* would then
+/// select only other pages' text, out of sight. [textlessPages] are the
+/// pages found with no text.
 @visibleForTesting
 ({String? note, List<ContextMenuButtonItem> items}) textMenuFor(
   List<ContextMenuButtonItem> items, {
@@ -721,19 +734,19 @@ int previousMatchIndex(int? current, int count) =>
   required Set<int> textlessPages,
   required int pageCount,
 }) {
-  if (pageCount > 0 && textlessPages.length >= pageCount) {
-    return (
-      note: 'There is no text to select',
-      items: [
-        for (final item in items)
-          if (item.type != ContextMenuButtonType.selectAll) item,
-      ],
-    );
-  }
-  if (pressedPage != null && textlessPages.contains(pressedPage)) {
-    return (note: 'This page has no text to select', items: items);
-  }
-  return (note: null, items: items);
+  final note = pageCount > 0 && textlessPages.length >= pageCount
+      ? 'There is no text to select'
+      : pressedPage != null && textlessPages.contains(pressedPage)
+          ? 'This page has no text to select'
+          : null;
+  if (note == null) return (note: null, items: items);
+  return (
+    note: note,
+    items: [
+      for (final item in items)
+        if (item.type != ContextMenuButtonType.selectAll) item,
+    ],
+  );
 }
 
 /// The text menu: the platform's toolbar with [note] first, as text
