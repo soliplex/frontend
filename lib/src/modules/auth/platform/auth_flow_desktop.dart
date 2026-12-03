@@ -141,6 +141,11 @@ class DesktopAuthFlow implements AuthFlow {
         'Discovery document was not JSON',
         kind: AuthFailureKind.discoveryUnreachable,
       );
+    } on TypeError {
+      throw const AuthException(
+        'Discovery document was not a JSON object',
+        kind: AuthFailureKind.discoveryUnreachable,
+      );
     }
   }
 
@@ -202,17 +207,44 @@ class DesktopAuthFlow implements AuthFlow {
         kind: AuthFailureKind.network,
       );
     }
-    final json = jsonDecode(r.body) as Map<String, dynamic>;
-    if (r.statusCode != 200) {
+    final Map<String, dynamic> json;
+    try {
+      json = jsonDecode(r.body) as Map<String, dynamic>;
+    } on Object catch (e, st) {
+      // The body is a token response, and a FormatException carries a window
+      // of its source, so only the failure's shape is logged.
+      _logger.warning(
+        'Token endpoint returned an unparseable body',
+        attributes: {
+          'status': r.statusCode,
+          'bodyLength': r.body.length,
+          'failure': describeFailure(e),
+        },
+        stackTrace: st,
+      );
       throw AuthException(
-        (json['error_description'] ?? json['error'] ?? 'Token exchange failed')
-            as String,
-        kind: AuthFailureKind.idpRejected,
-        oauthError: json['error'] as String?,
+        'Token endpoint returned an unreadable response '
+        '(HTTP ${r.statusCode})',
+        kind: r.statusCode == 200
+            ? AuthFailureKind.unknown
+            : AuthFailureKind.idpRejected,
       );
     }
-    final accessToken = json['access_token'] as String?;
-    if (accessToken == null) {
+    if (r.statusCode != 200) {
+      final error = json['error'];
+      final description = json['error_description'];
+      throw AuthException(
+        description is String
+            ? description
+            : error is String
+                ? error
+                : 'Token exchange failed (HTTP ${r.statusCode})',
+        kind: AuthFailureKind.idpRejected,
+        oauthError: error is String ? error : null,
+      );
+    }
+    final accessToken = json['access_token'];
+    if (accessToken is! String) {
       throw const AuthException(
         'IdP returned success but no access token',
         kind: AuthFailureKind.unknown,
@@ -243,6 +275,9 @@ class DesktopAuthFlow implements AuthFlow {
         endpoint = (jsonDecode(r.body)
             as Map<String, dynamic>)['end_session_endpoint'] as String?;
       } on Object catch (e) {
+        // Forwarded whole: all this can carry is the discovery URL, a public
+        // setting, and a public discovery document's parse position. No
+        // credential is read here.
         _logger.warning('End-session discovery failed', error: e);
       }
     }

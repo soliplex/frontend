@@ -10,6 +10,11 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 
 ### Added
 
+- **Sign-in on Windows and Linux** works: it opens the system browser and
+  receives the result on a loopback redirect
+  (`http://127.0.0.1:<port>/callback`, authorization code with PKCE). The
+  identity provider's client must allow that redirect; see "Backend sign-in
+  settings" in `docs/developer-setup.md`.
 - **View source PDF** on a citation opens the cited document itself in the
   PDF viewer, at the cited passage: the cited chunks' paragraphs are
   highlighted and outlined. A strip names the citation and steps between the

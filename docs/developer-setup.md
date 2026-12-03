@@ -196,6 +196,12 @@ after `flutter clean`).
 On either platform, without libmpv every video waits 30 seconds, then offers
 to open in the browser.
 
+Sign-in on Windows and Linux opens the system browser and receives the
+result on a temporary local listener, because `flutter_appauth` has no desktop
+implementation. The identity provider's client must therefore accept a
+loopback redirect, `http://127.0.0.1:<port>/callback`, where the port is chosen
+at random for each sign-in (see "Backend sign-in settings" below).
+
 ## Backend sign-in settings
 
 These live in the backend's OIDC config (`oidc/config.yaml` in the installation,
@@ -224,6 +230,19 @@ every auth system in it.
   `accepted_azp_list` values (default: that `client_id`); a deployment that
   sets the list must keep that `client_id` in it, or native sign-in succeeds
   at the identity provider and then every request is refused.
+- Windows and Linux sign in with the authorization-code flow and PKCE,
+  receiving the code on a loopback redirect,
+  `http://127.0.0.1:<port>/callback`, on a port the OS picks for each
+  attempt ([RFC 8252 §7.3](https://www.rfc-editor.org/rfc/rfc8252#section-7.3)).
+  In the identity provider's client settings, allow that redirect: the port
+  changes on every attempt, so the client must accept any port on
+  `127.0.0.1` (in Keycloak, add `http://127.0.0.1:*` to the client's **Valid
+  redirect URIs**). A provider that only accepts exact redirect URIs can't be
+  used for sign-in on these platforms. Mobile and macOS sign-in keeps using
+  `ai.soliplex.client://callback`, which stays registered. If the redirect
+  isn't allowed, the identity provider shows an error page in the browser and
+  the app stays at its sign-in screen until the attempt times out after five
+  minutes.
 - In the identity provider's client settings, the web app's origin must be
   allowed for cross-origin requests (Keycloak: the client's **Web Origins**,
   with the app's origin, or `+` when the app is served from the backend's

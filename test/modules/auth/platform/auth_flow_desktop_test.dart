@@ -294,6 +294,52 @@ void main() {
       );
     });
 
+    test('keeps an unparseable token body out of the exception', () async {
+      final flow = DesktopAuthFlow(
+        httpClient: MockClient((request) async {
+          if (request.url.path.endsWith('openid-configuration')) {
+            return _json(_discovery);
+          }
+          return http.Response('{"access_token": "SECRET-TOKEN" oops', 200);
+        }),
+        launcher: _browser(
+          (u) => {'code': 'abc', 'state': u.queryParameters['state']!},
+        ),
+      );
+
+      await expectLater(
+        flow.authenticate(_provider),
+        throwsA(
+          isA<AuthException>()
+              .having((e) => e.kind, 'kind', AuthFailureKind.unknown)
+              .having((e) => e.toString(), 'text', isNot(contains('SECRET'))),
+        ),
+      );
+    });
+
+    test('maps a non-JSON token error body to idpRejected', () async {
+      final flow = DesktopAuthFlow(
+        httpClient: MockClient((request) async {
+          if (request.url.path.endsWith('openid-configuration')) {
+            return _json(_discovery);
+          }
+          return http.Response('<html>bad gateway</html>', 502);
+        }),
+        launcher: _browser(
+          (u) => {'code': 'abc', 'state': u.queryParameters['state']!},
+        ),
+      );
+
+      await expectLater(
+        flow.authenticate(_provider),
+        throwsA(
+          isA<AuthException>()
+              .having((e) => e.kind, 'kind', AuthFailureKind.idpRejected)
+              .having((e) => e.message, 'message', contains('502')),
+        ),
+      );
+    });
+
     test('fails when the token response has no access token', () async {
       tokenResponse = {'id_token': 'idt'};
       final flow = DesktopAuthFlow(
@@ -364,6 +410,25 @@ void main() {
     test('reports discoveryUnreachable when endpoints are missing', () async {
       final flow = DesktopAuthFlow(
         httpClient: MockClient((_) async => _json({'issuer': 'x'})),
+        launcher: (_) async => true,
+      );
+
+      await expectLater(
+        flow.authenticate(_provider),
+        throwsA(
+          isA<AuthException>().having(
+            (e) => e.kind,
+            'kind',
+            AuthFailureKind.discoveryUnreachable,
+          ),
+        ),
+      );
+    });
+
+    test('reports discoveryUnreachable when discovery is not an object',
+        () async {
+      final flow = DesktopAuthFlow(
+        httpClient: MockClient((_) async => _json(['not', 'an', 'object'])),
         launcher: (_) async => true,
       );
 
