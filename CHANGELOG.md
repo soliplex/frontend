@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 `dart run tool/bump_version.dart`.
 
-## [Unreleased]
+## [0.121.1+112] - 2026-12-03
 
 ### Added
 
@@ -14,16 +14,18 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   PDF viewer, at the cited passage: the cited chunks' paragraphs are
   highlighted and outlined. A strip names the citation and steps between the
   thread's other citations of the same document. The passage is marked a
-  paragraph or block at a time, never finer. This needs a server with the
-  document file and boxes routes; for a document the server serves no PDF
-  of, the cited pages open as the server renders them.
+  paragraph or block at a time, never finer. When a passage can't be
+  marked, the strip says so and the viewer opens at the citation's page.
+  This needs a server with the document file and boxes routes; for a
+  document the server serves no PDF of, the cited pages open as the server
+  renders them.
 - **Only cited pages:** a cited PDF opens showing just the pages its
   citations in the thread come from; the header says how many it shows. A
   **View** menu turns that off, and offers **Show context** (a fainter wash
   on the rest of what the answer drew on) and **Show indexed text** (a frame
-  on every block the server indexed, to spot text it missed). Search still
-  covers the whole document: going to a match on a hidden page shows every
-  page.
+  on every block the server indexed, to spot text it missed). Page Up, Page
+  Down and Space step between the pages shown. Search still covers the whole
+  document: going to a match on a hidden page shows every page.
 - **OCR text** for scanned pages of a cited PDF. Where a page has no text of
   its own, tapping a paragraph shows the text the server read from the scan
   when it ingested it, to select, copy, or ask about; a line under the header
@@ -60,36 +62,6 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 - Tapping a citation, a quote card or a file whose PDF is already open goes
   back to its page and passage, wherever the viewer was scrolled since,
   instead of doing nothing.
-- A cited PDF's strip shows the citation's number only when the server
-  numbered it, so it no longer shows a number that differs from the
-  citation's chip.
-- A cited passage on pages the PDF does not have no longer fails silently:
-  the strip says it couldn't be marked, and the viewer opens at the
-  citation's page. Boxes on such pages are left out of a passage that has
-  others, and the viewer opens at those.
-- The PDF viewer's *Show context* option matches what is marked. For a
-  passage that is all context it shows on, and for one without context
-  (or whose context is all on pages the PDF does not have) it shows off;
-  either way it can't be changed, and a line under it says why.
-- When a cited passage cannot be marked and the citation names no page, the
-  strip says so without naming page 1.
-- A passage the server failed to send, through a server error (other than a
-  missing passage) or a lost connection, is asked for again the next time its citation shows, instead
-  of staying unmarked until the viewer closes.
-- With *Only cited pages* on, a cited passage that could be marked only by
-  its context opens on its context's page instead of a neighbouring page
-  with nothing marked. *Show context* shows, and hides again, the pages its
-  context is on.
-- A search in a cited PDF with *Only cited pages* on reads "3 matches"
-  until a match is chosen, instead of "1 of 3" with none chosen.
-- With *Only cited pages* on, Page Up, Page Down and Space go to the
-  previous or next page shown, and past the last one to its end, instead
-  of stepping through hidden pages one press at a time while the view
-  stands still.
-- Turning *Only cited pages* on or off keeps the reader on the page they
-  are reading, instead of at times landing pages away from it.
-- With *Only cited pages* on, the PDF viewer's page number names the page
-  being read, instead of at times a page out of view.
 - The PDF viewer's text menu on a page with no text of its own, such as a
   scan, says "This page has no text to select." and offers nothing else,
   where its items acted only on other pages' text, out of sight. On a
