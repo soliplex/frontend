@@ -37,7 +37,12 @@ class _PdfTocPanelState extends State<PdfTocPanel> {
   /// The entries showing their children. Held by identity: two headings
   /// may share a title and a page.
   final _expanded = Set<PdfTocEntry>.identity();
-  final _currentKey = GlobalKey(debugLabel: 'current ToC entry');
+
+  /// The row the reader was in when the contents opened, scrolled to then.
+  /// The key stays on it as the mark moves: a row the key moves onto or off
+  /// is built anew.
+  PdfTocEntry? _openedAt;
+  final _openedAtKey = GlobalKey(debugLabel: 'ToC entry opened at');
 
   @override
   void initState() {
@@ -59,12 +64,13 @@ class _PdfTocPanelState extends State<PdfTocPanel> {
   void _expandInitially() {
     _expanded.addAll(widget.toc.entries.where((e) => e.children.isNotEmpty));
     final at = widget.status.value.readingPosition;
-    if (at != null) {
-      final path = currentTocPath(widget.toc.entries, at);
-      if (path.isNotEmpty) _expanded.addAll(path.sublist(0, path.length - 1));
+    final path = at == null ? null : currentTocPath(widget.toc.entries, at);
+    if (path != null && path.isNotEmpty) {
+      _expanded.addAll(path.sublist(0, path.length - 1));
     }
+    _openedAt = path?.lastOrNull;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final current = _currentKey.currentContext;
+      final current = _openedAtKey.currentContext;
       if (mounted && current != null && current.mounted) {
         Scrollable.ensureVisible(current, alignment: 0.3);
       }
@@ -134,7 +140,10 @@ class _PdfTocPanelState extends State<PdfTocPanel> {
             final at = widget.status.value.readingPosition;
             final current = at == null
                 ? null
-                : currentTocPath(widget.toc.entries, at).lastOrNull;
+                : currentTocRow(
+                    currentTocPath(widget.toc.entries, at),
+                    _expanded,
+                  );
             return SingleChildScrollView(
               padding: const EdgeInsets.symmetric(vertical: SoliplexSpacing.s2),
               child: Column(
@@ -142,7 +151,7 @@ class _PdfTocPanelState extends State<PdfTocPanel> {
                 children: [
                   for (final (:entry, :depth) in _rows())
                     _EntryRow(
-                      key: identical(entry, current) ? _currentKey : null,
+                      key: identical(entry, _openedAt) ? _openedAtKey : null,
                       entry: entry,
                       depth: depth,
                       current: identical(entry, current),
@@ -186,59 +195,64 @@ class _EntryRow extends StatelessWidget {
     final radius = BorderRadius.circular(context.radii.md);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: SoliplexSpacing.s2),
-      child: Material(
-        color: current ? scheme.secondaryContainer : Colors.transparent,
-        borderRadius: radius,
-        child: InkWell(
+      // Only the current row is selectable, so no other reads as "not
+      // selected"; on the web this is aria-current.
+      child: Semantics(
+        selected: current ? true : null,
+        child: Material(
+          color: current ? scheme.secondaryContainer : Colors.transparent,
           borderRadius: radius,
-          onTap: onTap,
-          child: Padding(
-            padding: EdgeInsetsDirectional.only(
-              start: SoliplexSpacing.s4 * depth,
-              end: SoliplexSpacing.s2,
-              top: SoliplexSpacing.s1,
-              bottom: SoliplexSpacing.s1,
-            ),
-            child: Row(
-              children: [
-                if (entry.children.isEmpty)
-                  const SizedBox(width: SoliplexSpacing.s6)
-                else
-                  InkResponse(
-                    onTap: onToggle,
-                    radius: SoliplexSpacing.s4,
-                    child: Semantics(
-                      button: true,
-                      label: expanded ? 'Collapse' : 'Expand',
-                      child: Padding(
-                        padding: const EdgeInsets.all(SoliplexSpacing.s1),
-                        child: Icon(
-                          expanded ? Icons.expand_more : Icons.chevron_right,
-                          size: SoliplexSpacing.s4,
-                          color: scheme.onSurfaceVariant,
+          child: InkWell(
+            borderRadius: radius,
+            onTap: onTap,
+            child: Padding(
+              padding: EdgeInsetsDirectional.only(
+                start: SoliplexSpacing.s4 * depth,
+                end: SoliplexSpacing.s2,
+                top: SoliplexSpacing.s1,
+                bottom: SoliplexSpacing.s1,
+              ),
+              child: Row(
+                children: [
+                  if (entry.children.isEmpty)
+                    const SizedBox(width: SoliplexSpacing.s6)
+                  else
+                    InkResponse(
+                      onTap: onToggle,
+                      radius: SoliplexSpacing.s4,
+                      child: Semantics(
+                        button: true,
+                        label: expanded ? 'Collapse' : 'Expand',
+                        child: Padding(
+                          padding: const EdgeInsets.all(SoliplexSpacing.s1),
+                          child: Icon(
+                            expanded ? Icons.expand_more : Icons.chevron_right,
+                            size: SoliplexSpacing.s4,
+                            color: scheme.onSurfaceVariant,
+                          ),
                         ),
                       ),
                     ),
+                  const SizedBox(width: SoliplexSpacing.s1),
+                  Expanded(
+                    child: Text(
+                      entry.title,
+                      style: theme.textTheme.bodyMedium
+                          ?.copyWith(color: foreground),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
-                const SizedBox(width: SoliplexSpacing.s1),
-                Expanded(
-                  child: Text(
-                    entry.title,
-                    style:
-                        theme.textTheme.bodyMedium?.copyWith(color: foreground),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                  const SizedBox(width: SoliplexSpacing.s2),
+                  Text(
+                    '${entry.page}',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: current ? foreground : scheme.onSurfaceVariant,
+                    ),
+                    semanticsLabel: 'page ${entry.page}',
                   ),
-                ),
-                const SizedBox(width: SoliplexSpacing.s2),
-                Text(
-                  '${entry.page}',
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: current ? foreground : scheme.onSurfaceVariant,
-                  ),
-                  semanticsLabel: 'page ${entry.page}',
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -276,4 +290,16 @@ List<PdfTocEntry> currentTocPath(
 
   visit(entries, const []);
   return path;
+}
+
+/// The row that marks where the reader is, given the [path] of headings
+/// they are in, outermost first: the deepest heading on it that shows, so a
+/// collapsed heading stands for the headings inside it. Null when [path] is
+/// empty.
+@visibleForTesting
+PdfTocEntry? currentTocRow(List<PdfTocEntry> path, Set<PdfTocEntry> expanded) {
+  for (final entry in path) {
+    if (!expanded.contains(entry)) return entry;
+  }
+  return path.lastOrNull;
 }

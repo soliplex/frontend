@@ -107,6 +107,27 @@ void main() {
     });
   });
 
+  group('currentTocRow', () {
+    const leaf = PdfTocEntry(title: '1.1.1', page: 3);
+    const section = PdfTocEntry(title: '1.1', page: 2, children: [leaf]);
+    const chapter = PdfTocEntry(title: '1', page: 1, children: [section]);
+    const path = [chapter, section, leaf];
+
+    test('is the heading the reader is in when every parent is open', () {
+      expect(currentTocRow(path, {chapter, section}), leaf);
+    });
+
+    test('is the outermost collapsed heading the reader is inside', () {
+      expect(currentTocRow(path, {chapter}), section);
+      expect(currentTocRow(path, {section}), chapter);
+      expect(currentTocRow(path, {}), chapter);
+    });
+
+    test('is null before the first heading', () {
+      expect(currentTocRow(const [], {chapter}), isNull);
+    });
+  });
+
   group('readingPositionIn', () {
     // Pages 800 px tall for 792 points, 10 px apart; page 3 hidden, laid
     // flat where page 4 starts, as OnlyPagesLayout does.
