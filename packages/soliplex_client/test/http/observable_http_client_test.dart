@@ -851,59 +851,6 @@ void main() {
       });
 
       test(
-          'response body redaction failure yields <redaction failed> '
-          'placeholder when the body getter throws on invalid UTF-8', () async {
-        // HttpResponse.body calls utf8.decode(bodyBytes); invalid UTF-8
-        // throws FormatException. With content-type application/json,
-        // the inner method catches FormatException from jsonDecode but
-        // then calls redactString which re-invokes the body getter —
-        // the second throw escapes the inner method and is caught by
-        // the outer safety net.
-        final diagnostics = <String>[];
-        final observableClient = ObservableHttpClient(
-          client: mockClient,
-          observers: [recorder],
-          onDiagnostic: (_, __, {required message}) => diagnostics.add(message),
-        );
-
-        when(
-          () => mockClient.request(
-            any(),
-            any(),
-            headers: any(named: 'headers'),
-            body: any(named: 'body'),
-            timeout: any(named: 'timeout'),
-          ),
-        ).thenAnswer(
-          (_) async => HttpResponse(
-            statusCode: 200,
-            bodyBytes: Uint8List.fromList(const [0xFF, 0xFE, 0xFD]),
-            headers: const {'content-type': 'application/json'},
-          ),
-        );
-
-        await observableClient.request(
-          'GET',
-          Uri.parse('https://example.com/api'),
-        );
-
-        final responses = recorder.eventsOfType<HttpResponseEvent>();
-        expect(responses, hasLength(1));
-        expect(
-          responses.single.body,
-          '<redaction failed>',
-          reason: 'Observer must receive the placeholder when body '
-              'decoding fails during redaction.',
-        );
-        expect(
-          diagnostics,
-          contains('Response body redaction failed unexpectedly'),
-        );
-
-        observableClient.close();
-      });
-
-      test(
           'binary response body yields a size marker without a redaction '
           'failure', () async {
         // A binary content-type (e.g. image/png) is not text; it must not be
@@ -942,6 +889,91 @@ void main() {
         expect(responses, hasLength(1));
         expect(responses.single.body, '<binary body: 4 bytes>');
         expect(diagnostics, isEmpty);
+
+        observableClient.close();
+      });
+
+      for (final contentType in [
+        'application/pdf',
+        'application/octet-stream',
+        'application/json',
+      ]) {
+        test(
+            '$contentType body that is not UTF-8 yields a size marker '
+            'without a redaction failure', () async {
+          final diagnostics = <String>[];
+          final observableClient = ObservableHttpClient(
+            client: mockClient,
+            observers: [recorder],
+            onDiagnostic: (_, __, {required message}) =>
+                diagnostics.add(message),
+          );
+
+          when(
+            () => mockClient.request(
+              any(),
+              any(),
+              headers: any(named: 'headers'),
+              body: any(named: 'body'),
+              timeout: any(named: 'timeout'),
+            ),
+          ).thenAnswer(
+            (_) async => HttpResponse(
+              statusCode: 200,
+              // "%PDF-" then a binary-comment byte, invalid as UTF-8.
+              bodyBytes: Uint8List.fromList(
+                const [0x25, 0x50, 0x44, 0x46, 0x2D, 0xE2, 0xE3],
+              ),
+              headers: {'content-type': contentType},
+            ),
+          );
+
+          await observableClient.request(
+            'GET',
+            Uri.parse('https://example.com/document'),
+          );
+
+          final responses = recorder.eventsOfType<HttpResponseEvent>();
+          expect(responses, hasLength(1));
+          expect(responses.single.body, '<binary body: 7 bytes>');
+          expect(diagnostics, isEmpty);
+
+          observableClient.close();
+        });
+      }
+
+      test('a UTF-8 application/octet-stream body is redacted as text',
+          () async {
+        const body = 'token=secret123&data=value';
+        final observableClient = ObservableHttpClient(
+          client: mockClient,
+          observers: [recorder],
+        );
+
+        when(
+          () => mockClient.request(
+            any(),
+            any(),
+            headers: any(named: 'headers'),
+            body: any(named: 'body'),
+            timeout: any(named: 'timeout'),
+          ),
+        ).thenAnswer(
+          (_) async => HttpResponse(
+            statusCode: 200,
+            bodyBytes: Uint8List.fromList(body.codeUnits),
+            headers: const {'content-type': 'application/octet-stream'},
+          ),
+        );
+
+        await observableClient.request(
+          'GET',
+          Uri.parse('https://example.com/download'),
+        );
+
+        final responseEvent = recorder.eventsOfType<HttpResponseEvent>().single;
+        expect(responseEvent.body, contains('data=value'));
+        expect(responseEvent.body, isNot(contains('secret123')));
 
         observableClient.close();
       });

@@ -400,12 +400,23 @@ class ObservableHttpClient implements SoliplexHttpClient {
     // Binary payloads (images, downloads) are not text — decoding them as
     // UTF-8 would throw and be reported as a spurious redaction failure. Emit
     // a size marker instead, which also keeps binary content out of logs.
-    if (_isBinaryContentType(contentType)) {
-      return '<binary body: ${response.bodyBytes.length} bytes>';
-    }
+    if (_isBinaryContentType(contentType)) return _binaryMarker(response);
 
-    return _redactTextBody(response.body, contentType, uri);
+    // A body that is not UTF-8 is binary whatever its content type says
+    // (a PDF, an octet-stream download): marked rather than reported as a
+    // redaction failure. Only the decode is guarded, so a failure in the
+    // redactor itself still reaches the diagnostic.
+    final String text;
+    try {
+      text = response.body;
+    } on FormatException {
+      return _binaryMarker(response);
+    }
+    return _redactTextBody(text, contentType, uri);
   }
+
+  static String _binaryMarker(HttpResponse response) =>
+      '<binary body: ${response.bodyBytes.length} bytes>';
 
   dynamic _redactTextBody(String text, String contentType, Uri uri) {
     if (contentType.contains('application/json')) {

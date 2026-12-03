@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 `dart run tool/bump_version.dart`.
 
+## [Unreleased]
+
+### Fixed
+
+- Opening a PDF no longer logs a false "Response body redaction failed"
+  error; the diagnostics requests pane shows its body as a byte count.
+
 ## [0.121.1+112] - 2026-12-03
 
 ### Added
