@@ -82,6 +82,10 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   press at a time while the view stands still.
 - Turning *Only cited pages* off with several pages in view keeps the
   reader's place, instead of landing pages further on.
+- The PDF viewer's text menu (long press or right-click) on a page with no
+  text of its own, such as a scan, says "This page has no text to select".
+  In a PDF with no text at all, "There is no text to select" takes the
+  place of *Select all*, which selected nothing.
 
 ## [0.121.0+111] - 2026-12-01
 
