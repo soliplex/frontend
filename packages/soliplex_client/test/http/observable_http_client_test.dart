@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:mocktail/mocktail.dart';
@@ -967,23 +968,13 @@ void main() {
         ).thenAnswer(
           (_) async => HttpResponse(
             statusCode: 502,
-            // "<p>Caf\xE9</p>" in ISO-8859-1: 0xE9 is invalid as UTF-8.
-            bodyBytes: Uint8List.fromList(
-              const [
-                0x3C,
-                0x70,
-                0x3E,
-                0x43,
-                0x61,
-                0x66,
-                0xE9,
-                0x3C,
-                0x2F,
-                0x70,
-                0x3E,
-              ],
+            // "é" in ISO-8859-1 is 0xE9, invalid as UTF-8.
+            bodyBytes: latin1.encode(
+              '{"detail":"Café","access_token":"secret123"}',
             ),
-            headers: const {'content-type': 'text/html; charset=iso-8859-1'},
+            headers: const {
+              'content-type': 'application/json; charset=iso-8859-1',
+            },
           ),
         );
 
@@ -993,7 +984,10 @@ void main() {
         );
 
         final responses = recorder.eventsOfType<HttpResponseEvent>();
-        expect(responses.single.body, '<p>Caf\uFFFD</p>');
+        expect(responses.single.body, {
+          'detail': 'Caf\uFFFD',
+          'access_token': '[REDACTED]',
+        });
         expect(diagnostics, isEmpty);
 
         observableClient.close();

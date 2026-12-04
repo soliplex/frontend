@@ -286,7 +286,8 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
 
   /// Copies the selected text as [copyPageTexts] does: pdfrx's own copy
   /// runs the last word of one page into the first of the next. Whether it
-  /// was copied.
+  /// was copied. With nothing selected, or copying forbidden, it does
+  /// nothing and says nothing, as Cmd/Ctrl+C does anywhere.
   Future<bool> _copySelection() async {
     final selection = _viewer.textSelectionDelegate;
     if (!selection.hasSelectedText || !selection.isCopyAllowed) return false;
