@@ -127,6 +127,19 @@ void main() {
     });
   });
 
+  group('joinPageTexts', () {
+    test('puts a line break between pages', () {
+      expect(
+        joinPageTexts(['Nothing was found on site.', '3', 'Hollins Lane']),
+        'Nothing was found on site.\n3\nHollins Lane',
+      );
+    });
+
+    test('is the text of a single page as it is', () {
+      expect(joinPageTexts(['one\ntwo']), 'one\ntwo');
+    });
+  });
+
   group('takesSelectAll', () {
     test('takes Cmd/Ctrl+A where the document forbids copying', () {
       expect(

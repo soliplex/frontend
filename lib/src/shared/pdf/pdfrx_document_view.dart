@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart'
-    show HardwareKeyboard, LogicalKeyboardKey;
+    show Clipboard, ClipboardData, HardwareKeyboard, LogicalKeyboardKey;
 import 'package:pdfrx/pdfrx.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:soliplex_design/soliplex_design.dart';
@@ -200,19 +200,24 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
   /// press at a time while the view stands still, and onto the last page
   /// it lands at that page's end. A step starts from the page a paging key
   /// last went to while the view still moves, else from the page being
-  /// read. Also takes what [takesSelectAll] says. Null leaves every other
-  /// key to pdfrx.
+  /// read. Also takes what [takesSelectAll] says, and Cmd/Ctrl+C, to copy
+  /// as [_copySelection] does. Null leaves every other key to pdfrx.
   bool? _onKey(
     PdfViewerKeyHandlerParams params,
     LogicalKeyboardKey key,
     bool isRealKeyPress,
   ) {
     final keyboard = HardwareKeyboard.instance;
+    final commandPressed = keyboard.isMetaPressed || keyboard.isControlPressed;
     if (takesSelectAll(
       key,
-      commandPressed: keyboard.isMetaPressed || keyboard.isControlPressed,
+      commandPressed: commandPressed,
       copyAllowed: _copyAllowed,
     )) {
+      return true;
+    }
+    if (commandPressed && key == LogicalKeyboardKey.keyC) {
+      unawaited(_copySelection());
       return true;
     }
     if (!_viewer.isReady) return null;
@@ -276,15 +281,27 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     _onViewChanged();
   }
 
+  /// Copies the selected text with its pages joined by [joinPageTexts]:
+  /// pdfrx's own copy runs the last word of one page into the first of the
+  /// next.
+  Future<void> _copySelection() async {
+    final selection = _viewer.textSelectionDelegate;
+    if (!selection.hasSelectedText || !selection.isCopyAllowed) return;
+    final ranges = await selection.getSelectedTextRanges();
+    await Clipboard.setData(
+      ClipboardData(
+        text: joinPageTexts([for (final range in ranges) range.text]),
+      ),
+    );
+  }
+
   @override
   Future<PdfSelectedText?> takeSelection() async {
     final selection = _viewer.textSelectionDelegate;
     if (!selection.hasSelectedText) return null;
     final ranges = await selection.getSelectedTextRanges();
     if (ranges.isEmpty) return null;
-    final text = ranges
-        .map((range) => range.text)
-        .join(' ')
+    final text = joinPageTexts([for (final range in ranges) range.text])
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
     await selection.clearTextSelection();
@@ -597,7 +614,10 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
                   },
                 ),
               PdfMenuItem.copy => ContextMenuButtonItem(
-                  onPressed: () => selection.copyTextSelection(),
+                  onPressed: () async {
+                    await _copySelection();
+                    await selection.clearTextSelection();
+                  },
                   type: ContextMenuButtonType.copy,
                 ),
               PdfMenuItem.selectAll => ContextMenuButtonItem(
@@ -892,6 +912,11 @@ class PdfTextMenu extends StatelessWidget {
     anchor: forward ? PdfPageAnchor.bottom : PdfPageAnchor.top,
   );
 }
+
+/// The selected text of each page in [pageTexts], with a line break
+/// between pages.
+@visibleForTesting
+String joinPageTexts(List<String> pageTexts) => pageTexts.join('\n');
 
 /// Whether the view takes [key] from pdfrx as a select-all it must not
 /// make: Cmd/Ctrl+A where the document forbids copying. pdfrx selects all
