@@ -265,7 +265,7 @@ class _KeepPlaceSizeDelegate implements PdfViewerSizeDelegate {
 
 /// The zoom that fits the view's new width, [newWidthFit], when
 /// [currentZoom] fit the old one, [oldWidthFit]; null for any other zoom,
-/// which the view keeps, and when the width fit is unchanged, which needs
+/// which pdfrx's default handles, and when the width fit is unchanged, which needs
 /// no zoom. pdfrx doesn't say whether the reader chose a zoom,
 /// so fitting the width stands for not having chosen one; the two differ
 /// only at exactly the width fit. The zoom the view reports is read back

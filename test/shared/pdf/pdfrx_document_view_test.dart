@@ -129,8 +129,9 @@ void main() {
 
   group('menuPage', () {
     test("is the selection's page for a menu over the selection", () {
-      // pdfrx puts a menu it opens by itself above and left of the
-      // selection, where another page may lie.
+      // Such a menu acts on the selection wherever it shows: pdfrx puts one
+      // it opens by itself above and left of the selection, where another
+      // page may lie.
       expect(
         menuPage(
           menuFor: PdfViewerPart.selectedText,

@@ -46,8 +46,9 @@ class PdfViewStatus {
   /// the document opens, so this grows as they are.
   final Set<int> textlessPages;
 
-  /// Whether every page has been checked for text of its own, so
-  /// [textlessPages] holds them all.
+  /// Whether the check for text of its own has gone through every page, so
+  /// [textlessPages] grows no further; a page whose text can't be read is
+  /// left out of it.
   final bool checkedEveryPage;
 
   /// The only pages shown, 1-based; null when every page is.

@@ -585,7 +585,8 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
       canAskAbout: onAskAbout != null,
       selectingAll: selection.isSelectingAllText,
       copyAllowed: selection.isCopyAllowed,
-      // The menu shows at anchorA, so it offers what acts there. pdfrx puts
+      // A menu over the selection acts on the selection (see menuPage).
+      // Any other shows at anchorA, so it offers what acts there. pdfrx puts
       // anchorA at the press for a menu a press opens, except on desktop
       // and the web after a word was long-pressed, when it puts it at the
       // selection's end; one it opens by itself goes near the selection.
@@ -919,9 +920,9 @@ class PdfTextMenu extends StatelessWidget {
 
 /// The page a text menu [menuFor] a part of the view acts on: for one over
 /// the selection, the page the selection starts on, [selectionPage], since
-/// pdfrx puts a menu it opens by itself above and left of the selection,
-/// where another page may lie; otherwise the page at its anchor,
-/// [pageAtAnchor].
+/// such a menu acts on the selection wherever it shows (pdfrx puts one it
+/// opens by itself above and left of the selection, where another page may
+/// lie); otherwise the page at its anchor, [pageAtAnchor].
 @visibleForTesting
 int? menuPage({
   required PdfViewerPart menuFor,
