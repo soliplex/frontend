@@ -26,9 +26,11 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   puts a line break between the pages instead of running them together.
   When the copy fails, the diagnostics log says so, and the menu's Copy
   keeps the selection for another try.
-- On touch screens, the PDF text menu that opens by itself over a selection
-  offers Copy and Ask about this even when a scanned page lies just above
-  the selection.
+- The PDF text menu over a selection always offers Copy and Ask about this:
+  before, a selection starting on a scanned page with a stray page number
+  got "This page has no text to select.", and so, on touch screens, did the
+  menu that opens by itself when a scanned page lies just above the
+  selection.
 
 ## [0.121.1+112] - 2026-12-03
 

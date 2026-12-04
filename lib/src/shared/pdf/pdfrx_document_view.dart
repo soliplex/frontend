@@ -585,19 +585,13 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     final status = _status.value;
     final menu = textMenuFor(
       hasSelection: selection.hasSelectedText,
+      overSelection: params.contextMenuFor == PdfViewerPart.selectedText,
       canAskAbout: onAskAbout != null,
       selectingAll: selection.isSelectingAllText,
       copyAllowed: selection.isCopyAllowed,
-      // A menu over the selection acts on the selection (see menuPage).
-      // Any other shows at anchorA, so it offers what acts there. pdfrx puts
-      // anchorA at the press for a menu a press opens, except on desktop
-      // and the web after a word was long-pressed, when it puts it at the
-      // selection's end; one it opens by itself goes near the selection.
-      pressedPage: menuPage(
-        menuFor: params.contextMenuFor,
-        selectionPage: selection.textSelectionPointRange?.start.text.pageNumber,
-        pageAtAnchor: _pageShownAt(params.anchorA),
-      ),
+      // A menu over the selection acts on it wherever it shows; any other
+      // offers what acts at anchorA, where pdfrx puts the press.
+      pressedPage: _pageShownAt(params.anchorA),
       textlessPages: status.textlessPages,
       pageCount: status.pageCount ?? 0,
       paragraphPages: _paragraphPages,
@@ -803,7 +797,9 @@ enum PdfMenuItem { askAbout, copy, selectAll }
 /// none of the [pageCount] pages has text, and on [pressedPage] when it is
 /// one of the [textlessPages], since each item would act only on other
 /// pages' text, out of sight. The note tells how to read [pressedPage] when
-/// it is one of the [paragraphPages]. A document that doesn't
+/// it is one of the [paragraphPages]. A menu [overSelection] is never a
+/// note alone: it acts on the selection, which a page counted textless
+/// can hold (a stray page number on a scan). A document that doesn't
 /// [copyAllowed] has no text to select either, and says so.
 ///
 /// Otherwise: *Ask about this* over a selection when [canAskAbout], *Copy*
@@ -812,6 +808,7 @@ enum PdfMenuItem { askAbout, copy, selectAll }
 @visibleForTesting
 ({String? note, List<PdfMenuItem> items})? textMenuFor({
   required bool hasSelection,
+  required bool overSelection,
   required bool canAskAbout,
   required bool selectingAll,
   required bool copyAllowed,
@@ -821,7 +818,9 @@ enum PdfMenuItem { askAbout, copy, selectAll }
   required Set<int> paragraphPages,
 }) {
   final String? noText;
-  if (pageCount > 0 && textlessPages.length >= pageCount) {
+  if (overSelection) {
+    noText = null;
+  } else if (pageCount > 0 && textlessPages.length >= pageCount) {
     noText = 'There is no text to select.';
   } else if (textlessPages.contains(pressedPage)) {
     noText = 'This page has no text to select.';
@@ -923,21 +922,6 @@ class PdfTextMenu extends StatelessWidget {
     anchor: forward ? PdfPageAnchor.bottom : PdfPageAnchor.top,
   );
 }
-
-/// The page a text menu [menuFor] a part of the view acts on: for one over
-/// the selection, the page the selection starts on, [selectionPage], since
-/// such a menu acts on the selection wherever it shows (pdfrx puts one it
-/// opens by itself above and left of the selection, where another page may
-/// lie); otherwise the page at its anchor, [pageAtAnchor].
-@visibleForTesting
-int? menuPage({
-  required PdfViewerPart menuFor,
-  required int? selectionPage,
-  required int? pageAtAnchor,
-}) =>
-    menuFor == PdfViewerPart.selectedText && selectionPage != null
-        ? selectionPage
-        : pageAtAnchor;
 
 /// The selected text of each page in [pageTexts], with a line break
 /// between pages.

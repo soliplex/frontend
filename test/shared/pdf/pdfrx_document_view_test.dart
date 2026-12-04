@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart'
     show LogicalKeyboardKey, MethodCall, PlatformException, SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:pdfrx/pdfrx.dart' show PdfPageAnchor, PdfViewerPart;
+import 'package:pdfrx/pdfrx.dart' show PdfPageAnchor;
 import 'package:soliplex_frontend/src/shared/pdf/pdfrx_document_view.dart';
 import 'package:soliplex_logging/soliplex_logging.dart';
 
@@ -126,52 +126,6 @@ void main() {
           (page: 5, anchor: end),
         );
       });
-    });
-  });
-
-  group('menuPage', () {
-    test("is the selection's page for a menu over the selection", () {
-      // Such a menu acts on the selection wherever it shows: pdfrx puts one
-      // it opens by itself above and left of the selection, where another
-      // page may lie.
-      expect(
-        menuPage(
-          menuFor: PdfViewerPart.selectedText,
-          selectionPage: 3,
-          pageAtAnchor: 2,
-        ),
-        3,
-      );
-    });
-
-    test('is the page at the anchor for any other menu', () {
-      expect(
-        menuPage(
-          menuFor: PdfViewerPart.nonSelectedText,
-          selectionPage: 3,
-          pageAtAnchor: 2,
-        ),
-        2,
-      );
-      expect(
-        menuPage(
-          menuFor: PdfViewerPart.background,
-          selectionPage: null,
-          pageAtAnchor: null,
-        ),
-        isNull,
-      );
-    });
-
-    test('is the page at the anchor when the selection has no page', () {
-      expect(
-        menuPage(
-          menuFor: PdfViewerPart.selectedText,
-          selectionPage: null,
-          pageAtAnchor: 2,
-        ),
-        2,
-      );
     });
   });
 
@@ -319,6 +273,7 @@ void main() {
   group('textMenuFor', () {
     ({String? note, List<PdfMenuItem> items})? menu({
       bool hasSelection = true,
+      bool overSelection = false,
       bool canAskAbout = true,
       bool selectingAll = false,
       bool copyAllowed = true,
@@ -329,6 +284,7 @@ void main() {
     }) =>
         textMenuFor(
           hasSelection: hasSelection,
+          overSelection: overSelection,
           canAskAbout: canAskAbout,
           selectingAll: selectingAll,
           copyAllowed: copyAllowed,
@@ -395,6 +351,29 @@ void main() {
       expect(
         menu(pressedPage: 2, hasSelection: false),
         isMenu(noTextHere, const []),
+      );
+    });
+
+    test('offers the items over a selection that starts on a textless page',
+        () {
+      // A stray page number on a scanned page counts as no text, yet can be
+      // selected.
+      expect(
+        menu(overSelection: true, pressedPage: 2),
+        isMenu(
+          null,
+          [PdfMenuItem.askAbout, PdfMenuItem.copy, PdfMenuItem.selectAll],
+        ),
+      );
+    });
+
+    test('offers the items over a selection in a document with no text', () {
+      expect(
+        menu(overSelection: true, textlessPages: {1, 2, 3}),
+        isMenu(
+          null,
+          [PdfMenuItem.askAbout, PdfMenuItem.copy, PdfMenuItem.selectAll],
+        ),
       );
     });
 
