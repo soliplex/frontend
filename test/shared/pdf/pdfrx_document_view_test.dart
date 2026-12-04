@@ -44,7 +44,13 @@ void main() {
       required int from,
       bool shift = false,
     }) =>
-        pagingStep(key, shiftPressed: shift, shown: shown, from: from);
+        pagingStep(
+          key,
+          shiftPressed: shift,
+          shown: shown,
+          pageCount: 6,
+          from: from,
+        );
 
     test('Page Down and Space go to the top of the next page shown', () {
       expect(
@@ -78,6 +84,46 @@ void main() {
     test('is null for any other key', () {
       expect(step(LogicalKeyboardKey.arrowDown, from: 2), isNull);
       expect(step(LogicalKeyboardKey.home, from: 4), isNull);
+    });
+
+    group('with every page shown', () {
+      ({int page, PdfPageAnchor anchor})? stepAll(
+        LogicalKeyboardKey key, {
+        required int from,
+        bool shift = false,
+      }) =>
+          pagingStep(
+            key,
+            shiftPressed: shift,
+            shown: null,
+            pageCount: 5,
+            from: from,
+          );
+
+      test('Page Down onto the last page goes to its top', () {
+        expect(
+          stepAll(LogicalKeyboardKey.pageDown, from: 4),
+          (page: 5, anchor: top),
+        );
+      });
+
+      test('Page Up and Shift+Space go to the top of the previous page', () {
+        expect(
+          stepAll(LogicalKeyboardKey.pageUp, from: 5),
+          (page: 4, anchor: top),
+        );
+        expect(
+          stepAll(LogicalKeyboardKey.space, from: 2, shift: true),
+          (page: 1, anchor: top),
+        );
+      });
+
+      test('going on from the last page goes to its end', () {
+        expect(
+          stepAll(LogicalKeyboardKey.pageDown, from: 5),
+          (page: 5, anchor: end),
+        );
+      });
     });
   });
 

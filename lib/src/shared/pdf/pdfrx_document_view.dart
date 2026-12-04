@@ -149,7 +149,7 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
 
   @override
   Future<void> goToPage(int pageNumber) =>
-      _viewer.goToPage(pageNumber: pageNumber);
+      _viewer.goToPage(pageNumber: pageNumber, anchor: PdfPageAnchor.top);
 
   @override
   Future<void> zoomIn() => _viewer.zoomUp();
@@ -195,12 +195,13 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     return mounted;
   }
 
-  /// With pages hidden, steps the paging keys between the pages shown, as
-  /// [pagingStep] says, where pdfrx's own paging would step through hidden
-  /// ones one press at a time while the view stands still. A step starts
-  /// from the page a paging key last went to while the view still moves,
-  /// else from the page being read. Also takes what [takesSelectAll] says.
-  /// Null leaves every other key to pdfrx.
+  /// Steps the paging keys between the pages shown, as [pagingStep] says:
+  /// with pages hidden, pdfrx's own paging would step through them one
+  /// press at a time while the view stands still, and onto the last page
+  /// it lands at that page's end. A step starts from the page a paging key
+  /// last went to while the view still moves, else from the page being
+  /// read. Also takes what [takesSelectAll] says. Null leaves every other
+  /// key to pdfrx.
   bool? _onKey(
     PdfViewerKeyHandlerParams params,
     LogicalKeyboardKey key,
@@ -214,15 +215,15 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     )) {
       return true;
     }
-    final only = _onlyPages;
-    if (only == null || !_viewer.isReady) return null;
+    if (!_viewer.isReady) return null;
     final from = _pagedTo ??
         pageBeingRead(_viewer.layout.pageLayouts, _viewer.visibleRect);
     if (from == null) return null;
     final step = pagingStep(
       key,
       shiftPressed: keyboard.isShiftPressed,
-      shown: only,
+      shown: _onlyPages,
+      pageCount: _viewer.pageCount,
       from: from,
     );
     if (step == null) return null;
@@ -260,7 +261,10 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     _onViewChanged();
     var went = true;
     if (top == null) {
-      await _viewer.goToPage(pageNumber: entry.page);
+      await _viewer.goToPage(
+        pageNumber: entry.page,
+        anchor: PdfPageAnchor.top,
+      );
     } else {
       // XYZ with no left and no zoom keeps both, and puts [top] at the
       // view's top edge, as a reader's outline does.
@@ -498,6 +502,15 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     _onViewChanged();
     if (_reportedReady) return;
     _reportedReady = true;
+    // pdfrx's own opening jump names no edge, which on the last page lands
+    // at its end.
+    unawaited(
+      viewer.goToPage(
+        pageNumber: widget.request.initialPage,
+        anchor: PdfPageAnchor.top,
+        duration: Duration.zero,
+      ),
+    );
     widget.request.onReady(this);
     unawaited(
       findTextlessPages(
@@ -838,11 +851,12 @@ class PdfTextMenu extends StatelessWidget {
   }
 }
 
-/// Where a paging [key] goes from page [from] among the pages [shown], and
-/// which edge of it to put in view: Page Down and Space go to the top of
-/// the next page shown, Page Up and Shift+Space to the top of the previous
-/// one. Past the last page shown it stays on that page and goes to its end;
-/// before the first, to its top. Null for any other key.
+/// Where a paging [key] goes from page [from] among the pages [shown] (null:
+/// all [pageCount]), and which edge of it to put in view: Page Down and
+/// Space go to the top of the next page shown, Page Up and Shift+Space to
+/// the top of the previous one. Past the last page shown it stays on that
+/// page and goes to its end; before the first, to its top. Null for any
+/// other key.
 ///
 /// The edge is always named: pdfrx lands a jump with none on the document's
 /// last page at its end.
@@ -850,7 +864,8 @@ class PdfTextMenu extends StatelessWidget {
 ({int page, PdfPageAnchor anchor})? pagingStep(
   LogicalKeyboardKey key, {
   required bool shiftPressed,
-  required Set<int> shown,
+  required Set<int>? shown,
+  required int pageCount,
   required int from,
 }) {
   final forward = switch (key) {
@@ -860,7 +875,11 @@ class PdfTextMenu extends StatelessWidget {
     _ => null,
   };
   if (forward == null) return null;
-  final next = nextShownPage(shown, from: from, forward: forward);
+  final next = nextShownPage(
+    shown ?? {for (var page = 1; page <= pageCount; page++) page},
+    from: from,
+    forward: forward,
+  );
   if (next != null) return (page: next, anchor: PdfPageAnchor.top);
   return (
     page: from,

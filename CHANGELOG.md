@@ -12,6 +12,8 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 
 - Opening a PDF no longer logs a false "Response body redaction failed"
   error; the diagnostics requests pane shows its body as a byte count.
+- In the PDF viewer, Page Down onto the last page, opening at it and a
+  Contents heading on it show the page's top rather than its end.
 
 ## [0.121.1+112] - 2026-12-03
 
