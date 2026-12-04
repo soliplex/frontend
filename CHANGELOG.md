@@ -11,7 +11,10 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 ### Fixed
 
 - Opening a PDF no longer logs a false "Response body redaction failed"
-  error; the diagnostics requests pane shows its body as a byte count.
+  error; the diagnostics requests pane shows a PDF or
+  `application/octet-stream` response body as a byte count, and a text
+  response in another charset as text, with the bytes it can't read
+  replaced.
 - In the PDF viewer, Page Down onto the last page, opening at it and a
   Contents heading on it show the page's top rather than its end.
 - A PDF page that fits the viewer's width keeps fitting it when the viewer
