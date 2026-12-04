@@ -589,7 +589,11 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
       // anchorA at the press for a menu a press opens, except on desktop
       // and the web after a word was long-pressed, when it puts it at the
       // selection's end; one it opens by itself goes near the selection.
-      pressedPage: _pageShownAt(params.anchorA),
+      pressedPage: menuPage(
+        menuFor: params.contextMenuFor,
+        selectionPage: selection.textSelectionPointRange?.start.text.pageNumber,
+        pageAtAnchor: _pageShownAt(params.anchorA),
+      ),
       textlessPages: status.textlessPages,
       pageCount: status.pageCount ?? 0,
       paragraphPages: _paragraphPages,
@@ -912,6 +916,21 @@ class PdfTextMenu extends StatelessWidget {
     anchor: forward ? PdfPageAnchor.bottom : PdfPageAnchor.top,
   );
 }
+
+/// The page a text menu [menuFor] a part of the view acts on: for one over
+/// the selection, the page the selection starts on, [selectionPage], since
+/// pdfrx puts a menu it opens by itself above and left of the selection,
+/// where another page may lie; otherwise the page at its anchor,
+/// [pageAtAnchor].
+@visibleForTesting
+int? menuPage({
+  required PdfViewerPart menuFor,
+  required int? selectionPage,
+  required int? pageAtAnchor,
+}) =>
+    menuFor == PdfViewerPart.selectedText && selectionPage != null
+        ? selectionPage
+        : pageAtAnchor;
 
 /// The selected text of each page in [pageTexts], with a line break
 /// between pages.

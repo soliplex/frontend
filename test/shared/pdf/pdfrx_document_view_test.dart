@@ -2,7 +2,7 @@ import 'package:flutter/cupertino.dart' show CupertinoButton;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:pdfrx/pdfrx.dart' show PdfPageAnchor;
+import 'package:pdfrx/pdfrx.dart' show PdfPageAnchor, PdfViewerPart;
 import 'package:soliplex_frontend/src/shared/pdf/pdfrx_document_view.dart';
 
 void main() {
@@ -124,6 +124,51 @@ void main() {
           (page: 5, anchor: end),
         );
       });
+    });
+  });
+
+  group('menuPage', () {
+    test("is the selection's page for a menu over the selection", () {
+      // pdfrx puts a menu it opens by itself above and left of the
+      // selection, where another page may lie.
+      expect(
+        menuPage(
+          menuFor: PdfViewerPart.selectedText,
+          selectionPage: 3,
+          pageAtAnchor: 2,
+        ),
+        3,
+      );
+    });
+
+    test('is the page at the anchor for any other menu', () {
+      expect(
+        menuPage(
+          menuFor: PdfViewerPart.nonSelectedText,
+          selectionPage: 3,
+          pageAtAnchor: 2,
+        ),
+        2,
+      );
+      expect(
+        menuPage(
+          menuFor: PdfViewerPart.background,
+          selectionPage: null,
+          pageAtAnchor: null,
+        ),
+        isNull,
+      );
+    });
+
+    test('is the page at the anchor when the selection has no page', () {
+      expect(
+        menuPage(
+          menuFor: PdfViewerPart.selectedText,
+          selectionPage: null,
+          pageAtAnchor: 2,
+        ),
+        2,
+      );
     });
   });
 
