@@ -397,14 +397,15 @@ class ObservableHttpClient implements SoliplexHttpClient {
   dynamic _redactResponseBodyInner(HttpResponse response, Uri uri) {
     final contentType = response.headers['content-type'] ?? '';
 
-    // Binary payloads (images, downloads) are not text — decoding them as
-    // UTF-8 would throw and be reported as a spurious redaction failure. Emit
-    // a size marker instead, which also keeps binary content out of logs.
+    // Binary payloads (media, PDFs, downloads) are not text: emit a size
+    // marker instead, which also keeps binary content out of logs.
     if (_isBinaryContentType(contentType)) {
       return '<binary body: ${response.bodyBytes.length} bytes>';
     }
 
-    return _redactTextBody(response.body, contentType, uri);
+    // A text body in another charset (an ISO-8859-1 error page) decodes
+    // with replacement characters, as on the request and stream sides.
+    return _redactTextBody(response.bodyLenient, contentType, uri);
   }
 
   dynamic _redactTextBody(String text, String contentType, Uri uri) {
@@ -449,20 +450,22 @@ class ObservableHttpClient implements SoliplexHttpClient {
     }
   }
 
-  /// Whether [contentType] denotes a binary media payload whose body should
+  /// Whether [contentType] denotes a binary payload whose body should
   /// not be decoded as text for observation/redaction.
   ///
-  /// Deliberately limited to `image`/`audio`/`video`. Ambiguous types like
-  /// `application/octet-stream` are left to the text path so sensitive
-  /// string content (e.g. form fields) is still redacted. `image/svg+xml` is
-  /// excluded too — SVG is XML text that can carry sensitive data, so it must
-  /// go through the text redactor rather than a size marker.
+  /// `image`/`audio`/`video`, `application/pdf` and
+  /// `application/octet-stream`; the request side marks an octet-stream
+  /// upload the same way. `image/svg+xml` is excluded — SVG is XML text that
+  /// can carry sensitive data, so it must go through the text redactor
+  /// rather than a size marker.
   static bool _isBinaryContentType(String contentType) {
     final ct = contentType.toLowerCase();
     if (ct.startsWith('image/svg')) return false;
     return ct.startsWith('image/') ||
         ct.startsWith('audio/') ||
-        ct.startsWith('video/');
+        ct.startsWith('video/') ||
+        ct.startsWith('application/pdf') ||
+        ct.startsWith('application/octet-stream');
   }
 
   /// Safely notifies all observers. Observer exceptions are caught and

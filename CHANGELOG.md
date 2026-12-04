@@ -6,6 +6,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 `dart run tool/bump_version.dart`.
 
+## [Unreleased]
+
+### Fixed
+
+- Opening a PDF no longer logs a false "Response body redaction failed"
+  error; the diagnostics requests pane shows a PDF or
+  `application/octet-stream` response body as a byte count, and a text
+  response in another charset as text, with the bytes it can't read
+  replaced.
+- In the PDF viewer, Page Down onto the last page, opening at it and a
+  Contents heading on it show the page's top rather than its end.
+- A PDF page that fits the viewer's width keeps fitting it when the viewer
+  narrows or widens, as when Contents opens and closes, rather than being
+  clipped; a zoom the reader chose is kept.
+- The PDF viewer's "Scanned pages" hint shows only when a scanned page has
+  a paragraph to tap; when none has, the diagnostics log says so.
+- Copying PDF text across a page boundary, from the menu or with Cmd/Ctrl+C,
+  puts a line break between the pages instead of running them together.
+  When the copy fails, the diagnostics log says so, and the menu's Copy
+  keeps the selection for another try.
+- The PDF text menu over a selection keeps Copy and Ask about this when the
+  selection starts on a scanned page with a stray page number, and, on
+  touch screens, when the menu opens by itself with a scanned page just
+  above the selection; both showed only "This page has no text to select."
+
 ## [0.121.1+112] - 2026-12-03
 
 ### Added

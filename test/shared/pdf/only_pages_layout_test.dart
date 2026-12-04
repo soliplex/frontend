@@ -76,6 +76,86 @@ void main() {
     expect(const OnlyPagesLayout({1, 3}), isNot(const OnlyPagesLayout({1})));
   });
 
+  group('zoomKeepingWidthFit', () {
+    // Width fits for one document in a view 900 and 620 px wide.
+    const wide = 900 / 612;
+    const narrow = 620 / 612;
+
+    test('fits a narrower width when the page fit the width before', () {
+      expect(
+        zoomKeepingWidthFit(
+          currentZoom: wide,
+          oldWidthFit: wide,
+          newWidthFit: narrow,
+        ),
+        narrow,
+      );
+    });
+
+    test('fits a wider width when the page fit the width before', () {
+      expect(
+        zoomKeepingWidthFit(
+          currentZoom: narrow,
+          oldWidthFit: narrow,
+          newWidthFit: wide,
+        ),
+        wide,
+      );
+    });
+
+    test('narrowing and widening again returns to the starting zoom', () {
+      final narrowed = zoomKeepingWidthFit(
+        currentZoom: wide,
+        oldWidthFit: wide,
+        newWidthFit: narrow,
+      )!;
+      // The view reports its zoom back off its matrix, a rounding error
+      // away from the zoom it was given.
+      final reported = narrowed * (1 + 1e-9);
+      expect(
+        zoomKeepingWidthFit(
+          currentZoom: reported,
+          oldWidthFit: narrow,
+          newWidthFit: wide,
+        ),
+        wide,
+      );
+    });
+
+    test('leaves the zoom alone when only the height changed', () {
+      expect(
+        zoomKeepingWidthFit(
+          currentZoom: wide,
+          oldWidthFit: wide,
+          newWidthFit: wide,
+        ),
+        isNull,
+      );
+    });
+
+    test('leaves a zoom above the width fit alone', () {
+      expect(
+        zoomKeepingWidthFit(
+          currentZoom: wide * 1.5,
+          oldWidthFit: wide,
+          newWidthFit: narrow,
+        ),
+        isNull,
+      );
+    });
+
+    test('leaves a zoom below the width fit alone, as fit whole page is', () {
+      expect(
+        zoomKeepingWidthFit(
+          currentZoom: wide * 0.6,
+          oldWidthFit: wide,
+          newWidthFit: narrow,
+        ),
+        isNull,
+      );
+    });
+  });
+
   group('placeAfter', () {
     const fraction = Offset(0.25, 0.5);
 

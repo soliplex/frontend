@@ -1,9 +1,11 @@
 import 'package:flutter/cupertino.dart' show CupertinoButton;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter/services.dart'
+    show LogicalKeyboardKey, MethodCall, PlatformException, SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pdfrx/pdfrx.dart' show PdfPageAnchor;
 import 'package:soliplex_frontend/src/shared/pdf/pdfrx_document_view.dart';
+import 'package:soliplex_logging/soliplex_logging.dart';
 
 void main() {
   group('nextMatchIndex', () {
@@ -44,7 +46,13 @@ void main() {
       required int from,
       bool shift = false,
     }) =>
-        pagingStep(key, shiftPressed: shift, shown: shown, from: from);
+        pagingStep(
+          key,
+          shiftPressed: shift,
+          shown: shown,
+          pageCount: 6,
+          from: from,
+        );
 
     test('Page Down and Space go to the top of the next page shown', () {
       expect(
@@ -78,6 +86,141 @@ void main() {
     test('is null for any other key', () {
       expect(step(LogicalKeyboardKey.arrowDown, from: 2), isNull);
       expect(step(LogicalKeyboardKey.home, from: 4), isNull);
+    });
+
+    group('with every page shown', () {
+      ({int page, PdfPageAnchor anchor})? stepAll(
+        LogicalKeyboardKey key, {
+        required int from,
+        bool shift = false,
+      }) =>
+          pagingStep(
+            key,
+            shiftPressed: shift,
+            shown: null,
+            pageCount: 5,
+            from: from,
+          );
+
+      test('Page Down onto the last page goes to its top', () {
+        expect(
+          stepAll(LogicalKeyboardKey.pageDown, from: 4),
+          (page: 5, anchor: top),
+        );
+      });
+
+      test('Page Up and Shift+Space go to the top of the previous page', () {
+        expect(
+          stepAll(LogicalKeyboardKey.pageUp, from: 5),
+          (page: 4, anchor: top),
+        );
+        expect(
+          stepAll(LogicalKeyboardKey.space, from: 2, shift: true),
+          (page: 1, anchor: top),
+        );
+      });
+
+      test('going on from the last page goes to its end', () {
+        expect(
+          stepAll(LogicalKeyboardKey.pageDown, from: 5),
+          (page: 5, anchor: end),
+        );
+      });
+    });
+  });
+
+  group('joinPageTexts', () {
+    test('puts a line break between pages', () {
+      expect(
+        joinPageTexts(['Nothing was found on site.', '3', 'Hollins Lane']),
+        'Nothing was found on site.\n3\nHollins Lane',
+      );
+    });
+
+    test('is the text of a single page as it is', () {
+      expect(joinPageTexts(['one\ntwo']), 'one\ntwo');
+    });
+  });
+
+  group('copyPageTexts', () {
+    const source = 'report.pdf';
+    const pages = ['Nothing was found on site.', 'Hollins Lane'];
+    late MemorySink sink;
+    late List<MethodCall> clipboardCalls;
+
+    /// Answers the clipboard's platform calls with [answer].
+    void clipboardAnswers(
+      WidgetTester tester,
+      Future<Object?> Function(MethodCall call) answer,
+    ) {
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) {
+        clipboardCalls.add(call);
+        return answer(call);
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+    }
+
+    setUp(() {
+      clipboardCalls = [];
+      sink = MemorySink();
+      LogManager.instance.addSink(sink);
+    });
+
+    tearDown(LogManager.instance.reset);
+
+    testWidgets('puts the joined pages on the clipboard', (tester) async {
+      clipboardAnswers(tester, (_) async => null);
+
+      final copied = await copyPageTexts(() async => pages, source: source);
+
+      expect(copied, isTrue);
+      expect(clipboardCalls.single.method, 'Clipboard.setData');
+      expect(
+        clipboardCalls.single.arguments,
+        {'text': joinPageTexts(pages)},
+      );
+      expect(sink.records, isEmpty);
+    });
+
+    testWidgets('logs a failed write without the selected text',
+        (tester) async {
+      clipboardAnswers(
+        tester,
+        (_) async => throw PlatformException(code: 'copy_fail'),
+      );
+
+      final copied = await copyPageTexts(() async => pages, source: source);
+
+      expect(copied, isFalse);
+      final record = sink.records.single;
+      expect(record.level, LogLevel.warning);
+      expect(record.error, isNull);
+      expect(record.stackTrace, isNotNull);
+      expect(record.attributes, {
+        'source': source,
+        'pages': 2,
+        'failure': 'PlatformException',
+      });
+      expect(record.message, isNot(contains('Hollins')));
+    });
+
+    testWidgets('logs a failed read of the selection', (tester) async {
+      clipboardAnswers(tester, (_) async => null);
+
+      final copied = await copyPageTexts(
+        () async => throw StateError('selection'),
+        source: source,
+      );
+
+      expect(copied, isFalse);
+      expect(clipboardCalls, isEmpty);
+      expect(sink.records.single.attributes, {
+        'source': source,
+        'failure': 'StateError',
+      });
     });
   });
 
@@ -130,6 +273,7 @@ void main() {
   group('textMenuFor', () {
     ({String? note, List<PdfMenuItem> items})? menu({
       bool hasSelection = true,
+      bool overSelection = false,
       bool canAskAbout = true,
       bool selectingAll = false,
       bool copyAllowed = true,
@@ -140,6 +284,7 @@ void main() {
     }) =>
         textMenuFor(
           hasSelection: hasSelection,
+          overSelection: overSelection,
           canAskAbout: canAskAbout,
           selectingAll: selectingAll,
           copyAllowed: copyAllowed,
@@ -206,6 +351,29 @@ void main() {
       expect(
         menu(pressedPage: 2, hasSelection: false),
         isMenu(noTextHere, const []),
+      );
+    });
+
+    test('offers the items over a selection that starts on a textless page',
+        () {
+      // A stray page number on a scanned page counts as no text, yet can be
+      // selected.
+      expect(
+        menu(overSelection: true, pressedPage: 2),
+        isMenu(
+          null,
+          [PdfMenuItem.askAbout, PdfMenuItem.copy, PdfMenuItem.selectAll],
+        ),
+      );
+    });
+
+    test('offers the items over a selection in a document with no text', () {
+      expect(
+        menu(overSelection: true, textlessPages: {1, 2, 3}),
+        isMenu(
+          null,
+          [PdfMenuItem.askAbout, PdfMenuItem.copy, PdfMenuItem.selectAll],
+        ),
       );
     });
 
