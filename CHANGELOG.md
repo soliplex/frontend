@@ -24,6 +24,8 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   a paragraph to tap; when none has, the diagnostics log says so.
 - Copying PDF text across a page boundary, from the menu or with Cmd/Ctrl+C,
   puts a line break between the pages instead of running them together.
+  When the copy fails, the diagnostics log says so, and the menu's Copy
+  keeps the selection for another try.
 - On touch screens, the PDF text menu that opens by itself over a selection
   offers Copy and Ask about this even when a scanned page lies just above
   the selection.

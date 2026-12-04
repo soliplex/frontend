@@ -8,6 +8,7 @@ import 'package:flutter/services.dart'
 import 'package:pdfrx/pdfrx.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:soliplex_design/soliplex_design.dart';
+import 'package:soliplex_logging/soliplex_logging.dart';
 
 import '../browser_menu.dart'
     if (dart.library.js_interop) '../browser_menu_web.dart';
@@ -19,6 +20,8 @@ import 'pdf_document_view.dart';
 import 'pdf_runtime.dart' if (dart.library.js_interop) 'pdf_runtime_web.dart';
 import 'pdf_toc.dart';
 import 'textless_pages.dart';
+
+final _logger = LogManager.instance.getLogger('soliplex_frontend.pdf_viewer');
 
 /// The [PdfDocumentViewFactory] the app uses: pdfrx over PDFium.
 ///
@@ -281,17 +284,17 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     _onViewChanged();
   }
 
-  /// Copies the selected text with its pages joined by [joinPageTexts]:
-  /// pdfrx's own copy runs the last word of one page into the first of the
-  /// next.
-  Future<void> _copySelection() async {
+  /// Copies the selected text as [copyPageTexts] does: pdfrx's own copy
+  /// runs the last word of one page into the first of the next. Whether it
+  /// was copied.
+  Future<bool> _copySelection() async {
     final selection = _viewer.textSelectionDelegate;
-    if (!selection.hasSelectedText || !selection.isCopyAllowed) return;
-    final ranges = await selection.getSelectedTextRanges();
-    await Clipboard.setData(
-      ClipboardData(
-        text: joinPageTexts([for (final range in ranges) range.text]),
-      ),
+    if (!selection.hasSelectedText || !selection.isCopyAllowed) return false;
+    return copyPageTexts(
+      () async => [
+        for (final range in await selection.getSelectedTextRanges()) range.text,
+      ],
+      source: widget.request.sourceName,
     );
   }
 
@@ -619,9 +622,12 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
                   },
                 ),
               PdfMenuItem.copy => ContextMenuButtonItem(
+                  // A failed copy keeps the selection, and the menu, for
+                  // another try.
                   onPressed: () async {
-                    await _copySelection();
-                    await selection.clearTextSelection();
+                    if (await _copySelection()) {
+                      await selection.clearTextSelection();
+                    }
                   },
                   type: ContextMenuButtonType.copy,
                 ),
@@ -937,6 +943,35 @@ int? menuPage({
 /// between pages.
 @visibleForTesting
 String joinPageTexts(List<String> pageTexts) => pageTexts.join('\n');
+
+/// Puts the texts [readPages] gives on the clipboard, joined by
+/// [joinPageTexts]; whether it did. A failure is logged with [source] and
+/// the page count, never the text. On the web the browser can refuse the
+/// write.
+@visibleForTesting
+Future<bool> copyPageTexts(
+  Future<List<String>> Function() readPages, {
+  required String source,
+}) async {
+  int? pageCount;
+  try {
+    final pages = await readPages();
+    pageCount = pages.length;
+    await Clipboard.setData(ClipboardData(text: joinPageTexts(pages)));
+    return true;
+  } on Object catch (error, stackTrace) {
+    _logger.warning(
+      'Copying the PDF selection failed',
+      stackTrace: stackTrace,
+      attributes: {
+        'source': source,
+        if (pageCount != null) 'pages': pageCount,
+        'failure': describeFailure(error),
+      },
+    );
+    return false;
+  }
+}
 
 /// Whether the view takes [key] from pdfrx as a select-all it must not
 /// make: Cmd/Ctrl+A where the document forbids copying. pdfrx selects all
