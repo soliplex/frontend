@@ -12,6 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:soliplex_a2ui/soliplex_a2ui.dart';
 import 'package:soliplex_agent/soliplex_agent.dart';
 import 'package:soliplex_client/soliplex_client.dart' show appendUserMessage;
 import 'package:soliplex_frontend/src/modules/room/ui/context_gauge.dart';
@@ -50,6 +51,7 @@ import 'package:soliplex_frontend/src/modules/room/ui/file_preview/file_preview_
 import 'package:soliplex_frontend/src/modules/auth/auth_tokens.dart';
 import 'package:soliplex_frontend/src/modules/auth/server_entry.dart';
 
+import '../../../helpers/a2ui_fixtures.dart';
 import '../../../helpers/fake_platform_file.dart';
 import '../../../helpers/fakes.dart';
 import '../../../helpers/file_name_finder.dart';
@@ -5841,17 +5843,10 @@ void main() {
       expect(composer.focusNode!.hasFocus, isFalse);
     });
 
-    testChord('another focused text field keeps its typing and its paste',
-        (tester) async {
-      // An A2UI form draws its own text fields inside the room. Typing there
-      // must stay there, not jump to the composer on the first keystroke.
-      mockClipboardText('from the clipboard');
-      final composer = await pumpRoom(tester);
-      final field = FocusNode();
-      addTearDown(field.dispose);
-      final entry = OverlayEntry(
-        builder: (_) => Material(child: TextField(focusNode: field)),
-      );
+    /// Draws [child] over the room, where a focused widget in it is outside
+    /// the composer.
+    Future<void> showOverRoom(WidgetTester tester, Widget child) async {
+      final entry = OverlayEntry(builder: (_) => Material(child: child));
       addTearDown(() => entry
         ..remove()
         ..dispose());
@@ -5859,7 +5854,31 @@ void main() {
             entry,
           );
       await tester.pump();
-      field.requestFocus();
+    }
+
+    /// Draws the name form as an A2UI surface over the room.
+    Future<void> showNameForm(WidgetTester tester) async {
+      final store = A2uiSurfaceStore();
+      addTearDown(store.dispose);
+      store.apply('a2ui-surface-call_1', nameFormContent());
+      await showOverRoom(
+        tester,
+        A2uiSurfaceView(store: store, messageId: 'a2ui-surface-call_1'),
+      );
+    }
+
+    testChord('an A2UI text field keeps its typing and its paste',
+        (tester) async {
+      // Typing in a form the agent drew must stay there, not jump to the
+      // composer on the first keystroke.
+      mockClipboardText('from the clipboard');
+      final composer = await pumpRoom(tester);
+      await showNameForm(tester);
+      final field = find.descendant(
+        of: find.byType(A2uiSurfaceView),
+        matching: find.byType(EditableText),
+      );
+      await tester.tap(field);
       await tester.pump();
 
       await tester.sendKeyDownEvent(LogicalKeyboardKey.keyA);
@@ -5867,9 +5886,47 @@ void main() {
       await pressChord(tester, LogicalKeyboardKey.keyV);
       await tester.pumpAndSettle();
 
-      expect(field.hasFocus, isTrue);
+      expect(
+        tester.widget<EditableText>(field).focusNode.hasFocus,
+        isTrue,
+      );
       expect(composer.focusNode!.hasFocus, isFalse);
       expect(composer.controller!.text, isEmpty);
+    });
+
+    testChord('a focused A2UI button keeps the arrow keys', (tester) async {
+      // Arrows move between a surface's controls, so they belong to it.
+      final composer = await pumpRoom(tester);
+      await showNameForm(tester);
+      final button = Focus.of(tester.element(find.text('Submit')));
+      button.requestFocus();
+      await tester.pump();
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+
+      expect(composer.focusNode!.hasFocus, isFalse);
+    });
+
+    testChord('selected answer text leaves typing and paste to the composer',
+        (tester) async {
+      // Read-only text takes focus to be selected and copied, but nothing
+      // typed or pasted can land in it.
+      mockClipboardText('from the clipboard');
+      final composer = await pumpRoom(tester);
+      final answer = FocusNode();
+      addTearDown(answer.dispose);
+      await showOverRoom(
+        tester,
+        SelectableText('An answer', focusNode: answer),
+      );
+      answer.requestFocus();
+      await tester.pump();
+
+      await pressChord(tester, LogicalKeyboardKey.keyV);
+
+      expect(composer.controller!.text, 'from the clipboard');
     });
 
     testChord('a drawer dragged shut lets the chord through again',

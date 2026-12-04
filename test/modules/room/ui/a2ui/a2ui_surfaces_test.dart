@@ -13,61 +13,10 @@ import 'package:soliplex_frontend/src/modules/room/ui/a2ui/a2ui_scope.dart';
 import 'package:soliplex_frontend/src/modules/room/ui/a2ui/a2ui_surface_slot.dart';
 import 'package:soliplex_frontend/src/modules/room/ui/text_message_tile.dart';
 
+import '../../../../helpers/a2ui_fixtures.dart';
 import '../../../../helpers/test_logger.dart';
 
 const _surfaceId = 'a2ui-surface-call_1';
-
-/// The backend's `a2ui_name_form`: a name field and a Submit button that
-/// sends it back as `context.name`.
-Map<String, dynamic> _nameForm({String prompt = 'What should I call you?'}) {
-  Map<String, dynamic> op(String kind, Map<String, dynamic> body) => {
-        'version': '1.0',
-        kind: {'surfaceId': 'name_form_call_1', ...body},
-      };
-  return {
-    'a2ui_operations': [
-      op('createSurface', {
-        'catalogId':
-            'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
-      }),
-      op('updateComponents', {
-        'components': [
-          {'id': 'root', 'component': 'Card', 'child': 'form'},
-          {
-            'id': 'form',
-            'component': 'Column',
-            'children': ['prompt', 'field', 'submit'],
-          },
-          {'id': 'prompt', 'component': 'Text', 'text': prompt},
-          {
-            'id': 'field',
-            'component': 'TextField',
-            'label': 'Name',
-            'value': {'@path': '/name'},
-          },
-          {
-            'id': 'submit',
-            'component': 'Button',
-            'child': 'submit_label',
-            'action': {
-              'event': {
-                'name': 'submit_name',
-                'context': {
-                  'name': {'@path': '/name'},
-                },
-              },
-            },
-          },
-          {'id': 'submit_label', 'component': 'Text', 'text': 'Submit'},
-        ],
-      }),
-      op('updateDataModel', {
-        'path': '/',
-        'value': {'name': ''},
-      }),
-    ],
-  };
-}
 
 /// A band that called `generate_a2ui` and showed [content] as its surface.
 ExecutionTracker _bandShowing(Map<String, dynamic> content) {
@@ -129,7 +78,7 @@ void main() {
 
   group('A2uiSurfaceSlot', () {
     testWidgets("draws the band's surface under a scope", (tester) async {
-      final band = _bandShowing(_nameForm());
+      final band = _bandShowing(nameFormContent());
       addTearDown(band.dispose);
 
       await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
@@ -139,7 +88,7 @@ void main() {
     });
 
     testWidgets('draws nothing outside a scope', (tester) async {
-      final band = _bandShowing(_nameForm());
+      final band = _bandShowing(nameFormContent());
       addTearDown(band.dispose);
 
       await tester.pumpWidget(_wrap(A2uiSurfaceSlot(tracker: band)));
@@ -149,7 +98,7 @@ void main() {
     });
 
     testWidgets("reports a submit with what the user typed", (tester) async {
-      final band = _bandShowing(_nameForm());
+      final band = _bandShowing(nameFormContent());
       addTearDown(band.dispose);
       await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
       await tester.pump();
@@ -165,7 +114,7 @@ void main() {
     });
 
     testWidgets('takes no action while the thread is running', (tester) async {
-      final band = _bandShowing(_nameForm());
+      final band = _bandShowing(nameFormContent());
       addTearDown(band.dispose);
       enabled.value = false;
       await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
@@ -181,7 +130,7 @@ void main() {
     testWidgets('keeps what the user typed when the reply commits', (
       tester,
     ) async {
-      final band = _bandShowing(_nameForm());
+      final band = _bandShowing(nameFormContent());
       addTearDown(band.dispose);
       await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
       await tester.pump();
@@ -206,7 +155,7 @@ void main() {
           ActivitySnapshot(
             messageId: _surfaceId,
             activityType: a2uiSurfaceActivityType,
-            content: _nameForm(),
+            content: nameFormContent(),
           ),
         );
       addTearDown(band.dispose);
@@ -214,7 +163,7 @@ void main() {
         ActivityRecord(
           messageId: _surfaceId,
           activityType: a2uiSurfaceActivityType,
-          content: _nameForm(),
+          content: nameFormContent(),
           timestamp: 0,
         ),
       ];
@@ -225,7 +174,7 @@ void main() {
         ActivityRecord(
           messageId: _surfaceId,
           activityType: a2uiSurfaceActivityType,
-          content: _nameForm(prompt: 'Your name, please?'),
+          content: nameFormContent(prompt: 'Your name, please?'),
           timestamp: 1,
         ),
       ];
@@ -241,8 +190,9 @@ void main() {
       // A history load can replace a reply's band with a replayed one under
       // the same message key, so the tile keeps its slot and hands it the new
       // band.
-      final shown = _bandShowing(_nameForm());
-      final replayed = _bandShowing(_nameForm(prompt: 'Your name, please?'));
+      final shown = _bandShowing(nameFormContent());
+      final replayed =
+          _bandShowing(nameFormContent(prompt: 'Your name, please?'));
       addTearDown(shown.dispose);
       addTearDown(replayed.dispose);
       await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: shown)));

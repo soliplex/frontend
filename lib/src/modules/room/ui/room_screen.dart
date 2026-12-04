@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+import 'package:soliplex_a2ui/soliplex_a2ui.dart' show A2uiSurfaceView;
 import 'package:soliplex_agent/soliplex_agent.dart'
     show AgentSessionState, ContextLevel, ContextUsage, ThreadInfo, ThreadKey;
 import 'package:soliplex_client/soliplex_client.dart'
@@ -1459,7 +1460,7 @@ class _RoomScreenState extends State<RoomScreen> {
       return false;
     }
     if (_pdfPaneFocus.hasFocus) return false;
-    if (_otherTextFieldHasFocus) return false;
+    if (_a2uiSurfaceHasFocus) return false;
     if (!_roomIsFrontmost) return false;
     if (isPasteChord()) {
       // Abstain rather than claim a chord the composer won't act on, so
@@ -1540,16 +1541,16 @@ class _RoomScreenState extends State<RoomScreen> {
   /// [SoliplexBreakpoints.tablet] never reports the close, and a drag that closes
   /// the drawer outright settles it without one either. Asking whether the
   /// drawer's subtree is mounted sidesteps both.
-  /// Whether the keyboard is in a text field other than the composer, such
-  /// as one on an A2UI form: its keystrokes and paste are its own.
-  static bool get _otherTextFieldHasFocus =>
-      FocusManager.instance.primaryFocus?.context
-          ?.findAncestorStateOfType<EditableTextState>() !=
-      null;
-
   bool get _roomIsFrontmost =>
       ModalRoute.of(context)?.isCurrent == true &&
       _drawerKey.currentContext == null;
+
+  /// Whether the keyboard is on a control of an A2UI surface: its keystrokes
+  /// and paste are the surface's own.
+  static bool get _a2uiSurfaceHasFocus =>
+      FocusManager.instance.primaryFocus?.context
+          ?.findAncestorWidgetOfExactType<A2uiSurfaceView>() !=
+      null;
 
   /// Pastes the clipboard's text into the composer, unless a later chord
   /// identified by something other than [chord] has taken the paste over.
