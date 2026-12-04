@@ -1760,6 +1760,15 @@ void main() {
 
         expect(logged(), isEmpty);
       });
+
+      testWidgets('is not logged when every page has text', (tester) async {
+        await open(tester, load: () async => const [onPageTwo]);
+
+        views.document.report(checked.copyWith(textlessPages: {}));
+        await tester.pump();
+
+        expect(logged(), isEmpty);
+      });
     });
 
     testWidgets('waits for a page without text of its own', (tester) async {

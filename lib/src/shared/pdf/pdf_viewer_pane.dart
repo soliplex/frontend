@@ -812,7 +812,7 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
             onOpenExternally: _canOpenExternally ? _openExternally : null,
             onClose: widget.onClose,
           ),
-          if ((document, _blocks) case (final document?, final blocks?))
+          if (_blocks case final blocks? when document != null)
             Watch((context) {
               final textless = document.status.value.textlessPages;
               return _anyOnPages(blocks, textless)
