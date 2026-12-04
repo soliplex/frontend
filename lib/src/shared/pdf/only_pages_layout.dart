@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show immutable, setEquals;
 import 'package:flutter/widgets.dart' show EdgeInsets, Offset, Rect, Size;
 import 'package:pdfrx/pdfrx.dart';
@@ -95,6 +97,13 @@ class PdfPlaceAfterRelayout {
 /// by its zero height and sends the view out of the document. Instead the
 /// view goes to [place]'s pending place, at the zoom it was at, raised to
 /// the new minimum if below it.
+///
+/// When the view alone changes size, a page that fit the view's width fits
+/// the new width, as [zoomKeepingWidthFit] says; the default would keep its
+/// size, clipping it in a narrower view. Any other zoom is the default's.
+/// The width fit is pdfrx's cover scale, the zoom it opens at: the larger
+/// of the width and height fits, the width's for any document taller, for
+/// its width, than the view.
 @immutable
 class KeepPlaceSizeDelegateProvider extends PdfViewerSizeDelegateProvider {
   const KeepPlaceSizeDelegateProvider(this.place);
@@ -201,9 +210,25 @@ class _KeepPlaceSizeDelegate implements PdfViewerSizeDelegate {
     required bool isLayoutChanged,
     required bool isViewSizeChanged,
   }) {
+    final controller = _controller;
+    if (isViewSizeChanged && !isLayoutChanged && controller != null) {
+      final widthFit = zoomKeepingWidthFit(
+        currentZoom: currentZoom,
+        oldWidthFit: oldState.coverScale,
+        newWidthFit: newState.coverScale,
+      );
+      if (widthFit != null) {
+        unawaited(
+          controller.goToPosition(
+            documentOffset: oldVisibleRect.topLeft,
+            zoom: widthFit,
+          ),
+        );
+        return;
+      }
+    }
     final place = _place.pending;
     final layout = newState.layout;
-    final controller = _controller;
     if (place == null ||
         !isLayoutChanged ||
         isViewSizeChanged ||
@@ -226,14 +251,34 @@ class _KeepPlaceSizeDelegate implements PdfViewerSizeDelegate {
     final rect = layout.pageLayouts[place.page - 1];
     final zoom =
         currentZoom < newState.minScale ? newState.minScale : currentZoom;
-    controller.goToPosition(
-      documentOffset: Offset(
-        rect.left + place.fraction.dx * rect.width,
-        rect.top + place.fraction.dy * rect.height,
+    unawaited(
+      controller.goToPosition(
+        documentOffset: Offset(
+          rect.left + place.fraction.dx * rect.width,
+          rect.top + place.fraction.dy * rect.height,
+        ),
+        zoom: zoom,
       ),
-      zoom: zoom,
     );
   }
+}
+
+/// The zoom that fits the view's new width, [newWidthFit], when
+/// [currentZoom] fit the old one, [oldWidthFit]; null for any other zoom,
+/// which the view keeps, and when the width fit is unchanged, which needs
+/// no zoom. pdfrx doesn't say whether the reader chose a zoom,
+/// so fitting the width stands for not having chosen one; the two differ
+/// only at exactly the width fit. The zoom the view reports is read back
+/// off its matrix, so it fits within a rounding error.
+double? zoomKeepingWidthFit({
+  required double currentZoom,
+  required double oldWidthFit,
+  required double newWidthFit,
+}) {
+  const tolerance = 1e-6;
+  final fitsWidth =
+      (currentZoom - oldWidthFit).abs() <= oldWidthFit * tolerance;
+  return fitsWidth && newWidthFit != oldWidthFit ? newWidthFit : null;
 }
 
 /// The page that shows where [page], 1-based, lies in [pageLayouts]: the

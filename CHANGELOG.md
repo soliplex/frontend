@@ -14,6 +14,9 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   error; the diagnostics requests pane shows its body as a byte count.
 - In the PDF viewer, Page Down onto the last page, opening at it and a
   Contents heading on it show the page's top rather than its end.
+- A PDF page that fits the viewer's width keeps fitting it when the viewer
+  narrows or widens, as when Contents opens and closes, rather than being
+  clipped; a zoom the reader chose is kept.
 
 ## [0.121.1+112] - 2026-12-03
 
