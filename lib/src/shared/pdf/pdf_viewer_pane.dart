@@ -192,6 +192,10 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
   /// still does.
   var _blocksFailed = false;
 
+  /// Set once [_logScansWithoutParagraphs] has logged, so a status change
+  /// doesn't log it again.
+  var _loggedScansWithoutParagraphs = false;
+
   /// Stops watching the open document's status.
   void Function()? _stopWatching;
 
@@ -237,6 +241,7 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
       _blocks = null;
       _fetchingBlocks = null;
       _blocksFailed = false;
+      _loggedScansWithoutParagraphs = false;
       _toc = null;
       _contentsOpen = false;
       unawaited(_load());
@@ -363,6 +368,31 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
     );
   }
 
+  /// Logs, once every page is checked for text of its own, that none of the
+  /// indexed text lies on the pages without it: there is no paragraph to
+  /// tap there, so their scanned text can't be read.
+  void _logScansWithoutParagraphs() {
+    final blocks = _blocks;
+    final status = _document?.status.value;
+    if (_loggedScansWithoutParagraphs ||
+        blocks == null ||
+        status == null ||
+        !status.checkedEveryPage) {
+      return;
+    }
+    final textless = status.textlessPages;
+    if (textless.isEmpty || _anyOnPages(blocks, textless)) return;
+    _loggedScansWithoutParagraphs = true;
+    _logger.warning(
+      'No indexed text lies on the pages without text',
+      attributes: {
+        'source': widget.source.cacheKey,
+        'textlessPages': textless.toList()..sort(),
+        'blocks': blocks.length,
+      },
+    );
+  }
+
   /// Applies everything the pane decides to a document just opened, and
   /// follows its status from then on.
   void _onDocumentReady(PdfDocumentController document) {
@@ -392,6 +422,7 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
           // again and says when that fails.
           unawaited(_loadBlocks());
         }
+        _logScansWithoutParagraphs();
       });
     });
     _logCitedPagesOffDocument();
@@ -632,6 +663,7 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
     if (!mounted || widget.source.cacheKey != cacheKey) return null;
     setState(() => _blocks = blocks);
     _document?.showTextBlocks(blocks, framed: _showIndexed);
+    _logScansWithoutParagraphs();
     return blocks;
   }
 
@@ -780,12 +812,13 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
             onOpenExternally: _canOpenExternally ? _openExternally : null,
             onClose: widget.onClose,
           ),
-          if (document != null && _blocks != null)
-            Watch(
-              (context) => document.status.value.textlessPages.isEmpty
-                  ? const SizedBox.shrink()
-                  : const _OcrHint(),
-            ),
+          if ((document, _blocks) case (final document?, final blocks?))
+            Watch((context) {
+              final textless = document.status.value.textlessPages;
+              return _anyOnPages(blocks, textless)
+                  ? const _OcrHint()
+                  : const SizedBox.shrink();
+            }),
           if (_searching && document != null)
             _SearchBar(
               query: _query,
@@ -1002,6 +1035,10 @@ typedef _ViewOption = ({
   String? note,
   VoidCallback? onToggle,
 });
+
+/// Whether any of [blocks] lies on one of [pages].
+bool _anyOnPages(List<PdfTextBlock> blocks, Set<int> pages) =>
+    blocks.any((block) => pages.contains(block.box.page));
 
 /// Says that the scanned pages' text is OCR, and how to reach it: nothing
 /// on the page shows it, and a drag selects nothing there.

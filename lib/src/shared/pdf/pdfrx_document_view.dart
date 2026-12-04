@@ -512,14 +512,20 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
       ),
     );
     widget.request.onReady(this);
-    unawaited(
-      findTextlessPages(
-        document,
-        source: widget.request.sourceName,
-        stopped: () => !mounted,
-        report: _onTextlessPages,
-      ),
+    unawaited(_findTextlessPages(document));
+  }
+
+  /// Reports the pages without text of their own as they are found, then
+  /// that every page is checked: the check ends early only when the view
+  /// goes, its document with it.
+  Future<void> _findTextlessPages(PdfDocument document) async {
+    await findTextlessPages(
+      document,
+      source: widget.request.sourceName,
+      stopped: () => !mounted,
+      report: _onTextlessPages,
     );
+    if (mounted) _update((s) => s.copyWith(checkedEveryPage: true));
   }
 
   /// A page found textless after the blocks arrived takes their tap

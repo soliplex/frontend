@@ -19,6 +19,7 @@ class PdfViewStatus {
     this.matchCount = 0,
     this.currentMatch,
     this.textlessPages = const {},
+    this.checkedEveryPage = false,
     this.onlyPages,
     this.readingPosition,
   });
@@ -45,6 +46,10 @@ class PdfViewStatus {
   /// the document opens, so this grows as they are.
   final Set<int> textlessPages;
 
+  /// Whether every page has been checked for text of its own, so
+  /// [textlessPages] holds them all.
+  final bool checkedEveryPage;
+
   /// The only pages shown, 1-based; null when every page is.
   final Set<int>? onlyPages;
 
@@ -64,6 +69,7 @@ class PdfViewStatus {
     int? matchCount,
     int? Function()? currentMatch,
     Set<int>? textlessPages,
+    bool? checkedEveryPage,
     Set<int>? Function()? onlyPages,
     PdfReadingPosition? readingPosition,
   }) =>
@@ -77,6 +83,7 @@ class PdfViewStatus {
         textlessPages: textlessPages == null
             ? this.textlessPages
             : Set.unmodifiable(textlessPages),
+        checkedEveryPage: checkedEveryPage ?? this.checkedEveryPage,
         onlyPages: onlyPages == null ? this.onlyPages : onlyPages(),
         readingPosition: readingPosition ?? this.readingPosition,
       );
@@ -91,6 +98,7 @@ class PdfViewStatus {
       other.matchCount == matchCount &&
       other.currentMatch == currentMatch &&
       setEquals(other.textlessPages, textlessPages) &&
+      other.checkedEveryPage == checkedEveryPage &&
       setEquals(other.onlyPages, onlyPages) &&
       other.readingPosition == readingPosition;
 
@@ -103,6 +111,7 @@ class PdfViewStatus {
         matchCount,
         currentMatch,
         Object.hashAllUnordered(textlessPages),
+        checkedEveryPage,
         onlyPages == null ? null : Object.hashAllUnordered(onlyPages!),
         readingPosition,
       );

@@ -1682,6 +1682,86 @@ void main() {
       expect(find.text(hint), findsOneWidget);
     });
 
+    testWidgets('gives no hint when no paragraph lies on a scanned page',
+        (tester) async {
+      // A picture-only cover: textless, while the indexed text is all on
+      // the pages that follow.
+      const onPageTwo = PdfTextBlock(
+        box:
+            PdfPassageBox(page: 2, left: 10, top: 700, right: 300, bottom: 650),
+        text: 'The survey began in spring.',
+      );
+      await open(tester, load: () async => const [onPageTwo]);
+
+      expect(views.document.textBlocks.last.blocks, [onPageTwo]);
+      expect(find.text(hint), findsNothing);
+
+      views.document.report(scanned.copyWith(textlessPages: {1, 2}));
+      await tester.pump();
+      expect(find.text(hint), findsOneWidget);
+    });
+
+    group('a scanned page with no paragraph', () {
+      const message = 'No indexed text lies on the pages without text';
+      const onPageTwo = PdfTextBlock(
+        box:
+            PdfPassageBox(page: 2, left: 10, top: 700, right: 300, bottom: 650),
+        text: 'The survey began in spring.',
+      );
+      final checked = scanned.copyWith(checkedEveryPage: true);
+
+      late MemorySink sink;
+
+      setUp(() {
+        sink = MemorySink();
+        LogManager.instance.addSink(sink);
+        addTearDown(LogManager.instance.reset);
+      });
+
+      List<LogRecord> logged() =>
+          sink.records.where((r) => r.message == message).toList();
+
+      testWidgets('is logged once every page is checked, and only once',
+          (tester) async {
+        await open(tester, load: () async => const [onPageTwo]);
+        expect(logged(), isEmpty, reason: 'pages are still being checked');
+
+        views.document.report(checked);
+        await tester.pump();
+        views.document.report(checked.copyWith(pageNumber: 2));
+        await tester.pump();
+
+        final record = logged().single;
+        expect(
+          record.attributes,
+          containsPair('source', 'thread-upload:r/t/report.pdf'),
+        );
+        expect(record.attributes, containsPair('textlessPages', [1]));
+        expect(record.attributes, containsPair('blocks', 1));
+      });
+
+      testWidgets('is logged when the text arrives after the check ends',
+          (tester) async {
+        final fetch = Completer<List<PdfTextBlock>>();
+        await open(tester, load: () => fetch.future);
+        views.document.report(checked);
+        await tester.pump();
+        expect(logged(), isEmpty, reason: 'no text yet');
+
+        fetch.complete(const [onPageTwo]);
+        await tester.pump();
+
+        expect(logged(), hasLength(1));
+      });
+
+      testWidgets('is not logged when a paragraph lies on a scanned page',
+          (tester) async {
+        await open(tester, status: checked);
+
+        expect(logged(), isEmpty);
+      });
+    });
+
     testWidgets('waits for a page without text of its own', (tester) async {
       // With an outline, nothing else asks for the text: a document without
       // one fetches it at once, for its headings.
