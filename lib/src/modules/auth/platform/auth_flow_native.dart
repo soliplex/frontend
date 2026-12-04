@@ -1,9 +1,12 @@
+import 'dart:io' show Platform;
+
 import 'package:flutter/services.dart';
 import 'package:flutter_appauth/flutter_appauth.dart';
 import 'package:soliplex_agent/soliplex_agent.dart' hide AuthException;
 import 'package:soliplex_logging/soliplex_logging.dart';
 
 import 'auth_flow.dart';
+import 'auth_flow_desktop.dart';
 
 final Logger _logger =
     LogManager.instance.getLogger('soliplex.auth_flow_native');
@@ -16,10 +19,12 @@ AuthFlow createAuthFlow({
   required String redirectScheme,
   FlutterAppAuth? appAuth,
 }) =>
-    NativeAuthFlow(
-      appAuth: appAuth ?? const FlutterAppAuth(),
-      redirectScheme: redirectScheme,
-    );
+    (Platform.isWindows || Platform.isLinux)
+        ? DesktopAuthFlow()
+        : NativeAuthFlow(
+            appAuth: appAuth ?? const FlutterAppAuth(),
+            redirectScheme: redirectScheme,
+          );
 
 /// Native OIDC authentication using flutter_appauth.
 ///
