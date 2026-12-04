@@ -284,10 +284,11 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     _onViewChanged();
   }
 
-  /// Copies the selected text as [copyPageTexts] does: pdfrx's own copy
-  /// runs the last word of one page into the first of the next. Whether it
-  /// was copied. With nothing selected, or copying forbidden, it does
-  /// nothing and says nothing, as Cmd/Ctrl+C does anywhere.
+  /// Copies the selected text, its pages joined as [copyPageTexts] joins
+  /// them: pdfrx's own copy runs the last word of one page into the first
+  /// of the next. Whether it was copied. With nothing selected, or copying
+  /// forbidden, it does nothing and says nothing, as Cmd/Ctrl+C does
+  /// anywhere.
   Future<bool> _copySelection() async {
     final selection = _viewer.textSelectionDelegate;
     if (!selection.hasSelectedText || !selection.isCopyAllowed) return false;
@@ -591,7 +592,9 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
       selectingAll: selection.isSelectingAllText,
       copyAllowed: selection.isCopyAllowed,
       // A menu over the selection acts on it wherever it shows; any other
-      // offers what acts at anchorA, where pdfrx puts the press.
+      // offers what acts where it shows, at anchorA: the press, except on
+      // desktop and the web after a word was long-pressed, when pdfrx puts
+      // it at the selection's end.
       pressedPage: _pageShownAt(params.anchorA),
       textlessPages: status.textlessPages,
       pageCount: status.pageCount ?? 0,
@@ -798,10 +801,10 @@ enum PdfMenuItem { askAbout, copy, selectAll }
 /// none of the [pageCount] pages has text, and on [pressedPage] when it is
 /// one of the [textlessPages], since each item would act only on other
 /// pages' text, out of sight. The note tells how to read [pressedPage] when
-/// it is one of the [paragraphPages]. A menu [overSelection] is never a
-/// note alone: it acts on the selection, which a page counted textless
-/// can hold (a stray page number on a scan). A document that doesn't
-/// [copyAllowed] has no text to select either, and says so.
+/// it is one of the [paragraphPages]. A menu [overSelection] never says
+/// there is no text: it acts on the selection, which a page counted
+/// textless can hold (a stray page number on a scan). A document that
+/// doesn't [copyAllowed] has no text to select either, and says so.
 ///
 /// Otherwise: *Ask about this* over a selection when [canAskAbout], *Copy*
 /// over a selection, and *Select all* unless everything is being selected.
