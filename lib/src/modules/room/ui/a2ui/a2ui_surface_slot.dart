@@ -26,6 +26,7 @@ class A2uiSurfaceSlot extends StatefulWidget {
 
 class _A2uiSurfaceSlotState extends State<A2uiSurfaceSlot> {
   A2uiSurfaceStore? _store;
+  ExecutionTracker? _tracker;
   void Function()? _unsubscribe;
 
   @override
@@ -43,10 +44,15 @@ class _A2uiSurfaceSlotState extends State<A2uiSurfaceSlot> {
   }
 
   void _feed(A2uiSurfaceStore? store, ExecutionTracker tracker) {
-    if (identical(store, _store) && _unsubscribe != null) return;
+    if (identical(store, _store) &&
+        identical(tracker, _tracker) &&
+        _unsubscribe != null) {
+      return;
+    }
     _unsubscribe?.call();
     _unsubscribe = null;
     _store = store;
+    _tracker = tracker;
     if (store == null) return;
     _unsubscribe = tracker.activities.subscribe((records) {
       for (final record in records) {

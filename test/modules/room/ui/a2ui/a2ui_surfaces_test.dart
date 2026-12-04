@@ -234,6 +234,25 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.text('Your name, please?'), findsOneWidget);
     });
+
+    testWidgets('feeds the store from a tracker handed to the same slot', (
+      tester,
+    ) async {
+      // A history load can replace a reply's band with a replayed one under
+      // the same message key, so the tile keeps its slot and hands it the new
+      // band.
+      final shown = _bandShowing(_nameForm());
+      final replayed = _bandShowing(_nameForm(prompt: 'Your name, please?'));
+      addTearDown(shown.dispose);
+      addTearDown(replayed.dispose);
+      await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: shown)));
+      await tester.pump();
+
+      await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: replayed)));
+      await tester.pump();
+
+      expect(find.text('Your name, please?'), findsOneWidget);
+    });
   });
 
   group('A2uiActionChip', () {
