@@ -42,6 +42,34 @@ store.dispose();
   surfaces, so a surface keeps its state when its view scrolls away.
 - **Disabled views.** A view with `enabled: false` shows the surface but takes
   no input, for example while a run is in progress.
+- **One surface per activity.** Each activity's surface is built apart from
+  every other's, so two activities may use the same surface id. Content that
+  names any surface other than the one it creates is refused and logged.
+- **Whole surfaces.** An activity carries its surface whole, so each
+  `updateComponents` in it must leave the surface whole under A2UI's strict
+  validation: for example known components with valid properties, a `root`,
+  references that resolve, every component reachable from the root. Only
+  `createSurface`, `updateComponents` and `updateDataModel` are allowed, so a
+  snapshot built again, as when history loads, never runs a
+  `callRendererFunction` again.
+- **Incomplete surfaces.** When an activity's content is refused or a
+  message in it fails, `isIncomplete(messageId)` is true. Content holding a
+  message that is not a well-formed A2UI envelope is refused whole and shows
+  no surface; a message that fails as it is applied leaves what the messages
+  before it built. Either way the content replaces the surface the activity
+  showed before. A view shows an incomplete surface but takes no input,
+  since the form it would send is not the one the agent defined; tell the
+  user. The same A2UI messages fed again leave the surface as it is and are
+  not logged again.
+- **Unsent actions.** When a press of a button sends no action, as when
+  the agent gave the action no name or a function call in its context
+  fails, `isActionUnsent(messageId)` is true until that surface sends an
+  action or its content is replaced; tell the user. The surface still takes
+  input. Only a button of `soliplexA2uiCatalog` reports such a press. A
+  button whose action is a function call, such as `openUrl`, runs it on the
+  device and sends nothing by design; a failure there is only logged.
+  Strict validation refuses a call to any function the catalog lacks, so
+  no press calls the agent.
 
 ## Rendering
 

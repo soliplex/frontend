@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:soliplex_a2ui/soliplex_a2ui.dart';
+import 'package:soliplex_logging/soliplex_logging.dart';
 
 import '../fixtures.dart';
 
@@ -13,6 +15,16 @@ Widget _host(A2uiSurfaceStore store, {bool enabled = true}) => MaterialApp(
         ),
       ),
     );
+
+/// Presses Tab then Space four times: enough to focus and press each of the
+/// name form's two controls, its field and its button.
+Future<void> _pressEachFocusable(WidgetTester tester) async {
+  for (var i = 0; i < 4; i++) {
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pump();
+  }
+}
 
 void main() {
   late A2uiSurfaceStore store;
@@ -49,6 +61,18 @@ void main() {
     expect(actions.single.userAction['context'], {'name': 'Ada'});
   });
 
+  testWidgets('Tab and Space reach and press the button', (tester) async {
+    store.apply(nameFormMessageId, nameFormContent());
+    await tester.pumpWidget(_host(store));
+    final actions = <A2uiSurfaceAction>[];
+    final subscription = store.actions.listen(actions.add);
+    addTearDown(subscription.cancel);
+
+    await _pressEachFocusable(tester);
+
+    expect(actions, isNotEmpty);
+  });
+
   testWidgets('a disabled surface sends nothing', (tester) async {
     store.apply(nameFormMessageId, nameFormContent());
     await tester.pumpWidget(_host(store, enabled: false));
@@ -57,10 +81,45 @@ void main() {
     addTearDown(subscription.cancel);
 
     await tester.tap(find.text('Submit'), warnIfMissed: false);
-    await tester.pump();
+    await _pressEachFocusable(tester);
 
     expect(find.text('Submit'), findsOneWidget);
     expect(actions, isEmpty);
+  });
+
+  testWidgets('an incomplete surface sends nothing', (tester) async {
+    final sink = MemorySink();
+    LogManager.instance.addSink(sink);
+    addTearDown(() => LogManager.instance.removeSink(sink));
+    // The whole form, then a message that fails on a Text with no text.
+    store.apply(nameFormMessageId, {
+      a2uiOperationsField: [
+        ...operationsOf(nameFormContent())!,
+        {
+          'version': '1.0',
+          'updateComponents': {
+            'surfaceId': 'name_form_call_1',
+            'components': [
+              {'id': 'extra', 'component': 'Text'},
+            ],
+          },
+        },
+      ],
+    });
+    await tester.pumpWidget(_host(store));
+    final actions = <A2uiSurfaceAction>[];
+    final subscription = store.actions.listen(actions.add);
+    addTearDown(subscription.cancel);
+
+    await tester.tap(find.text('Submit'), warnIfMissed: false);
+    await _pressEachFocusable(tester);
+
+    expect(find.text('Submit'), findsOneWidget);
+    expect(actions, isEmpty);
+    expect(
+      sink.records.map((r) => r.message),
+      contains('A2UI surface activity could not be applied'),
+    );
   });
 
   testWidgets('what the user typed survives the view being rebuilt', (

@@ -1,4 +1,4 @@
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:soliplex_a2ui/soliplex_a2ui.dart';
 import 'package:soliplex_agent/soliplex_agent.dart' hide State;
@@ -87,10 +87,26 @@ class _A2uiSurfaceSlotState extends State<A2uiSurfaceSlot> {
             Padding(
               key: ValueKey(id),
               padding: const EdgeInsets.only(top: SoliplexSpacing.s2),
-              child: A2uiSurfaceView(
-                store: scope.store,
-                messageId: id,
-                enabled: enabled,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  A2uiSurfaceView(
+                    store: scope.store,
+                    messageId: id,
+                    enabled: enabled,
+                  ),
+                  if (scope.store.isIncomplete(id).value)
+                    scope.store.surface(id).value == null
+                        ? const _SurfaceNote(
+                            'Part of this answer could not be shown',
+                          )
+                        : const _SurfaceNote(
+                            'This could not be shown in full, so it takes '
+                            'no input',
+                          )
+                  else if (scope.store.isActionUnsent(id).value)
+                    const _SurfaceNote('This button could not send its action'),
+                ],
               ),
             ),
         ],
@@ -116,4 +132,24 @@ class _A2uiSurfaceSlotState extends State<A2uiSurfaceSlot> {
             .where(surfaces.contains),
     ];
   }
+}
+
+/// A line under a surface, or in its place when none was built, saying why
+/// it does not do what the user expects.
+class _SurfaceNote extends StatelessWidget {
+  const _SurfaceNote(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: SoliplexSpacing.s1),
+        child: Text(
+          text,
+          style: Theme.of(context)
+              .textTheme
+              .bodySmall
+              ?.copyWith(color: context.danger),
+        ),
+      );
 }

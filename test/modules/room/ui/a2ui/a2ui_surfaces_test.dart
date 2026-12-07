@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:soliplex_a2ui/soliplex_a2ui.dart';
 import 'package:soliplex_agent/soliplex_agent.dart' hide State;
 import 'package:soliplex_design/soliplex_design.dart';
+import 'package:soliplex_logging/soliplex_logging.dart';
 
 import 'package:soliplex_frontend/src/modules/room/execution_tracker.dart';
 import 'package:soliplex_frontend/src/modules/room/message_expansions.dart';
@@ -21,16 +22,66 @@ import '../../../../helpers/test_logger.dart';
 
 const _surfaceId = 'a2ui-surface-call_1';
 
-/// A band that called `generate_a2ui` and showed [content] as its surface.
-ExecutionTracker _bandShowing(Map<String, dynamic> content) {
-  final activities = Signal<List<ActivityRecord>>([
-    ActivityRecord(
+const _incompleteNote = 'This could not be shown in full, so it takes no input';
+
+const _missingNote = 'Part of this answer could not be shown';
+
+/// The whole name form, then a message that fails on a Text with no text.
+Map<String, dynamic> _partialNameFormContent() => {
+      a2uiOperationsField: [
+        ...operationsOf(nameFormContent())!,
+        {
+          'version': '1.0',
+          'updateComponents': {
+            'surfaceId': 'name_form_call_1',
+            'components': [
+              {'id': 'extra', 'component': 'Text'},
+            ],
+          },
+        },
+      ],
+    };
+
+const _unsentNote = 'This button could not send its action';
+
+/// The name form, its Submit sending an action with no name.
+Map<String, dynamic> _unnamedActionContent() => {
+      a2uiOperationsField: [
+        for (final operation in operationsOf(nameFormContent())!)
+          if (operation case {'updateComponents': final Map update})
+            {
+              ...operation as Map<String, dynamic>,
+              'updateComponents': {
+                ...update,
+                'components': [
+                  for (final component in update['components'] as List)
+                    if (component case {'id': 'submit'})
+                      {
+                        ...component as Map<String, dynamic>,
+                        'action': {
+                          'event': {'name': ''},
+                        },
+                      }
+                    else
+                      component,
+                ],
+              },
+            }
+          else
+            operation,
+      ],
+    };
+
+ActivityRecord _surfaceRecord(Map<String, dynamic> content) => ActivityRecord(
       messageId: _surfaceId,
       activityType: a2uiSurfaceActivityType,
       content: content,
       timestamp: 0,
-    ),
-  ]);
+    );
+
+/// A band that called `generate_a2ui` and showed [content] as its surface.
+ExecutionTracker _bandShowing(Map<String, dynamic> content) {
+  final activities = Signal<List<ActivityRecord>>([_surfaceRecord(content)]);
   return ExecutionTracker(activities: activities, logger: testLogger())
     ..observe(
       const ServerToolCallStarted(
@@ -99,6 +150,124 @@ void main() {
       await tester.pump();
 
       expect(find.text('What should I call you?'), findsOneWidget);
+      expect(find.text(_incompleteNote), findsNothing);
+    });
+
+    testWidgets('notes a surface that could not be fully shown', (
+      tester,
+    ) async {
+      final sink = MemorySink();
+      LogManager.instance.addSink(sink);
+      addTearDown(() => LogManager.instance.removeSink(sink));
+      final band = _bandShowing(_partialNameFormContent());
+      addTearDown(band.dispose);
+      await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
+      await tester.pump();
+
+      expect(find.text('What should I call you?'), findsOneWidget);
+      final note = find.text(_incompleteNote);
+      expect(note, findsOneWidget);
+      expect(
+        tester.widget<Text>(note).style?.color,
+        tester.element(note).danger,
+      );
+      expect(find.text(_missingNote), findsNothing);
+      expect(
+        sink.records.map((record) => record.message),
+        contains('A2UI surface activity could not be applied'),
+      );
+    });
+
+    testWidgets('notes content that could not be shown at all', (
+      tester,
+    ) async {
+      final sink = MemorySink();
+      LogManager.instance.addSink(sink);
+      addTearDown(() => LogManager.instance.removeSink(sink));
+      final band = _bandShowing({
+        a2uiOperationsField: [
+          {
+            'version': '1.0',
+            'createSurface': {
+              'surfaceId': 'name_form_call_1',
+              'catalogId': 'https://example.com/unknown-catalog.json',
+            },
+          },
+        ],
+      });
+      addTearDown(band.dispose);
+
+      await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
+      await tester.pump();
+
+      expect(find.text(_missingNote), findsOneWidget);
+      expect(find.text(_incompleteNote), findsNothing);
+      expect(
+        sink.records.map((record) => record.message),
+        contains('A2UI surface activity could not be applied'),
+      );
+    });
+
+    testWidgets('notes a button that could not send, and stays usable', (
+      tester,
+    ) async {
+      final sink = MemorySink();
+      LogManager.instance.addSink(sink);
+      addTearDown(() => LogManager.instance.removeSink(sink));
+      final band = _bandShowing(_unnamedActionContent());
+      addTearDown(band.dispose);
+      await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
+      await tester.pump();
+
+      await tester.tap(find.text('Submit'));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'Ada');
+
+      expect(find.text(_unsentNote), findsOneWidget);
+      expect(find.text(_incompleteNote), findsNothing);
+      expect(find.text('Ada'), findsOneWidget);
+      expect(actions, isEmpty);
+      expect(
+        sink.records.map((record) => record.message),
+        contains('A2UI renderer reported an error'),
+      );
+    });
+
+    testWidgets('takes input again once its activity arrives whole', (
+      tester,
+    ) async {
+      final sink = MemorySink();
+      LogManager.instance.addSink(sink);
+      addTearDown(() => LogManager.instance.removeSink(sink));
+      final activities = Signal<List<ActivityRecord>>([
+        _surfaceRecord(_partialNameFormContent()),
+      ]);
+      final band = ExecutionTracker(
+        activities: activities,
+        logger: testLogger(),
+      )..observe(
+          ActivitySnapshot(
+            messageId: _surfaceId,
+            activityType: a2uiSurfaceActivityType,
+            content: _partialNameFormContent(),
+          ),
+        );
+      addTearDown(band.dispose);
+      await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
+      await tester.pump();
+      expect(find.text(_incompleteNote), findsOneWidget);
+
+      activities.value = [_surfaceRecord(nameFormContent())];
+      await tester.pump();
+      await tester.tap(find.text('Submit'));
+      await tester.pump();
+
+      expect(find.text(_incompleteNote), findsNothing);
+      expect(actions, hasLength(1));
+      expect(
+        sink.records.map((record) => record.message),
+        contains('A2UI surface activity could not be applied'),
+      );
     });
 
     testWidgets('draws nothing outside a scope', (tester) async {
@@ -112,6 +281,9 @@ void main() {
     });
 
     testWidgets("reports a submit with what the user typed", (tester) async {
+      final sink = MemorySink();
+      LogManager.instance.addSink(sink);
+      addTearDown(() => LogManager.instance.removeSink(sink));
       final band = _bandShowing(nameFormContent());
       addTearDown(band.dispose);
       await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
@@ -125,6 +297,7 @@ void main() {
       expect(actions.single.messageId, _surfaceId);
       expect(actions.single.userAction['name'], 'submit_name');
       expect(actions.single.userAction['context'], {'name': 'Ada'});
+      expect(sink.records, isEmpty);
     });
 
     testWidgets('takes no action while the thread is running', (tester) async {
@@ -139,6 +312,38 @@ void main() {
 
       expect(find.text('Submit'), findsOneWidget);
       expect(actions, isEmpty);
+    });
+
+    testWidgets('drops and logs an action that arrives once a run started', (
+      tester,
+    ) async {
+      final sink = MemorySink();
+      LogManager.instance.addSink(sink);
+      addTearDown(() => LogManager.instance.removeSink(sink));
+      final band = _bandShowing(nameFormContent());
+      addTearDown(band.dispose);
+      await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
+      await tester.pump();
+
+      // The press was already resolving when the run started.
+      enabled.value = false;
+      await store.surface(_surfaceId).value!.dispatchAction(
+        {
+          'event': {'name': 'submit_name'},
+        },
+        'submit',
+      );
+      await tester.pump();
+
+      expect(actions, isEmpty);
+      final record = sink.records.singleWhere(
+        (r) => r.message == 'A2UI action dropped while a run is in progress',
+      );
+      expect(record.level, LogLevel.info);
+      expect(record.attributes, {
+        'messageId': _surfaceId,
+        'action': 'submit_name',
+      });
     });
 
     testWidgets('keeps what the user typed when the reply commits', (
