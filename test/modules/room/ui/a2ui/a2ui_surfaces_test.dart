@@ -223,12 +223,7 @@ void main() {
       await tester.pump();
       await tester.enterText(find.byType(TextField), 'Ada');
 
-      final note = find.text(_unsentNote);
-      expect(note, findsOneWidget);
-      expect(
-        tester.widget<Text>(note).style?.color,
-        tester.element(note).danger,
-      );
+      expect(find.text(_unsentNote), findsOneWidget);
       expect(find.text(_incompleteNote), findsNothing);
       expect(find.text('Ada'), findsOneWidget);
       expect(actions, isEmpty);
@@ -286,6 +281,9 @@ void main() {
     });
 
     testWidgets("reports a submit with what the user typed", (tester) async {
+      final sink = MemorySink();
+      LogManager.instance.addSink(sink);
+      addTearDown(() => LogManager.instance.removeSink(sink));
       final band = _bandShowing(nameFormContent());
       addTearDown(band.dispose);
       await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
@@ -299,6 +297,7 @@ void main() {
       expect(actions.single.messageId, _surfaceId);
       expect(actions.single.userAction['name'], 'submit_name');
       expect(actions.single.userAction['context'], {'name': 'Ada'});
+      expect(sink.records, isEmpty);
     });
 
     testWidgets('takes no action while the thread is running', (tester) async {

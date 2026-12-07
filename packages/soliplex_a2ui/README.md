@@ -62,13 +62,14 @@ store.dispose();
   user. The same A2UI messages fed again leave the surface as it is and are
   not logged again.
 - **Unsent actions.** When a press of a button sends no action, as when
-  the agent gave the action no name, its context fails to resolve, or a call
-  to the agent in it fails, `isActionUnsent(messageId)` is true until that
-  surface sends an action or its content is replaced; tell the user. The
-  surface still takes input. The button of `soliplexA2uiCatalog` reports
-  such a press, so a store built with another catalog never sets it. A
+  the agent gave the action no name or a function call in its context
+  fails, `isActionUnsent(messageId)` is true until that surface sends an
+  action or its content is replaced; tell the user. The surface still takes
+  input. Only a button of `soliplexA2uiCatalog` reports such a press. A
   button whose action is a function call, such as `openUrl`, runs it on the
   device and sends nothing by design; a failure there is only logged.
+  Strict validation refuses a call to any function the catalog lacks, so
+  no press calls the agent.
 
 ## Rendering
 

@@ -195,7 +195,7 @@ void main() {
       expect(store.isActionUnsent(nameFormMessageId).value, isTrue);
     });
 
-    testWidgets('whose action context fails to resolve is marked unsent', (
+    testWidgets('whose action context holds a failing call is marked unsent', (
       tester,
     ) async {
       // Validation does not compile the pattern, so only the press finds it

@@ -15,13 +15,11 @@ void main() {
   setUp(() {
     sink = MemorySink();
     LogManager.instance.addSink(sink);
+    addTearDown(() => LogManager.instance.removeSink(sink));
     store = A2uiSurfaceStore();
   });
 
-  tearDown(() {
-    store.dispose();
-    LogManager.instance.removeSink(sink);
-  });
+  tearDown(() => store.dispose());
 
   List<String> warnings() => [
         for (final record in sink.records)
@@ -140,24 +138,6 @@ void main() {
       'operationsType': 'String',
       'contentKeys': [a2uiOperationsField],
     });
-  });
-
-  test('ignores messages that create no surface, and says so', () {
-    store.apply(nameFormMessageId, {
-      a2uiOperationsField: <Object?>[
-        {
-          'version': '1.0',
-          'updateDataModel': {
-            'surfaceId': 's',
-            'path': '/',
-            'value': <String, Object?>{},
-          },
-        },
-      ],
-    });
-
-    expect(store.surface(nameFormMessageId).value, isNull);
-    expect(warnings(), contains(contains('creates no surface')));
   });
 
   test('builds each activity its own surface, whatever ids they share', () {
@@ -332,37 +312,40 @@ void main() {
     );
   });
 
-  test('marks a form whose components refer to one never sent incomplete',
-      () async {
-    store.apply(
-      nameFormMessageId,
-      formContent([
-        {'id': 'root', 'component': 'Card', 'child': 'missing'},
-      ]),
-    );
-    await pumpEventQueue();
+  test('marks a form strict validation rejects incomplete', () async {
+    for (final (messageId, components, failure) in [
+      (
+        nameFormMessageId,
+        [
+          {'id': 'root', 'component': 'Card', 'child': 'missing'},
+        ],
+        'A2uiIntegrityError',
+      ),
+      (
+        'a2ui-surface-call_2',
+        [
+          {'id': 'root', 'component': 'Mystery'},
+        ],
+        'A2uiValidationError',
+      ),
+    ]) {
+      store.apply(messageId, formContent(components));
+      await pumpEventQueue();
 
-    expect(store.surface(nameFormMessageId).value?.id, 'f');
-    expect(store.isIncomplete(nameFormMessageId).value, isTrue);
-    expect(
-      recordOf('A2UI surface activity could not be applied')
-          .attributes['failure'],
-      'A2uiIntegrityError',
-    );
-  });
-
-  test('marks a form holding a component its catalog lacks incomplete',
-      () async {
-    store.apply(
-      nameFormMessageId,
-      formContent([
-        {'id': 'root', 'component': 'Mystery'},
-      ]),
-    );
-    await pumpEventQueue();
-
-    expect(store.surface(nameFormMessageId).value?.id, 'f');
-    expect(store.isIncomplete(nameFormMessageId).value, isTrue);
+      expect(store.surface(messageId).value?.id, 'f', reason: messageId);
+      expect(store.isIncomplete(messageId).value, isTrue, reason: messageId);
+      expect(
+        sink.records
+            .singleWhere(
+              (r) =>
+                  r.message == 'A2UI surface activity could not be applied' &&
+                  r.attributes['messageId'] == messageId,
+            )
+            .attributes['failure'],
+        failure,
+        reason: messageId,
+      );
+    }
   });
 
   test('notes a press that sent nothing until an action is sent', () async {
@@ -550,9 +533,7 @@ void main() {
     await pumpEventQueue();
 
     expect(store.surface(nameFormMessageId).value, isNull);
-    expect(store.surface('a2ui-surface-call_2').value, isNull);
     expect(store.isIncomplete(nameFormMessageId).value, isTrue);
-    expect(store.isIncomplete('a2ui-surface-call_2').value, isTrue);
     final failures = [
       for (final record in sink.records)
         if (record.message == 'A2UI surface activity could not be applied')

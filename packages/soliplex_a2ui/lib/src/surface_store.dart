@@ -109,7 +109,7 @@ class A2uiSurfaceStore {
 
   /// Whether the last press of a button on the surface of the activity
   /// [messageId] sent no action, as when the agent gave the action no name
-  /// or its context failed to resolve.
+  /// or a function call in its context failed.
   ///
   /// Only a button of [soliplexA2uiCatalog] reports such a press.
   ///

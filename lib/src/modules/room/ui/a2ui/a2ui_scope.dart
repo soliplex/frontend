@@ -104,7 +104,7 @@ class _A2uiScopeState extends State<A2uiScope> {
         return;
       }
       // The action's name is the agent's label for it; the values the user
-      // entered are in its context, which stays out.
+      // entered are in its context and userMessage, which stay out.
       _logger.info(
         'A2UI action dropped while a run is in progress',
         attributes: {

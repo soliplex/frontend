@@ -129,15 +129,16 @@ class _ErrorGateState extends State<_ErrorGate> {
 }
 
 /// The code of the renderer error a button reports when a press sends no
-/// action: the action has no name, its context fails to resolve, or a call to
-/// the agent in it fails.
+/// action, as when the action has no name or a function call in its context
+/// fails.
 const actionNotSentCode = 'ACTION_NOT_SENT';
 
 /// [component], reporting a press that sent no action as a renderer error
 /// coded [actionNotSentCode].
 ///
 /// A button whose action is a function call runs it on the device and sends
-/// nothing by design, so its presses are left unreported.
+/// nothing by design, so its presses are left unreported. The call is one the
+/// catalog implements: strict validation refuses any other.
 ComponentImplementation _reportUnsentPress(ComponentImplementation component) =>
     ComponentImplementation(
       name: component.name,
@@ -146,6 +147,7 @@ ComponentImplementation _reportUnsentPress(ComponentImplementation component) =>
       allowedChildren: component.allowedChildren,
       builder: (context, node, props, buildChild) {
         final press = props.action('action');
+        // Null only for a placeholder, which is never built.
         final componentContext = node.context;
         if (press == null ||
             componentContext == null ||
@@ -168,14 +170,15 @@ ComponentImplementation _reportUnsentPress(ComponentImplementation component) =>
     );
 
 /// Whether [action], as the agent wrote it, calls a function rather than
-/// sending an event, by the test `a2ui_core` dispatches it by.
+/// sending an event, by the same check `a2ui_core` uses to choose between
+/// running a call and dispatching an event.
 bool _runsOnDevice(ComponentContext context, Object? action) {
   if (action is! Map) return false;
   final call = action['functionCall'] is Map ? action['functionCall'] : action;
   return context.dataContext.isFunctionCall(call);
 }
 
-/// [press], followed by a [actionNotSentCode] error when it sent no action.
+/// [press], followed by an [actionNotSentCode] error when it sent no action.
 ///
 /// The surface emits a sent action before the press it answers completes.
 NodeAction _reportingUnsent(ComponentContext context, NodeAction press) =>
