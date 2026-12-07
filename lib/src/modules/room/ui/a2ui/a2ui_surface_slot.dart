@@ -8,8 +8,10 @@ import '../../execution_tracker.dart';
 import '../execution/timeline_entry.dart';
 import 'a2ui_scope.dart';
 
-/// The A2UI surfaces a run showed, drawn under the reply its band belongs to,
-/// in the order the run showed them.
+/// The A2UI surfaces a run showed, drawn in the tile that holds its band:
+/// under the reply, under the assistant's name when the run ended without
+/// one, or below the run's progress while it has none yet, in the order of
+/// the band's timeline.
 ///
 /// Feeds the scope's store every surface activity the band's [tracker]
 /// mirrors, live or replayed. The store keeps a surface it already holds as
@@ -74,7 +76,7 @@ class _A2uiSurfaceSlotState extends State<A2uiSurfaceSlot> {
     final scope = A2uiScope.maybeOf(context);
     if (scope == null) return const SizedBox.shrink();
     return Watch((context) {
-      final ids = _surfaceIds(
+      final ids = a2uiSurfaceIds(
         widget.tracker.timeline.value,
         widget.tracker.activities.value,
       );
@@ -113,25 +115,26 @@ class _A2uiSurfaceSlotState extends State<A2uiSurfaceSlot> {
       );
     });
   }
+}
 
-  /// The ids of the surface activities in [timeline], in its order.
-  static List<String> _surfaceIds(
-    List<TimelineEntry> timeline,
-    List<ActivityRecord> records,
-  ) {
-    final surfaces = {
-      for (final record in records)
-        if (record.activityType == a2uiSurfaceActivityType) record.messageId,
-    };
-    return [
-      for (final entry in timeline)
-        ...switch (entry) {
-          TimelineStep(:final activityIds) => activityIds,
-          TimelineStandaloneActivity(:final activityId) => [activityId],
-        }
-            .where(surfaces.contains),
-    ];
-  }
+/// The ids of the A2UI surface activities in a band's [timeline], in its
+/// order, resolved against the band's [records].
+List<String> a2uiSurfaceIds(
+  List<TimelineEntry> timeline,
+  List<ActivityRecord> records,
+) {
+  final surfaces = {
+    for (final record in records)
+      if (record.activityType == a2uiSurfaceActivityType) record.messageId,
+  };
+  return [
+    for (final entry in timeline)
+      ...switch (entry) {
+        TimelineStep(:final activityIds) => activityIds,
+        TimelineStandaloneActivity(:final activityId) => [activityId],
+      }
+          .where(surfaces.contains),
+  ];
 }
 
 /// A line under a surface, or in its place when none was built, saying why

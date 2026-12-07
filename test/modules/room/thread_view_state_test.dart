@@ -74,15 +74,17 @@ class _PendingHistoryApi extends FakeSoliplexApi {
   }
 }
 
-/// AgentRuntime whose [spawn] always errors with [AuthException]. Used to
-/// exercise the spawner's AuthException branch end-to-end from
-/// `ThreadViewState.sendMessage`.
-class _AuthExceptionThrowingRuntime extends AgentRuntime {
+/// AgentRuntime whose [spawn] always errors with [error], as a spawn that
+/// never produced a session does. Used to exercise the spawner's error
+/// branches end-to-end from `ThreadViewState`.
+class _SpawnFailingRuntime extends AgentRuntime {
   /// What the last [spawn] was asked to send.
   List<MessagePart>? lastPrompt;
   Map<String, dynamic>? lastA2uiUserAction;
 
-  _AuthExceptionThrowingRuntime(ServerConnection connection)
+  final Object error;
+
+  _SpawnFailingRuntime(ServerConnection connection, {required this.error})
       : super(
           connection: connection,
           toolRegistryResolver: (_) async => const ToolRegistry(),
@@ -104,13 +106,42 @@ class _AuthExceptionThrowingRuntime extends AgentRuntime {
   }) {
     lastPrompt = prompt;
     lastA2uiUserAction = a2uiUserAction;
-    return Future<AgentSession>.error(
-      const AuthException(
-        statusCode: 401,
-        message: 'JWT validation failed',
-      ),
-    );
+    return Future<AgentSession>.error(error);
   }
+}
+
+/// The [AuthException] a backend that refuses the access token answers with.
+const _jwtRejected = AuthException(
+  statusCode: 401,
+  message: 'JWT validation failed',
+);
+
+/// AgentRuntime whose [spawn] hands back [session], as a spawn that reached
+/// the backend does.
+class _SessionRuntime extends AgentRuntime {
+  _SessionRuntime(ServerConnection connection, this.session)
+      : super(
+          connection: connection,
+          toolRegistryResolver: (_) async => const ToolRegistry(),
+          platform: TestPlatformConstraints(),
+          logger: testLogger(),
+        );
+
+  final AgentSession session;
+
+  @override
+  Future<AgentSession> spawn({
+    required String roomId,
+    required List<MessagePart> prompt,
+    String? threadId,
+    Duration? timeout,
+    bool ephemeral = false,
+    bool autoDispose = false,
+    AgentSession? parent,
+    Map<String, dynamic>? stateOverlay,
+    Map<String, dynamic>? a2uiUserAction,
+  }) =>
+      Future.value(session);
 }
 
 /// Minimal session fake for testing [ThreadViewState] signal behavior.
@@ -1254,6 +1285,9 @@ void main() {
             ),
             true,
           );
+        // Read after dispose by the A2UI scope, for an action arriving late,
+        // and by a surface's view still redrawing.
+        expect(state.acceptsA2uiActions.value, isTrue);
         state.dispose();
       });
 
@@ -2680,50 +2714,66 @@ void main() {
       state.dispose();
     });
 
-    test(
-      'a failed run is logged by its reason and run, never by the error text '
-      'the backend sent',
-      () async {
-        api.nextThreadHistory = ThreadHistory(messages: const []);
-        final sink = MemorySink();
-        LogManager.instance.addSink(sink);
-        addTearDown(() => LogManager.instance.removeSink(sink));
+    for (final (reason, logsError) in [
+      (FailureReason.serverError, true),
+      (FailureReason.internalError, false),
+    ]) {
+      test(
+        'a failed run with ${reason.name} is logged by its reason and run'
+        '${logsError ? ', with the reason the server gave' : ', not its error'}',
+        () async {
+          api.nextThreadHistory = ThreadHistory(messages: const []);
+          final sink = MemorySink();
+          LogManager.instance.addSink(sink);
+          addTearDown(() => LogManager.instance.removeSink(sink));
 
-        final state = ThreadViewState(
-          connection: connection,
-          auth: auth,
-          roomId: 'room-1',
-          threadId: 'thread-1',
-          registry: registry,
-          followRun: neverFollowed,
-          contextWindow: Signal<int?>(null),
-        );
-        addTearDown(state.dispose);
-        await Future<void>.delayed(Duration.zero);
+          final state = ThreadViewState(
+            connection: connection,
+            auth: auth,
+            roomId: 'room-1',
+            threadId: 'thread-1',
+            registry: registry,
+            followRun: neverFollowed,
+            contextWindow: Signal<int?>(null),
+          );
+          addTearDown(state.dispose);
+          await Future<void>.delayed(Duration.zero);
 
-        final session = _FakeAgentSession();
-        state.attachSession(session);
+          final session = _FakeAgentSession();
+          state.attachSession(session);
 
-        session.emit(
-          const FailedState.duringRun(
-            threadKey: (
-              serverId: 'test-server',
-              roomId: 'room-1',
-              threadId: 'thread-1',
+          session.emit(
+            FailedState.duringRun(
+              threadKey: (
+                serverId: 'test-server',
+                roomId: 'room-1',
+                threadId: 'thread-1',
+              ),
+              runId: 'run-1',
+              reason: reason,
+              error: 'the run failed this way',
             ),
-            runId: 'run-1',
-            reason: FailureReason.serverError,
-            error: 'backend-supplied detail',
-          ),
-        );
+          );
 
-        final record = sink.records.singleWhere(
-          (r) => r.message.startsWith('Thread run failed'),
-        );
-        expect(record.toString(), isNot(contains('backend-supplied detail')));
-        expect(record.attributes, containsPair('runId', 'run-1'));
-      },
-    );
+          final record = sink.records.singleWhere(
+            (r) => r.message.startsWith('Thread run failed'),
+          );
+          expect(record.level, LogLevel.error);
+          expect(record.attributes, containsPair('runId', 'run-1'));
+          if (logsError) {
+            expect(
+              record.attributes,
+              containsPair('error', 'the run failed this way'),
+            );
+          } else {
+            expect(
+              record.toString(),
+              isNot(contains('the run failed this way')),
+            );
+          }
+        },
+      );
+    }
 
     test(
       'auth flip to ExpiredSession cancels an in-flight history fetch',
@@ -2841,7 +2891,8 @@ void main() {
         );
         await Future<void>.delayed(Duration.zero);
 
-        final throwingRuntime = _AuthExceptionThrowingRuntime(connection);
+        final throwingRuntime =
+            _SpawnFailingRuntime(connection, error: _jwtRejected);
         await state.sendMessage([
           const TextPart('half-written question'),
           ImagePart(bytes: Uint8List.fromList([0x89]), mimeType: 'image/png'),
@@ -2864,66 +2915,6 @@ void main() {
               'is dropped on the floor by the redirect. Storage holds a '
               "string, so the draft keeps the image's position and not its "
               'bytes.',
-        );
-
-        state.dispose();
-      },
-    );
-
-    test(
-      'sendA2uiAction spawns a turn carrying the action and no prompt, '
-      'and leaves the saved draft alone when it fails',
-      () async {
-        api.nextThreadHistory = ThreadHistory(messages: const []);
-        auth.login(
-          provider: const OidcProvider(
-            discoveryUrl: 'https://sso/.well-known/openid-configuration',
-            clientId: 'c',
-          ),
-          tokens: AuthTokens(
-            accessToken: testJwt({'iss': 'iss-test', 'sub': 'user'}),
-            refreshToken: 'r',
-            expiresAt: DateTime.now().add(const Duration(hours: 1)),
-          ),
-        );
-        await ReturnToStorage.saveComposer(
-          serverId: 'test-server',
-          userId: _testUserId,
-          roomId: 'room-1',
-          unsentText: 'what I was typing',
-        );
-
-        final state = ThreadViewState(
-          connection: connection,
-          auth: auth,
-          roomId: 'room-1',
-          threadId: 'thread-1',
-          registry: registry,
-          followRun: neverFollowed,
-          contextWindow: Signal<int?>(null),
-        );
-        await Future<void>.delayed(Duration.zero);
-        expect(state.acceptsA2uiActions.value, isTrue);
-
-        final throwingRuntime = _AuthExceptionThrowingRuntime(connection);
-        const action = {
-          'name': 'submit_name',
-          'context': {'name': 'Ada'},
-        };
-        await state.sendA2uiAction(action, throwingRuntime);
-        for (var i = 0; i < 10; i++) {
-          await Future<void>.delayed(Duration.zero);
-        }
-
-        expect(throwingRuntime.lastA2uiUserAction, action);
-        expect(throwingRuntime.lastPrompt, isEmpty);
-        expect(
-          await ReturnToStorage.loadComposer(
-            serverId: 'test-server',
-            userId: _testUserId,
-            roomId: 'room-1',
-          ),
-          'what I was typing',
         );
 
         state.dispose();
@@ -3132,6 +3123,419 @@ void main() {
         state.dispose();
       },
     );
+  });
+
+  group('A2UI actions', () {
+    const threadKey = (
+      serverId: 'test-server',
+      roomId: 'room-1',
+      threadId: 'thread-1',
+    );
+    const action = {
+      'name': 'submit_name',
+      'surfaceId': 'name_form_call_1',
+      'sourceComponentId': 'submit',
+      'context': {'name': 'Ada'},
+    };
+
+    ThreadViewState openThread() {
+      api.nextThreadHistory = ThreadHistory(messages: const []);
+      final state = ThreadViewState(
+        connection: connection,
+        auth: auth,
+        roomId: 'room-1',
+        threadId: 'thread-1',
+        registry: registry,
+        followRun: neverFollowed,
+        contextWindow: Signal<int?>(null),
+      );
+      addTearDown(state.dispose);
+      return state;
+    }
+
+    /// The records logged from here on whose message starts with [prefix].
+    List<LogRecord> Function() recordsStartingWith(String prefix) {
+      final sink = MemorySink();
+      LogManager.instance.addSink(sink);
+      addTearDown(() => LogManager.instance.removeSink(sink));
+      return () => [
+            for (final r in sink.records)
+              if (r.message.startsWith(prefix)) r,
+          ];
+    }
+
+    /// The 'Thread run failed' records.
+    List<LogRecord> Function() failureRecords() =>
+        recordsStartingWith('Thread run failed');
+
+    /// Lets a spawn's failure reach the view.
+    Future<void> settle() async {
+      for (var i = 0; i < 10; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+    }
+
+    const actionKeys = ['kind', 'name', 'surfaceId', 'sourceComponentId'];
+
+    test(
+      'sendA2uiAction spawns a turn carrying the action and no prompt, '
+      'and leaves the saved draft alone when it fails',
+      () async {
+        auth.login(
+          provider: const OidcProvider(
+            discoveryUrl: 'https://sso/.well-known/openid-configuration',
+            clientId: 'c',
+          ),
+          tokens: AuthTokens(
+            accessToken: testJwt({'iss': 'iss-test', 'sub': 'user'}),
+            refreshToken: 'r',
+            expiresAt: DateTime.now().add(const Duration(hours: 1)),
+          ),
+        );
+        await ReturnToStorage.saveComposer(
+          serverId: 'test-server',
+          userId: _testUserId,
+          roomId: 'room-1',
+          unsentText: 'what I was typing',
+        );
+
+        final state = openThread();
+        await Future<void>.delayed(Duration.zero);
+        expect(state.acceptsA2uiActions.value, isTrue);
+
+        final throwingRuntime =
+            _SpawnFailingRuntime(connection, error: _jwtRejected);
+        const action = {
+          'name': 'submit_name',
+          'context': {'name': 'Ada'},
+        };
+        await state.sendA2uiAction(action, throwingRuntime);
+        await settle();
+
+        expect(throwingRuntime.lastA2uiUserAction, action);
+        expect(throwingRuntime.lastPrompt, isEmpty);
+        expect(
+          await ReturnToStorage.loadComposer(
+            serverId: 'test-server',
+            userId: _testUserId,
+            roomId: 'room-1',
+          ),
+          'what I was typing',
+        );
+      },
+    );
+
+    test('takes no action while an action turn runs, and takes one after',
+        () async {
+      final state = openThread();
+      await Future<void>.delayed(Duration.zero);
+      final session = _FakeAgentSession();
+
+      await state.sendA2uiAction(action, _SessionRuntime(connection, session));
+      expect(state.acceptsA2uiActions.value, isFalse);
+
+      session.emit(CompletedState(
+        threadKey: threadKey,
+        runId: 'run-1',
+        conversation: Conversation(threadId: 'thread-1'),
+      ));
+      expect(state.acceptsA2uiActions.value, isTrue);
+    });
+
+    test(
+        'a form that fails before its run starts says so, and its record names '
+        'the action and not what was typed', () async {
+      final records = failureRecords();
+      final state = openThread();
+      await Future<void>.delayed(Duration.zero);
+      final session = _FakeAgentSession();
+      await state.sendA2uiAction(action, _SessionRuntime(connection, session));
+
+      session.emit(
+        const FailedState.preRun(
+          threadKey: threadKey,
+          reason: FailureReason.serverError,
+          error: 'HTTP 503: Service Unavailable',
+        ),
+      );
+
+      expect(
+        state.lastSendError.value?.error,
+        'The form could not be sent; try again. HTTP 503: Service Unavailable',
+      );
+      expect(state.acceptsA2uiActions.value, isTrue);
+      final record = records().single;
+      expect(record.level, LogLevel.error);
+      expect(
+        record.attributes,
+        {
+          'threadId': 'thread-1',
+          'runId': null,
+          'error': 'HTTP 503: Service Unavailable',
+          'kind': 'a2uiAction',
+          'name': 'submit_name',
+          'surfaceId': 'name_form_call_1',
+          'sourceComponentId': 'submit',
+        },
+      );
+      expect(record.toString(), isNot(contains('Ada')));
+    });
+
+    test(
+        'a form whose run fails to start for a lost connection leaves a '
+        'warning naming the '
+        'action', () async {
+      final records = failureRecords();
+      final state = openThread();
+      await Future<void>.delayed(Duration.zero);
+      final session = _FakeAgentSession();
+      await state.sendA2uiAction(action, _SessionRuntime(connection, session));
+
+      session.emit(
+        const FailedState.preRun(
+          threadKey: threadKey,
+          reason: FailureReason.networkLost,
+          error: 'Connection refused',
+        ),
+      );
+
+      expect(
+        state.lastSendError.value?.error,
+        'The form could not be sent; try again. Connection refused',
+      );
+      final record = records().single;
+      expect(record.level, LogLevel.warning);
+      expect(record.attributes.keys, containsAll(['threadId', ...actionKeys]));
+    });
+
+    test(
+        'a form whose run fails to start for an internal error leaves an error '
+        'naming the action, without the error text', () async {
+      final records = failureRecords();
+      final state = openThread();
+      await Future<void>.delayed(Duration.zero);
+      final session = _FakeAgentSession();
+      await state.sendA2uiAction(action, _SessionRuntime(connection, session));
+
+      session.emit(
+        const FailedState.preRun(
+          threadKey: threadKey,
+          reason: FailureReason.internalError,
+          error: 'FormatException: bad input',
+        ),
+      );
+
+      final record = records().single;
+      expect(record.level, LogLevel.error);
+      expect(record.attributes.keys, containsAll(actionKeys));
+      expect(record.toString(), isNot(contains('bad input')));
+    });
+
+    test(
+        'a typed message whose run fails to start for a lost connection '
+        'leaves no record of its own', () async {
+      final records = failureRecords();
+      final state = openThread();
+      await Future<void>.delayed(Duration.zero);
+      final session = _FakeAgentSession();
+      await state.sendMessage(
+        [TextPart('Hello')],
+        _SessionRuntime(connection, session),
+      );
+
+      session.emit(
+        const FailedState.preRun(
+          threadKey: threadKey,
+          reason: FailureReason.networkLost,
+          error: 'Connection refused',
+        ),
+      );
+
+      expect(state.lastSendError.value?.unsentText, 'Hello');
+      expect(records(), isEmpty);
+    });
+
+    test(
+        'a form whose run fails after it started reports the run failing, '
+        'not the form going unsent', () async {
+      final records = failureRecords();
+      final state = openThread();
+      await Future<void>.delayed(Duration.zero);
+      final session = _FakeAgentSession();
+      await state.sendA2uiAction(action, _SessionRuntime(connection, session));
+
+      session.emit(
+        FailedState.duringRun(
+          threadKey: threadKey,
+          runId: 'run-1',
+          reason: FailureReason.serverError,
+          error: 'HTTP 503: Service Unavailable',
+          conversation: Conversation(threadId: 'thread-1'),
+        ),
+      );
+
+      expect(state.lastSendError.value?.error, 'HTTP 503: Service Unavailable');
+      expect(records().single.attributes, containsPair('runId', 'run-1'));
+      expect(records().single.attributes.keys, containsAll(actionKeys));
+    });
+
+    test(
+        'a form whose sign-in expired says it was not sent, without offering '
+        'a retry the sign-in redirect would lose', () async {
+      final state = openThread();
+      await Future<void>.delayed(Duration.zero);
+      final session = _FakeAgentSession();
+      await state.sendA2uiAction(action, _SessionRuntime(connection, session));
+
+      session.emit(
+        const FailedState.preRun(
+          threadKey: threadKey,
+          reason: FailureReason.authExpired,
+          error: 'Session expired',
+        ),
+      );
+
+      expect(
+        state.lastSendError.value?.error,
+        'The form could not be sent. Session expired',
+      );
+    });
+
+    test('a form whose spawn fails says so, and its record names the action',
+        () async {
+      final records = recordsStartingWith('Spawn failed');
+      final state = openThread();
+      await Future<void>.delayed(Duration.zero);
+      const error = NetworkException(message: 'Connection refused');
+
+      await state.sendA2uiAction(
+        action,
+        _SpawnFailingRuntime(connection, error: error),
+      );
+      await settle();
+
+      expect(
+        state.lastSendError.value?.error,
+        'The form could not be sent; try again. $error',
+      );
+      expect(state.acceptsA2uiActions.value, isTrue);
+      final record = records().single;
+      expect(record.attributes.keys, containsAll(actionKeys));
+      expect(record.toString(), isNot(contains('Ada')));
+    });
+
+    test(
+        'a form whose spawn is forbidden says so, without offering a retry '
+        'that would be refused, and its record names it', () async {
+      final records = recordsStartingWith('Spawn forbidden');
+      final state = openThread();
+      await Future<void>.delayed(Duration.zero);
+      const error = PermissionDeniedException(message: 'Forbidden');
+
+      await state.sendA2uiAction(
+        action,
+        _SpawnFailingRuntime(connection, error: error),
+      );
+      await settle();
+
+      expect(
+        state.lastSendError.value?.error,
+        'The form could not be sent. $error',
+      );
+      expect(records().single.attributes.keys, containsAll(actionKeys));
+    });
+
+    test(
+        'a form whose run is refused before it starts says so, without '
+        'offering a retry that would be refused', () async {
+      final state = openThread();
+      await Future<void>.delayed(Duration.zero);
+      final session = _FakeAgentSession();
+      await state.sendA2uiAction(action, _SessionRuntime(connection, session));
+
+      session.emit(
+        const FailedState.preRun(
+          threadKey: threadKey,
+          reason: FailureReason.permissionDenied,
+          error: 'Not permitted to start a run',
+        ),
+      );
+
+      expect(
+        state.lastSendError.value?.error,
+        'The form could not be sent. Not permitted to start a run',
+      );
+    });
+
+    test('a form whose spawn finds the sign-in expired leaves a record of it',
+        () async {
+      final records = recordsStartingWith('Spawn hit AuthException');
+      final state = openThread();
+      await Future<void>.delayed(Duration.zero);
+
+      await state.sendA2uiAction(
+        action,
+        _SpawnFailingRuntime(connection, error: _jwtRejected),
+      );
+      await settle();
+
+      expect(records().single.attributes.keys, containsAll(actionKeys));
+      expect(records().single.toString(), isNot(contains('Ada')));
+      expect(state.lastSendError.value, isNull);
+    });
+
+    test(
+        'a typed message failing after a form failed on the same view is not '
+        'reported as the form', () async {
+      final records = failureRecords();
+      final state = openThread();
+      await Future<void>.delayed(Duration.zero);
+      const failure = FailedState.preRun(
+        threadKey: threadKey,
+        reason: FailureReason.serverError,
+        error: 'HTTP 503: Service Unavailable',
+      );
+      final formSession = _FakeAgentSession();
+      await state.sendA2uiAction(
+        action,
+        _SessionRuntime(connection, formSession),
+      );
+      formSession.emit(failure);
+
+      final messageSession = _FakeAgentSession();
+      await state.sendMessage(
+        const [TextPart('Hello')],
+        _SessionRuntime(connection, messageSession),
+      );
+      messageSession.emit(failure);
+
+      expect(state.lastSendError.value?.error, 'HTTP 503: Service Unavailable');
+      expect(records().last.attributes, isNot(contains('kind')));
+    });
+
+    test(
+        'a typed message that fails before its run starts is not reported as '
+        'a form', () async {
+      final records = failureRecords();
+      final state = openThread();
+      await Future<void>.delayed(Duration.zero);
+      final session = _FakeAgentSession();
+      await state.sendMessage(
+        const [TextPart('Hello')],
+        _SessionRuntime(connection, session),
+      );
+
+      session.emit(
+        const FailedState.preRun(
+          threadKey: threadKey,
+          reason: FailureReason.serverError,
+          error: 'HTTP 503: Service Unavailable',
+        ),
+      );
+
+      expect(state.lastSendError.value?.error, 'HTTP 503: Service Unavailable');
+      expect(records().single.attributes, isNot(contains('kind')));
+    });
   });
 
   group('isCancellable', () {

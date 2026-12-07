@@ -15,32 +15,16 @@ import 'package:soliplex_frontend/src/modules/room/room_providers.dart';
 import 'package:soliplex_frontend/src/modules/room/ui/a2ui/a2ui_action_chip.dart';
 import 'package:soliplex_frontend/src/modules/room/ui/a2ui/a2ui_scope.dart';
 import 'package:soliplex_frontend/src/modules/room/ui/a2ui/a2ui_surface_slot.dart';
+import 'package:soliplex_frontend/src/modules/room/ui/loading_message_tile.dart';
+import 'package:soliplex_frontend/src/modules/room/ui/no_response_tile_widget.dart';
 import 'package:soliplex_frontend/src/modules/room/ui/text_message_tile.dart';
 
 import '../../../../helpers/a2ui_fixtures.dart';
 import '../../../../helpers/test_logger.dart';
 
-const _surfaceId = 'a2ui-surface-call_1';
-
 const _incompleteNote = 'This could not be shown in full, so it takes no input';
 
 const _missingNote = 'Part of this answer could not be shown';
-
-/// The whole name form, then a message that fails on a Text with no text.
-Map<String, dynamic> _partialNameFormContent() => {
-      a2uiOperationsField: [
-        ...operationsOf(nameFormContent())!,
-        {
-          'version': '1.0',
-          'updateComponents': {
-            'surfaceId': 'name_form_call_1',
-            'components': [
-              {'id': 'extra', 'component': 'Text'},
-            ],
-          },
-        },
-      ],
-    };
 
 const _unsentNote = 'This button could not send its action';
 
@@ -71,32 +55,6 @@ Map<String, dynamic> _unnamedActionContent() => {
             operation,
       ],
     };
-
-ActivityRecord _surfaceRecord(Map<String, dynamic> content) => ActivityRecord(
-      messageId: _surfaceId,
-      activityType: a2uiSurfaceActivityType,
-      content: content,
-      timestamp: 0,
-    );
-
-/// A band that called `generate_a2ui` and showed [content] as its surface.
-ExecutionTracker _bandShowing(Map<String, dynamic> content) {
-  final activities = Signal<List<ActivityRecord>>([_surfaceRecord(content)]);
-  return ExecutionTracker(activities: activities, logger: testLogger())
-    ..observe(
-      const ServerToolCallStarted(
-        toolCallId: 'call_1',
-        toolName: 'generate_a2ui',
-      ),
-    )
-    ..observe(
-      ActivitySnapshot(
-        messageId: _surfaceId,
-        activityType: a2uiSurfaceActivityType,
-        content: content,
-      ),
-    );
-}
 
 Widget _wrap(Widget child) => ProviderScope(
       overrides: [
@@ -143,7 +101,7 @@ void main() {
 
   group('A2uiSurfaceSlot', () {
     testWidgets("draws the band's surface under a scope", (tester) async {
-      final band = _bandShowing(nameFormContent());
+      final band = bandShowing(nameFormContent());
       addTearDown(band.dispose);
 
       await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
@@ -159,7 +117,7 @@ void main() {
       final sink = MemorySink();
       LogManager.instance.addSink(sink);
       addTearDown(() => LogManager.instance.removeSink(sink));
-      final band = _bandShowing(_partialNameFormContent());
+      final band = bandShowing(partialNameFormContent());
       addTearDown(band.dispose);
       await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
       await tester.pump();
@@ -184,7 +142,7 @@ void main() {
       final sink = MemorySink();
       LogManager.instance.addSink(sink);
       addTearDown(() => LogManager.instance.removeSink(sink));
-      final band = _bandShowing({
+      final band = bandShowing({
         a2uiOperationsField: [
           {
             'version': '1.0',
@@ -214,7 +172,7 @@ void main() {
       final sink = MemorySink();
       LogManager.instance.addSink(sink);
       addTearDown(() => LogManager.instance.removeSink(sink));
-      final band = _bandShowing(_unnamedActionContent());
+      final band = bandShowing(_unnamedActionContent());
       addTearDown(band.dispose);
       await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
       await tester.pump();
@@ -240,16 +198,16 @@ void main() {
       LogManager.instance.addSink(sink);
       addTearDown(() => LogManager.instance.removeSink(sink));
       final activities = Signal<List<ActivityRecord>>([
-        _surfaceRecord(_partialNameFormContent()),
+        a2uiSurfaceRecord(partialNameFormContent()),
       ]);
       final band = ExecutionTracker(
         activities: activities,
         logger: testLogger(),
       )..observe(
           ActivitySnapshot(
-            messageId: _surfaceId,
+            messageId: a2uiSurfaceId,
             activityType: a2uiSurfaceActivityType,
-            content: _partialNameFormContent(),
+            content: partialNameFormContent(),
           ),
         );
       addTearDown(band.dispose);
@@ -257,7 +215,7 @@ void main() {
       await tester.pump();
       expect(find.text(_incompleteNote), findsOneWidget);
 
-      activities.value = [_surfaceRecord(nameFormContent())];
+      activities.value = [a2uiSurfaceRecord(nameFormContent())];
       await tester.pump();
       await tester.tap(find.text('Submit'));
       await tester.pump();
@@ -271,7 +229,7 @@ void main() {
     });
 
     testWidgets('draws nothing outside a scope', (tester) async {
-      final band = _bandShowing(nameFormContent());
+      final band = bandShowing(nameFormContent());
       addTearDown(band.dispose);
 
       await tester.pumpWidget(_wrap(A2uiSurfaceSlot(tracker: band)));
@@ -284,7 +242,7 @@ void main() {
       final sink = MemorySink();
       LogManager.instance.addSink(sink);
       addTearDown(() => LogManager.instance.removeSink(sink));
-      final band = _bandShowing(nameFormContent());
+      final band = bandShowing(nameFormContent());
       addTearDown(band.dispose);
       await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
       await tester.pump();
@@ -294,14 +252,14 @@ void main() {
       await tester.pump();
 
       expect(actions, hasLength(1));
-      expect(actions.single.messageId, _surfaceId);
+      expect(actions.single.messageId, a2uiSurfaceId);
       expect(actions.single.userAction['name'], 'submit_name');
       expect(actions.single.userAction['context'], {'name': 'Ada'});
       expect(sink.records, isEmpty);
     });
 
     testWidgets('takes no action while the thread is running', (tester) async {
-      final band = _bandShowing(nameFormContent());
+      final band = bandShowing(nameFormContent());
       addTearDown(band.dispose);
       enabled.value = false;
       await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
@@ -320,14 +278,14 @@ void main() {
       final sink = MemorySink();
       LogManager.instance.addSink(sink);
       addTearDown(() => LogManager.instance.removeSink(sink));
-      final band = _bandShowing(nameFormContent());
+      final band = bandShowing(nameFormContent());
       addTearDown(band.dispose);
       await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
       await tester.pump();
 
       // The press was already resolving when the run started.
       enabled.value = false;
-      await store.surface(_surfaceId).value!.dispatchAction(
+      await store.surface(a2uiSurfaceId).value!.dispatchAction(
         {
           'event': {'name': 'submit_name'},
         },
@@ -341,7 +299,7 @@ void main() {
       );
       expect(record.level, LogLevel.info);
       expect(record.attributes, {
-        'messageId': _surfaceId,
+        'messageId': a2uiSurfaceId,
         'action': 'submit_name',
       });
     });
@@ -349,7 +307,7 @@ void main() {
     testWidgets('keeps what the user typed when the reply commits', (
       tester,
     ) async {
-      final band = _bandShowing(nameFormContent());
+      final band = bandShowing(nameFormContent());
       addTearDown(band.dispose);
       await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
       await tester.pump();
@@ -372,7 +330,7 @@ void main() {
         logger: testLogger(),
       )..observe(
           ActivitySnapshot(
-            messageId: _surfaceId,
+            messageId: a2uiSurfaceId,
             activityType: a2uiSurfaceActivityType,
             content: nameFormContent(),
           ),
@@ -380,7 +338,7 @@ void main() {
       addTearDown(band.dispose);
       activities.value = [
         ActivityRecord(
-          messageId: _surfaceId,
+          messageId: a2uiSurfaceId,
           activityType: a2uiSurfaceActivityType,
           content: nameFormContent(),
           timestamp: 0,
@@ -391,7 +349,7 @@ void main() {
 
       activities.value = [
         ActivityRecord(
-          messageId: _surfaceId,
+          messageId: a2uiSurfaceId,
           activityType: a2uiSurfaceActivityType,
           content: nameFormContent(prompt: 'Your name, please?'),
           timestamp: 1,
@@ -409,9 +367,9 @@ void main() {
       // A history load can replace a reply's band with a replayed one under
       // the same message key, so the tile keeps its slot and hands it the new
       // band.
-      final shown = _bandShowing(nameFormContent());
+      final shown = bandShowing(nameFormContent());
       final replayed =
-          _bandShowing(nameFormContent(prompt: 'Your name, please?'));
+          bandShowing(nameFormContent(prompt: 'Your name, please?'));
       addTearDown(shown.dispose);
       addTearDown(replayed.dispose);
       await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: shown)));
@@ -429,7 +387,7 @@ void main() {
 
     Future<void> tapOpen(WidgetTester tester,
         {String key = 'sk-secret'}) async {
-      final band = _bandShowing(openUrlFormContent());
+      final band = bandShowing(openUrlFormContent());
       addTearDown(band.dispose);
       await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
       await tester.pump();
@@ -544,18 +502,123 @@ void main() {
     });
   });
 
+  group('tiles', () {
+    Widget loadingTile(ExecutionTracker band) => LoadingMessageTile(
+          roomId: 'r',
+          messageId: '_loading',
+          executionTracker: band,
+        );
+
+    Widget replyTile(ExecutionTracker band) => TextMessageTile(
+          roomId: 'r',
+          isStreaming: false,
+          executionTracker: band,
+          message: TextMessage.create(
+            id: 'm1',
+            user: ChatUser.assistant,
+            text: 'Here is a form.',
+            runId: 'run-1',
+          ),
+        );
+
+    testWidgets("a loading tile shows its band's form", (tester) async {
+      final band = bandShowing(nameFormContent());
+      addTearDown(band.dispose);
+
+      await tester.pumpWidget(scoped(loadingTile(band)));
+      await tester.pump();
+
+      expect(find.text('What should I call you?'), findsOneWidget);
+    });
+
+    testWidgets("a reply's tile shows its band's form", (tester) async {
+      final band = bandShowing(nameFormContent());
+      addTearDown(band.dispose);
+
+      await tester.pumpWidget(scoped(replyTile(band)));
+      await tester.pump();
+
+      expect(find.text('Here is a form.'), findsOneWidget);
+      expect(find.text('What should I call you?'), findsOneWidget);
+    });
+
+    testWidgets(
+        'what was typed while the reply loaded stays when the reply takes '
+        'over the band', (tester) async {
+      final band = bandShowing(nameFormContent());
+      addTearDown(band.dispose);
+      await tester.pumpWidget(scoped(loadingTile(band)));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'Ada');
+
+      await tester.pumpWidget(scoped(replyTile(band)));
+      await tester.pump();
+
+      expect(find.text('Here is a form.'), findsOneWidget);
+      expect(find.text('Ada'), findsOneWidget);
+    });
+
+    testWidgets(
+        'what was typed while the run went on stays when it ends without a '
+        'reply', (tester) async {
+      final band = bandShowing(nameFormContent());
+      addTearDown(band.dispose);
+      await tester.pumpWidget(scoped(loadingTile(band)));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'Ada');
+
+      await tester.pumpWidget(
+        scoped(
+          NoResponseTileWidget(
+            roomId: 'r',
+            besideReply: false,
+            executionTracker: band,
+            message: NoResponseTile.finished(
+              runId: 'run-1',
+              createdAt: DateTime(2026),
+              thinkingText: '',
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('Ada'), findsOneWidget);
+      expect(find.text('Run finished without a response'), findsNothing);
+    });
+  });
+
+  group('A2uiScope', () {
+    testWidgets('reports the actions of the store it is handed next', (
+      tester,
+    ) async {
+      final band = bandShowing(nameFormContent());
+      addTearDown(band.dispose);
+      await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
+      await tester.pump();
+
+      // Another thread's view hands the scope its own store.
+      final first = store;
+      addTearDown(first.dispose);
+      store = A2uiSurfaceStore();
+      await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
+      await tester.pump();
+      await tester.tap(find.text('Submit'));
+      await tester.pump();
+
+      expect(actions, hasLength(1));
+    });
+  });
+
   group('A2uiActionChip', () {
     testWidgets('names the action and lists what it sent', (tester) async {
       await tester.pumpWidget(
         _wrap(
-          A2uiActionChip(
-            message: a2uiActionMessage(
-              runId: 'run-1',
-              userAction: const {
-                'name': 'submit_name',
-                'context': {'name': 'Ada', 'nested': <String, Object?>{}},
-              },
-            ),
+          const A2uiActionChip(
+            action: {
+              'name': 'submit_name',
+              'context': {'name': 'Ada', 'nested': <String, Object?>{}},
+            },
           ),
         ),
       );
@@ -570,20 +633,24 @@ void main() {
     ) async {
       await tester.pumpWidget(
         _wrap(
-          A2uiActionChip(
-            message: a2uiActionMessage(
-              runId: 'run-1',
-              userAction: const {
-                'name': 'book',
-                'userMessage': 'Booked the meeting',
-                'context': <String, Object?>{},
-              },
-            ),
+          const A2uiActionChip(
+            action: {
+              'name': 'book',
+              'userMessage': 'Booked the meeting',
+              'context': <String, Object?>{},
+            },
           ),
         ),
       );
 
       expect(find.text('Booked the meeting'), findsOneWidget);
+    });
+
+    testWidgets('says only that a form sent it when the action is unreadable',
+        (tester) async {
+      await tester.pumpWidget(_wrap(const A2uiActionChip(action: null)));
+
+      expect(find.text('Sent from a form'), findsOneWidget);
     });
 
     testWidgets('a text tile shows an action message as the chip', (
@@ -603,7 +670,8 @@ void main() {
         ),
       );
 
-      expect(find.byType(A2uiActionChip), findsOneWidget);
+      expect(find.text('Sent: submit name'), findsOneWidget);
+      expect(find.text('name: Ada'), findsOneWidget);
       expect(find.textContaining('A2UI user action'), findsNothing);
     });
   });

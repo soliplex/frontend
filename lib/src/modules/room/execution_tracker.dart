@@ -88,10 +88,12 @@ class ExecutionTracker {
   ReadonlySignal<List<ActivityRecord>> get activities => _activities;
 
   /// Timeline of steps with their nested activity ids, in arrival
-  /// order. An activity that names a call in its content nests under that
-  /// call's step; one that names none nests under the step still active when
-  /// it arrives; any other is emitted as [TimelineStandaloneActivity]. The renderer resolves
-  /// each id against [activities] at paint time.
+  /// order. An activity that names a call this band holds, in its content or,
+  /// for an A2UI surface whose content has no `tool_call_id`, in its id, nests
+  /// under that call's step; any other nests under the step still active when
+  /// it arrives, or, with none active, is emitted as
+  /// [TimelineStandaloneActivity]. The renderer resolves each id against
+  /// [activities] at paint time.
   final Signal<List<TimelineEntry>> _timeline =
       Signal<List<TimelineEntry>>(const []);
   ReadonlySignal<List<TimelineEntry>> get timeline => _timeline;
@@ -227,7 +229,9 @@ class ExecutionTracker {
   /// through the signal.
   ///
   /// [namedCall] is the content's `tool_call_id`, which AG-UI does not
-  /// define but producers set to say which call an activity reports on.
+  /// define but producers set to say which call an activity reports on, or,
+  /// for an A2UI surface whose content has no `tool_call_id`, the call its id
+  /// names.
   /// When it names a call this band holds, the activity nests under that
   /// call wherever it sits: with calls running in parallel, the last one
   /// opened is not necessarily the one reporting.

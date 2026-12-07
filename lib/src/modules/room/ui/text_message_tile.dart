@@ -94,7 +94,7 @@ class TextMessageTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (isA2uiActionMessage(message)) {
-      return A2uiActionChip(message: message);
+      return A2uiActionChip(action: a2uiUserActionOf(message));
     }
     final theme = Theme.of(context);
     final isUser = message.user == ChatUser.user;

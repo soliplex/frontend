@@ -2,17 +2,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:soliplex_a2ui/soliplex_a2ui.dart';
 import 'package:soliplex_agent/soliplex_agent.dart';
 
 import 'package:soliplex_frontend/src/modules/room/execution_tracker.dart';
 import 'package:soliplex_frontend/src/modules/room/message_expansions.dart';
 import 'package:soliplex_frontend/src/modules/room/room_providers.dart';
+import 'package:soliplex_frontend/src/modules/room/ui/a2ui/a2ui_scope.dart';
 import 'package:soliplex_frontend/src/modules/room/ui/execution/execution_timeline.dart';
 import 'package:soliplex_frontend/src/modules/room/ui/execution/phase_indicator.dart';
 import 'package:soliplex_frontend/src/modules/room/ui/execution/thinking_block.dart';
 import 'package:soliplex_frontend/src/modules/room/ui/message_caption.dart';
 import 'package:soliplex_frontend/src/modules/room/ui/no_response_tile_widget.dart';
 
+import '../../../helpers/a2ui_fixtures.dart';
 import '../../../helpers/test_logger.dart';
 
 Widget _wrap(Widget child, {MessageExpansions? store}) => ProviderScope(
@@ -307,6 +310,224 @@ void main() {
       await tester.pump();
 
       expect(reported, ['run-7']);
+    });
+  });
+
+  group('a run whose band shows an A2UI surface', () {
+    late A2uiSurfaceStore store;
+
+    setUp(() => store = A2uiSurfaceStore());
+    tearDown(() => store.dispose());
+
+    Widget scoped(Widget child) => _wrap(
+          A2uiScope(
+            store: store,
+            enabled: Signal<bool>(true),
+            onAction: (_) {},
+            urlsToOpen: const Stream.empty(),
+            openUrl: (_) async {},
+            child: SingleChildScrollView(child: child),
+          ),
+        );
+
+    NoResponseTileWidget tile(TerminalReason reason, ExecutionTracker band) =>
+        NoResponseTileWidget(
+          roomId: 'r',
+          besideReply: false,
+          executionTracker: band,
+          message: _tile(reason: reason),
+          runId: 'run-1',
+          onReportRun: (_) {},
+        );
+
+    testWidgets('finished shows the form as its answer, under its author', (
+      tester,
+    ) async {
+      final band = bandShowing(nameFormContent());
+      addTearDown(band.dispose);
+
+      await tester.pumpWidget(scoped(tile(TerminalReason.finished, band)));
+      await tester.pump();
+
+      expect(find.text('What should I call you?'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('Assistant')).dy,
+        lessThan(tester.getTopLeft(find.text('What should I call you?')).dy),
+      );
+      expect(find.text('Run finished without a response'), findsNothing);
+      expect(find.text('Report a problem'), findsNothing);
+    });
+
+    testWidgets('cancelled still says so, without denying the form', (
+      tester,
+    ) async {
+      final band = bandShowing(nameFormContent());
+      addTearDown(band.dispose);
+
+      await tester.pumpWidget(scoped(tile(TerminalReason.cancelled, band)));
+      await tester.pump();
+
+      expect(find.text('What should I call you?'), findsOneWidget);
+      expect(find.text('Run cancelled'), findsOneWidget);
+      expect(find.text('Run cancelled without a response'), findsNothing);
+    });
+
+    testWidgets('failed still reports the failure, without denying the form', (
+      tester,
+    ) async {
+      final band = bandShowing(nameFormContent());
+      addTearDown(band.dispose);
+
+      await tester.pumpWidget(scoped(tile(TerminalReason.failed, band)));
+      await tester.pump();
+
+      expect(find.text('What should I call you?'), findsOneWidget);
+      expect(find.text('Run failed, no reason given'), findsOneWidget);
+      expect(find.text('Run failed without a response'), findsNothing);
+      expect(find.text('View or add a note'), findsOneWidget);
+    });
+
+    testWidgets('another kind of activity is not an answer', (tester) async {
+      const progress = {'tool_call_id': 'call_1', 'status': 'working'};
+      final band = ExecutionTracker(
+        activities: Signal<List<ActivityRecord>>([
+          const ActivityRecord(
+            messageId: 'progress-1',
+            activityType: 'progress',
+            content: progress,
+            timestamp: 0,
+          ),
+        ]),
+        logger: testLogger(),
+      )
+        ..observe(
+          const ServerToolCallStarted(toolCallId: 'call_1', toolName: 'search'),
+        )
+        ..observe(
+          const ActivitySnapshot(
+            messageId: 'progress-1',
+            activityType: 'progress',
+            content: progress,
+          ),
+        );
+      addTearDown(band.dispose);
+
+      await tester.pumpWidget(scoped(tile(TerminalReason.finished, band)));
+      await tester.pump();
+
+      expect(find.text('Run finished without a response'), findsOneWidget);
+      expect(find.text('Report a problem'), findsOneWidget);
+    });
+
+    testWidgets('a surface the store cannot build is not an answer', (
+      tester,
+    ) async {
+      final band = bandShowing({
+        'a2ui_operations': [
+          {
+            'version': '1.0',
+            'updateDataModel': {'surfaceId': 'orphan', 'path': '/'},
+          },
+        ],
+      });
+      addTearDown(band.dispose);
+
+      await tester.pumpWidget(scoped(tile(TerminalReason.finished, band)));
+      await tester.pump();
+
+      expect(store.surface(a2uiSurfaceId).value, isNull);
+      expect(store.isIncomplete(a2uiSurfaceId).value, isTrue);
+      expect(find.text('Run finished without a response'), findsOneWidget);
+      expect(find.text('Report a problem'), findsOneWidget);
+    });
+
+    testWidgets('a surface built with part of it turned away is not an answer',
+        (tester) async {
+      final band = bandShowing(partialNameFormContent());
+      addTearDown(band.dispose);
+
+      await tester.pumpWidget(scoped(tile(TerminalReason.finished, band)));
+      await tester.pump();
+
+      expect(store.surface(a2uiSurfaceId).value, isNotNull);
+      expect(store.isIncomplete(a2uiSurfaceId).value, isTrue);
+      expect(find.text('Run finished without a response'), findsOneWidget);
+      expect(find.text('Report a problem'), findsOneWidget);
+    });
+
+    testWidgets('a whole surface does not answer for a broken sibling', (
+      tester,
+    ) async {
+      final band =
+          bandShowingEach([nameFormContent(), partialNameFormContent()]);
+      addTearDown(band.dispose);
+
+      await tester.pumpWidget(scoped(tile(TerminalReason.finished, band)));
+      await tester.pump();
+
+      expect(store.isIncomplete('a2ui-surface-call_1').value, isFalse);
+      expect(store.isIncomplete('a2ui-surface-call_2').value, isTrue);
+      expect(find.text('Run finished without a response'), findsOneWidget);
+      expect(find.text('Report a problem'), findsOneWidget);
+    });
+
+    testWidgets('a surface arriving after the tile is built is its answer', (
+      tester,
+    ) async {
+      final activities = Signal<List<ActivityRecord>>(const []);
+      final band =
+          ExecutionTracker(activities: activities, logger: testLogger())
+            ..observe(
+              const ServerToolCallStarted(
+                toolCallId: 'call_1',
+                toolName: 'generate_a2ui',
+              ),
+            );
+      addTearDown(band.dispose);
+
+      await tester.pumpWidget(scoped(tile(TerminalReason.finished, band)));
+      await tester.pump();
+      expect(find.text('Run finished without a response'), findsOneWidget);
+
+      final content = nameFormContent();
+      activities.value = [
+        ActivityRecord(
+          messageId: a2uiSurfaceId,
+          activityType: a2uiSurfaceActivityType,
+          content: content,
+          timestamp: 0,
+        ),
+      ];
+      band.observe(
+        ActivitySnapshot(
+          messageId: a2uiSurfaceId,
+          activityType: a2uiSurfaceActivityType,
+          content: content,
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('What should I call you?'), findsOneWidget);
+      expect(find.text('Run finished without a response'), findsNothing);
+      expect(find.text('Report a problem'), findsNothing);
+    });
+
+    testWidgets('without a scope, nothing is drawn, so the notice stays', (
+      tester,
+    ) async {
+      final band = bandShowing(nameFormContent());
+      addTearDown(band.dispose);
+
+      await tester.pumpWidget(
+        _wrap(SingleChildScrollView(
+          child: tile(TerminalReason.finished, band),
+        )),
+      );
+      await tester.pump();
+
+      expect(find.text('What should I call you?'), findsNothing);
+      expect(find.text('Run finished without a response'), findsOneWidget);
+      expect(find.text('Report a problem'), findsOneWidget);
     });
   });
 

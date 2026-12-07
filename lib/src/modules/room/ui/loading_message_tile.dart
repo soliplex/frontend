@@ -39,9 +39,10 @@ class LoadingMessageTile extends StatelessWidget {
             messageId: messageId,
             tracker: executionTracker!,
           ),
-          // A surface the run shows before its reply starts shows here, and
-          // stays put when the reply's tile takes the band over: the store
-          // holds what the user typed.
+          // A surface the run shows before its reply starts shows here. It
+          // moves under the reply when the reply's tile takes the band over,
+          // or under the assistant's name when the run ends without a reply.
+          // What the user typed carries over: the store holds it.
           A2uiSurfaceSlot(
             key: const ValueKey('a2ui-surfaces'),
             tracker: executionTracker!,

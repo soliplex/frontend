@@ -748,14 +748,15 @@ class _ExecutionTimelineState extends ConsumerState<ExecutionTimeline> {
   }
 
   /// The row's label: any content carrying a non-empty `tool_name` string is
-  /// labelled with it, and otherwise the activity type is the label. AG-UI names
-  /// no vocabulary for what is inside an activity's content, so this is a
-  /// legibility preference rather than a schema — a payload without the key
-  /// renders under its type instead of losing its row.
+  /// labelled with it, an A2UI surface is labelled 'Interface', and otherwise
+  /// the activity type is the label. AG-UI names no vocabulary for what is
+  /// inside an activity's content, so this is a legibility preference rather
+  /// than a schema — a payload without the key renders under its type instead
+  /// of losing its row.
   static String _activityLabel(ActivityRecord activity) {
     final toolName = activity.content['tool_name'];
     if (toolName is String && toolName.isNotEmpty) return toolName;
-    // Drawn under the reply; the row says what it is.
+    // The surface itself is drawn in its run's tile; this row only names it.
     if (activity.activityType == a2uiSurfaceActivityType) return 'Interface';
     return activity.activityType;
   }

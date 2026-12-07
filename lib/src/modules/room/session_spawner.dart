@@ -62,16 +62,36 @@ class SessionSpawner {
   /// use it to persist state that won't survive the route guard's
   /// redirect. The spawner stays generic — what to persist is the
   /// caller's call.
+  ///
+  /// [a2uiUserAction] is the A2UI action the spawn answers, when it answers
+  /// one rather than [prompt]. A refused or failed spawn then says the form
+  /// was not sent; an expired sign-in at spawn only redirects. Every record
+  /// [spawn] logs names the action; those of [cancel]'s cleanup cannot.
+  ///
+  /// When [onSpawned] throws, the session it was handed is stopped, and the
+  /// failure is reported as for a spawn that failed.
   Future<void> spawn({
     required Future<AgentSession> Function() spawnFn,
     required Signal<SendError?> errorSignal,
     required List<MessagePart> prompt,
+    required Map<String, dynamic>? a2uiUserAction,
     required bool Function() isDisposed,
     required void Function(AgentSession) onSpawned,
     required void Function(AgentSessionState?) onStateTransition,
     void Function(List<MessagePart> prompt)? onAuthExpired,
   }) async {
     if (_pendingSpawn != null) return;
+    final actionAttributes = a2uiUserAction == null
+        ? const <String, Object?>{}
+        : a2uiActionLogAttributes(a2uiUserAction);
+    // A form's failure says the form was not sent; [prompt] is offered back
+    // as for any message, and is empty for a form.
+    SendError unsent(Object error, {required bool canRetry}) => SendError(
+          a2uiUserAction == null
+              ? error
+              : unsentFormMessage(error, canRetry: canRetry),
+          unsentText: encodeComposerDraft(prompt),
+        );
     _cancelled = false;
     errorSignal.value = null;
     onStateTransition(AgentSessionState.spawning);
@@ -81,21 +101,42 @@ class SessionSpawner {
       _pendingSpawn = future;
       final session = await future;
       if (_cancelled) return;
-      onSpawned(session); // Callback owns the dispose/attach decision.
-      succeeded = true;
+      try {
+        onSpawned(session); // Callback owns the dispose/attach decision.
+        succeeded = true;
+      } on Object catch (error, st) {
+        // Nothing would show the run, and the caller takes input again, so
+        // a second send would cancel it mid-run: it is stopped, and the
+        // message or form was not sent.
+        session
+          ..cancel()
+          ..dispose();
+        // `error:` is kept: what throws here is the caller's registry and
+        // view bookkeeping, which parses no input, so its text is a fault's
+        // own description and carries no credential.
+        _logger.error(
+          'Attaching the spawned session failed; stopped it',
+          error: error,
+          stackTrace: st,
+          attributes: actionAttributes,
+        );
+        errorSignal.value = unsent(error, canRetry: true);
+      }
     } on PermissionDeniedException catch (error) {
       if (_cancelled || isDisposed()) return;
       _logger.warning(
         'Spawn forbidden (403)',
         error: error,
+        attributes: actionAttributes,
       );
-      errorSignal.value =
-          SendError(error, unsentText: encodeComposerDraft(prompt));
+      // The backend refuses this user, so the same send would be refused.
+      errorSignal.value = unsent(error, canRetry: false);
     } on AuthException catch (error) {
       if (_cancelled || isDisposed()) return;
       _logger.warning(
         'Spawn hit AuthException; funneling to markSessionExpired',
         error: error,
+        attributes: actionAttributes,
       );
       // The persistence callback runs first so the caller can save
       // state the redirect would otherwise drop, but a throw here must
@@ -107,6 +148,7 @@ class SessionSpawner {
           'onAuthExpired callback threw; continuing to markSessionExpired',
           error: callbackError,
           stackTrace: st,
+          attributes: actionAttributes,
         );
       }
       _auth.markSessionExpired();
@@ -118,9 +160,9 @@ class SessionSpawner {
         'Spawn failed',
         error: error,
         stackTrace: st,
+        attributes: actionAttributes,
       );
-      errorSignal.value =
-          SendError(error, unsentText: encodeComposerDraft(prompt));
+      errorSignal.value = unsent(error, canRetry: true);
     } finally {
       _pendingSpawn = null;
       if (!_cancelled && !succeeded) {

@@ -10,7 +10,7 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 
 ### Added
 
-- **Interactive answers (A2UI):** a room's agent can show a card, a table or
+- **Interactive answers (A2UI):** a room's agent can show a card, a list or
   a form under its reply, drawn in the app's own style. Pressing a button on
   one sends what you entered back to the agent as your next turn, shown as a
   chip naming what you did and the values sent. Surfaces stay in the thread
@@ -25,8 +25,16 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   logged for diagnostics. A button that opens an address first shows the
   whole address and opens it only when you confirm, since the agent can
   build the address from what you typed; if your device reports it couldn't
-  open it, a banner says so (a browser never reports that). The backend's
-  A2UI support (soliplex#1564) is needed.
+  open it, a banner says so (a browser never reports that). A reply that is
+  only surfaces shows them under the assistant's name; a run that failed or
+  was cancelled still says so beside them, and a finished one with any
+  surface not shown in full still says it finished without a response and
+  offers "Report a problem". In the open thread, a form whose send fails
+  before the agent receives it says so in the error banner, and that it can
+  be sent again unless the backend refused you; if your sign-in expired, you
+  are sent to sign in and fill the form in again. Such a failure leaves a
+  log record naming the action and the surface, never the values entered.
+  The backend's A2UI support (soliplex#1564) is needed.
 - `soliplex_a2ui`, a new workspace package that renders A2UI surfaces sent as
   AG-UI activities; the only package that imports `a2ui_flutter`.
 - `soliplex_agent`: `AgentRuntime.spawn` takes `a2uiUserAction`, a turn

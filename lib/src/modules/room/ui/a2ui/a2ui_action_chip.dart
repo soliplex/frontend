@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:soliplex_agent/soliplex_agent.dart';
 import 'package:soliplex_design/soliplex_design.dart';
 
 /// What the user did on an A2UI surface, shown where their message would
@@ -7,15 +6,15 @@ import 'package:soliplex_design/soliplex_design.dart';
 ///
 /// The message itself is JSON for the agent to read, so it is not shown.
 class A2uiActionChip extends StatelessWidget {
-  const A2uiActionChip({required this.message, super.key});
+  const A2uiActionChip({required this.action, super.key});
 
-  /// A message [isA2uiActionMessage] recognises.
-  final TextMessage message;
+  /// The action the message carries, or null when it holds none that can be
+  /// read.
+  final Map<String, dynamic>? action;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final action = a2uiUserActionOf(message);
     final values = _values(action?['context']);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.end,
@@ -41,8 +40,9 @@ class A2uiActionChip extends StatelessWidget {
     );
   }
 
-  /// The surface's own words for the action when it gave some, else the
-  /// action's name.
+  /// The surface's own words for the action when it gave some, else "Sent:"
+  /// and the action's name with its underscores as spaces, else "Sent from a
+  /// form".
   static String _label(Map<String, dynamic>? action) {
     final userMessage = action?['userMessage'];
     if (userMessage is String && userMessage.trim().isNotEmpty) {
@@ -55,7 +55,8 @@ class A2uiActionChip extends StatelessWidget {
     return 'Sent from a form';
   }
 
-  /// The submitted values worth a line each: those with a short form.
+  /// The submitted values that are a string, a number or a bool, a line each.
+  /// Any other value, null included, is left out.
   static List<(String, String)> _values(Object? context) {
     if (context is! Map) return const [];
     return [

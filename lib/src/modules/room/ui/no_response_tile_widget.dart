@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:signals_flutter/signals_flutter.dart';
 import 'package:soliplex_agent/soliplex_agent.dart';
 
 import '../execution_tracker.dart';
+import 'a2ui/a2ui_scope.dart';
 import 'a2ui/a2ui_surface_slot.dart';
 import 'execution/phase_indicator.dart';
 import 'execution/execution_timeline.dart';
@@ -52,17 +54,30 @@ class NoResponseTileWidget extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (!besideReply) ..._standingIn(Theme.of(context)),
-        _TerminalReasonBubble(
-          reason: message.reason,
-          errorDetail: message.errorDetail,
-          besideReply: besideReply,
-        ),
-        if (reportLabel != null && runId != null && onReportRun != null)
-          SoliplexButton.text(
-            isCompact: true,
-            onPressed: () => onReportRun!(runId!),
-            child: Text(reportLabel),
-          ),
+        // Built after the surface slot, which feeds the store this reads.
+        Watch((context) {
+          final answered = besideReply || _showsSurface(context);
+          if (!_reportsOutcome(reason: message.reason, answered: answered)) {
+            return const SizedBox.shrink();
+          }
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _TerminalReasonBubble(
+                reason: message.reason,
+                errorDetail: message.errorDetail,
+                answered: answered,
+              ),
+              if (reportLabel != null && runId != null && onReportRun != null)
+                SoliplexButton.text(
+                  isCompact: true,
+                  onPressed: () => onReportRun!(runId!),
+                  child: Text(reportLabel),
+                ),
+            ],
+          );
+        }),
         if (message.createdAt != null) MessageCaption(time: message.createdAt!),
         if (message.errorDetail case final detail?
             when detail.trim().isNotEmpty) ...[
@@ -73,8 +88,26 @@ class NoResponseTileWidget extends StatelessWidget {
     );
   }
 
+  /// Whether this tile's band answers with A2UI surfaces: it has at least
+  /// one, and its store built every one in full. A surface is an answer, as a
+  /// reply is, but only where a scope draws it: content the store turns away
+  /// draws nothing, and a surface built from part of its content takes no
+  /// input, so either leaves the run unanswered whatever its siblings show.
+  bool _showsSurface(BuildContext context) {
+    final band = executionTracker;
+    final scope = A2uiScope.maybeOf(context);
+    if (band == null || scope == null) return false;
+    final store = scope.store;
+    final ids = a2uiSurfaceIds(band.timeline.value, band.activities.value);
+    return ids.isNotEmpty &&
+        ids.every(
+          (id) =>
+              store.surface(id).value != null && !store.isIncomplete(id).value,
+        );
+  }
+
   /// What the tile shows when it stands in for its run: the run's work, its
-  /// reasoning, and who the notice speaks for.
+  /// reasoning, who the notice or the surfaces speak for, and the surfaces.
   List<Widget> _standingIn(ThemeData theme) {
     final hasTracker = executionTracker != null;
     // Children that hold state, or have state below them, are keyed: the phase
@@ -103,12 +136,6 @@ class NoResponseTileWidget extends StatelessWidget {
           messageId: message.id,
           text: message.thinkingText,
         ),
-      // A run whose only answer was a surface still shows it.
-      if (hasTracker)
-        A2uiSurfaceSlot(
-          key: const ValueKey('a2ui-surfaces'),
-          tracker: executionTracker!,
-        ),
       Text(
         'Assistant',
         style: theme.textTheme.labelSmall?.copyWith(
@@ -116,9 +143,25 @@ class NoResponseTileWidget extends StatelessWidget {
         ),
       ),
       const SizedBox(height: SoliplexSpacing.s1),
+      // The surfaces of a run that ended with no reply, however it ended.
+      if (hasTracker)
+        A2uiSurfaceSlot(
+          key: const ValueKey('a2ui-surfaces'),
+          tracker: executionTracker!,
+        ),
     ];
   }
 }
+
+/// Whether a tile reports how its run ended, given whether the run [answered]
+/// with a reply or a surface. An answer speaks for a run that finished; a run
+/// that failed or was cancelled may have stopped short of what it meant to
+/// say, so that is still reported beside the answer.
+bool _reportsOutcome({
+  required TerminalReason reason,
+  required bool answered,
+}) =>
+    !answered || reason != TerminalReason.finished;
 
 /// What the report affordance offers for a run that ended this way, or null
 /// when it offers nothing.
@@ -145,12 +188,14 @@ class _TerminalReasonBubble extends StatelessWidget {
   const _TerminalReasonBubble({
     required this.reason,
     this.errorDetail,
-    required this.besideReply,
+    required this.answered,
   });
 
   final TerminalReason reason;
   final String? errorDetail;
-  final bool besideReply;
+
+  /// Whether the run answered with a reply or a surface.
+  final bool answered;
 
   @override
   Widget build(BuildContext context) {
@@ -161,17 +206,18 @@ class _TerminalReasonBubble extends StatelessWidget {
         ),
       TerminalReason.failed => (
           Icons.error_outline,
-          switch ((errorDetail, besideReply)) {
+          switch ((errorDetail, answered)) {
             (final detail?, _) when detail.trim().isNotEmpty =>
               'Run failed: $detail',
-            // The reply above it is the run's response.
+            // The reply or surface above it is the run's response.
             (_, true) => 'Run failed, no reason given',
             (_, false) => 'Run failed without a response',
           },
         ),
       TerminalReason.cancelled => (
           Icons.cancel_outlined,
-          'Run cancelled without a response',
+          // The reply or surface above it is the run's response.
+          answered ? 'Run cancelled' : 'Run cancelled without a response',
         ),
     };
     return NoticeBubble(icon: icon, label: label);

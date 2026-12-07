@@ -5,8 +5,8 @@ import '../../../shared/selectable_content.dart';
 import '../send_error.dart';
 import 'copy_button.dart';
 
-/// Reports a message that could not be sent, with its error to select or
-/// copy, and a dismiss.
+/// Reports a send that failed, a typed message or a form's action, with its
+/// error to select or copy, and a dismiss.
 class SendErrorBanner extends StatelessWidget {
   const SendErrorBanner({
     super.key,
