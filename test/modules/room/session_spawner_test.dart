@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:soliplex_agent/soliplex_agent.dart';
+import 'package:soliplex_logging/soliplex_logging.dart';
 
 import 'package:soliplex_frontend/src/modules/auth/auth_session.dart';
 import 'package:soliplex_frontend/src/modules/auth/auth_tokens.dart';
@@ -43,6 +44,20 @@ class _StubAgentSession implements AgentSession {
       );
 }
 
+const _action = <String, dynamic>{
+  'name': 'submit_name',
+  'surfaceId': 'name_form_call_1',
+  'sourceComponentId': 'submit',
+  'context': {'name': 'Ada'},
+};
+
+MemorySink _captureLogs() {
+  final sink = MemorySink();
+  LogManager.instance.addSink(sink);
+  addTearDown(() => LogManager.instance.removeSink(sink));
+  return sink;
+}
+
 void main() {
   group('SessionSpawner', () {
     test('emits spawning on entry and nothing else on success', () async {
@@ -55,6 +70,7 @@ void main() {
         spawnFn: () async => session,
         errorSignal: errorSignal,
         prompt: [TextPart('hi')],
+        a2uiUserAction: null,
         isDisposed: () => false,
         onSpawned: (s) => received = s,
         onStateTransition: transitions.add,
@@ -73,6 +89,7 @@ void main() {
         spawnFn: () async => throw StateError('boom'),
         errorSignal: errorSignal,
         prompt: [TextPart('hi')],
+        a2uiUserAction: null,
         isDisposed: () => false,
         onSpawned: (_) {},
         onStateTransition: transitions.add,
@@ -83,22 +100,57 @@ void main() {
       expect(errorSignal.value!.unsentText, 'hi');
     });
 
-    test('emits null and surfaces error when onSpawned throws', () async {
+    test('stops a session it could not attach, and offers the message back',
+        () async {
+      final sink = _captureLogs();
+      final session = _StubAgentSession();
       final transitions = <AgentSessionState?>[];
       final errorSignal = Signal<SendError?>(null);
 
       await SessionSpawner(auth: _authInActiveSession()).spawn(
-        spawnFn: () async => _StubAgentSession(),
+        spawnFn: () async => session,
         errorSignal: errorSignal,
         prompt: [TextPart('hi')],
+        a2uiUserAction: null,
         isDisposed: () => false,
         onSpawned: (_) => throw StateError('attach failed'),
         onStateTransition: transitions.add,
       );
 
+      expect(session.cancelCalled, isTrue);
+      expect(session.disposed, isTrue);
       expect(transitions, [AgentSessionState.spawning, isNull]);
-      expect(errorSignal.value, isNotNull);
+      expect(errorSignal.value!.error, isA<StateError>());
       expect(errorSignal.value!.unsentText, 'hi');
+      expect(
+        sink.records.map((r) => r.message),
+        ['Attaching the spawned session failed; stopped it'],
+      );
+    });
+
+    test('a form whose session could not be attached says it was not sent',
+        () async {
+      final sink = _captureLogs();
+      final errorSignal = Signal<SendError?>(null);
+
+      await SessionSpawner(auth: _authInActiveSession()).spawn(
+        spawnFn: () async => _StubAgentSession(),
+        errorSignal: errorSignal,
+        prompt: const [],
+        a2uiUserAction: _action,
+        isDisposed: () => false,
+        onSpawned: (_) => throw StateError('attach failed'),
+        onStateTransition: (_) {},
+      );
+
+      expect(
+        errorSignal.value!.error,
+        'The form could not be sent; try again. Bad state: attach failed',
+      );
+      final record = sink.records.single;
+      expect(record.level, LogLevel.error);
+      expect(record.attributes['name'], 'submit_name');
+      expect(record.attributes, isNot(contains('context')));
     });
 
     test(
@@ -111,6 +163,7 @@ void main() {
         spawnFn: () async => throw StateError('boom'),
         errorSignal: errorSignal,
         prompt: [TextPart('hi')],
+        a2uiUserAction: null,
         isDisposed: () => true,
         onSpawned: (_) {},
         onStateTransition: transitions.add,
@@ -133,6 +186,7 @@ void main() {
         spawnFn: () => completer.future,
         errorSignal: errorSignal,
         prompt: [TextPart('hi')],
+        a2uiUserAction: null,
         isDisposed: () => false,
         onSpawned: (_) => onSpawnedCalled = true,
         onStateTransition: transitions.add,
@@ -170,6 +224,7 @@ void main() {
         spawnFn: () => firstCompleter.future,
         errorSignal: errorSignal,
         prompt: [TextPart('first')],
+        a2uiUserAction: null,
         isDisposed: () => false,
         onSpawned: (s) => firstReceived = s,
         onStateTransition: transitions.add,
@@ -185,6 +240,7 @@ void main() {
         },
         errorSignal: errorSignal,
         prompt: [TextPart('second')],
+        a2uiUserAction: null,
         isDisposed: () => false,
         onSpawned: (_) => secondOnSpawnedCalled = true,
         onStateTransition: transitions.add,
@@ -220,6 +276,7 @@ void main() {
         spawnFn: () => completer.future,
         errorSignal: Signal<SendError?>(null),
         prompt: [TextPart('hi')],
+        a2uiUserAction: null,
         isDisposed: () => false,
         onSpawned: (_) {},
         onStateTransition: (_) {},
@@ -245,6 +302,7 @@ void main() {
         spawnFn: () => throw StateError('sync boom'),
         errorSignal: errorSignal,
         prompt: [TextPart('hi')],
+        a2uiUserAction: null,
         isDisposed: () => false,
         onSpawned: (_) {},
         onStateTransition: transitions.add,
@@ -265,6 +323,7 @@ void main() {
         spawnFn: () async => session,
         errorSignal: Signal<SendError?>(null),
         prompt: [TextPart('hi')],
+        a2uiUserAction: null,
         isDisposed: () => false,
         onSpawned: (_) {},
         onStateTransition: (_) {},
@@ -293,6 +352,7 @@ void main() {
         ),
         errorSignal: errorSignal,
         prompt: parts,
+        a2uiUserAction: null,
         isDisposed: () => false,
         onSpawned: (_) => fail('spawn should not have succeeded'),
         onStateTransition: (_) {},
@@ -331,6 +391,7 @@ void main() {
         ),
         errorSignal: errorSignal,
         prompt: [TextPart('hello')],
+        a2uiUserAction: null,
         isDisposed: () => false,
         onSpawned: (_) => fail('spawn should not have succeeded'),
         onStateTransition: (_) {},
@@ -338,6 +399,29 @@ void main() {
       );
 
       expect(auth.session.value, isA<ExpiredSession>());
+    });
+
+    test('names the form when onAuthExpired throws for one', () async {
+      final sink = _captureLogs();
+
+      await SessionSpawner(auth: _authInActiveSession()).spawn(
+        spawnFn: () => Future<AgentSession>.error(
+          AuthException(statusCode: 401, message: 'JWT validation failed'),
+        ),
+        errorSignal: Signal<SendError?>(null),
+        prompt: [TextPart('[submit_name]')],
+        a2uiUserAction: _action,
+        isDisposed: () => false,
+        onSpawned: (_) => fail('spawn should not have succeeded'),
+        onStateTransition: (_) {},
+        onAuthExpired: (_) => throw Exception('storage denied'),
+      );
+
+      final record = sink.records.singleWhere(
+        (r) => r.message.startsWith('onAuthExpired callback threw'),
+      );
+      expect(record.attributes['name'], 'submit_name');
+      expect(record.attributes['surfaceId'], 'name_form_call_1');
     });
 
     test('surfaces PermissionDeniedException inline without funneling',
@@ -352,6 +436,7 @@ void main() {
         ),
         errorSignal: errorSignal,
         prompt: [TextPart('hello')],
+        a2uiUserAction: null,
         isDisposed: () => false,
         onSpawned: (_) => fail('spawn should not have succeeded'),
         onStateTransition: (_) {},
@@ -372,6 +457,7 @@ void main() {
         spawnFn: () => Future<AgentSession>.error(Exception('network down')),
         errorSignal: errorSignal,
         prompt: [TextPart('hello')],
+        a2uiUserAction: null,
         isDisposed: () => false,
         onSpawned: (_) => fail('spawn should not have succeeded'),
         onStateTransition: (_) {},

@@ -15,8 +15,8 @@ final Logger _logger = LogManager.instance.getLogger('soliplex.a2ui_scope');
 /// actions ask to open ([urlsToOpen]), and what opens one the user confirms
 /// ([openUrl]).
 ///
-/// A tile below draws its surfaces only under a scope, so a timeline built
-/// without one, as a test or a mockup builds it, draws none.
+/// An `A2uiSurfaceSlot` below draws nothing outside a scope, so a timeline
+/// built without one, as a test or a mockup builds it, draws no surfaces.
 class A2uiScope extends StatefulWidget {
   const A2uiScope({
     required this.store,

@@ -1555,8 +1555,9 @@ class _RoomScreenState extends State<RoomScreen> {
 
   /// Pastes the clipboard's text into the composer, unless a later chord
   /// identified by something other than [chord] has taken the paste over.
-  /// [_handleKey] establishes before calling this that the composer is unfocused
-  /// and that no drawer, dialog, or route sits above this one.
+  /// [_handleKey] establishes before calling this that neither the composer, the
+  /// PDF pane nor an A2UI surface has focus, and that no drawer, dialog, or route
+  /// sits above this one.
   ///
   /// A failed read is logged and swallowed; the composer keeps whatever it
   /// already held. Pressing the chord again with the composer focused reaches

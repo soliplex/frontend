@@ -137,6 +137,10 @@ class ThreadViewState {
   /// null for a session attached without one (restored from the registry,
   /// or a followed run).
   List<MessagePart>? _attachedPrompt;
+
+  /// The A2UI user action the attached session answers, when the caller
+  /// started it from one.
+  Map<String, dynamic>? _attachedA2uiAction;
   void Function()? _runStateUnsub;
   void Function()? _reconnectStatusUnsub;
   void Function()? _authUnsub;
@@ -407,9 +411,9 @@ class ThreadViewState {
   /// Starts a turn answering what the user did on an A2UI surface:
   /// [userAction], as `A2uiSurfaceAction.userAction` reports it.
   ///
-  /// Turned away, as [sendMessage] is, while a session is attached. The turn
-  /// has no typed message, so a failure puts nothing back in the composer:
-  /// an empty draft is neither restored nor saved.
+  /// Turned away, as [sendMessage] is, while a session is spawning or
+  /// attached. The turn has no typed message, so a failure puts nothing back
+  /// in the composer: an empty draft is neither restored nor saved.
   Future<void> sendA2uiAction(
     Map<String, dynamic> userAction,
     AgentRuntime runtime, {
@@ -463,12 +467,17 @@ class ThreadViewState {
       ),
       errorSignal: _lastSendError,
       prompt: prompt,
+      a2uiUserAction: a2uiUserAction,
       isDisposed: () => _isDisposed,
       onAuthExpired: _persistComposer,
       onSpawned: (session) {
         _registry.register(threadKey, session);
         if (_isDisposed) return;
-        _attachSession(session, prompt: prompt);
+        _attachSession(
+          session,
+          prompt: prompt,
+          a2uiUserAction: a2uiUserAction,
+        );
       },
       onStateTransition: (state) {
         if (_isDisposed) return;
@@ -504,7 +513,11 @@ class ThreadViewState {
     _activeSession.value?.cancel();
   }
 
-  void _attachSession(AgentSession session, {List<MessagePart>? prompt}) {
+  void _attachSession(
+    AgentSession session, {
+    List<MessagePart>? prompt,
+    Map<String, dynamic>? a2uiUserAction,
+  }) {
     if (_isDisposed) return;
     _cancelToken?.cancel('session attached');
     // A spawn into a new thread attaches the session the view already
@@ -512,11 +525,13 @@ class ThreadViewState {
     // as historical while the session still moves them to other keys.
     if (identical(session, _activeSession.value)) {
       _attachedPrompt = prompt;
+      _attachedA2uiAction = a2uiUserAction;
       return;
     }
     _detachSession();
     _activeSession.value = session;
     _attachedPrompt = prompt;
+    _attachedA2uiAction = a2uiUserAction;
     _sessionState.value = session.state;
     _runStateUnsub = session.runState.subscribe(_onRunState);
     // `subscribe` fires synchronously with the new session's current
@@ -577,6 +592,8 @@ class ThreadViewState {
         // A failure with no run ended before the message was sent, so no
         // run holds it, and it goes back to the composer.
         final unsent = runId == null ? _attachedPrompt : null;
+        final action = _attachedA2uiAction;
+        final formUnsent = runId == null && action != null;
         _detachSession();
         contextUsage.sendEnded(conversation?.transcript);
         if (reason == FailureReason.authExpired) {
@@ -588,18 +605,35 @@ class ThreadViewState {
           // banner so the user sees what happened before the redirect.
           _auth.markSessionExpired();
         }
-        if (reason == FailureReason.internalError ||
-            reason == FailureReason.serverError) {
-          // Both reasons surface to the user only as a friendly string, so
-          // this record is what ties the failure to a run. `error` is left
-          // off: for a server error it is the backend's own text.
-          _logger.error(
-            'Thread run failed: ${reason.name}',
-            attributes: {'runId': runId},
-          );
+        final serverSide = reason == FailureReason.internalError ||
+            reason == FailureReason.serverError;
+        if (serverSide || action != null) {
+          // Ties the failure to the thread, the run once one exists and, for
+          // a form, its action. The orchestrator logs the thrown error on its
+          // start, stream, resume and tool paths, but nothing for a backend's
+          // RUN_ERROR, whose message reaches only this record; so a server
+          // error carries its reason here, included on trust. An internal
+          // error's text can echo what it failed on, so it is left off. A
+          // form's other failures, such as an expired sign-in or a lost
+          // connection, are warnings.
+          final message = 'Thread run failed: ${reason.name}';
+          final attributes = {
+            'threadId': threadId,
+            'runId': runId,
+            if (reason == FailureReason.serverError) 'error': error,
+            if (action != null) ...a2uiActionLogAttributes(action),
+          };
+          if (serverSide) {
+            _logger.error(message, attributes: attributes);
+          } else {
+            _logger.warning(message, attributes: attributes);
+          }
         }
+        final friendly = _friendlyMessage(reason, error);
         _lastSendError.value = SendError(
-          _friendlyMessage(reason, error),
+          formUnsent
+              ? unsentFormMessage(friendly, canRetry: _formCanRetry(reason))
+              : friendly,
           unsentText: unsent == null ? null : encodeComposerDraft(unsent),
         );
         if (conversation != null) {
@@ -671,6 +705,7 @@ class ThreadViewState {
     _reconnectStatusUnsub = null;
     _activeSession.value = null;
     _attachedPrompt = null;
+    _attachedA2uiAction = null;
     _streamingState.value = null;
     _activeRunId.value = null;
     _sessionState.value = null;
@@ -680,6 +715,23 @@ class ThreadViewState {
       _reconnectStatus.value = null;
     }
   }
+
+  /// Whether a form whose run failed for [reason] before it began can be sent
+  /// again from its own button. The form keeps what the user typed and takes
+  /// input again once the session detaches, unless the redirect to sign-in
+  /// takes the user away; and a backend that refused the user refuses again.
+  static bool _formCanRetry(FailureReason reason) => switch (reason) {
+        FailureReason.authExpired || FailureReason.permissionDenied => false,
+        FailureReason.serverError ||
+        FailureReason.networkLost ||
+        FailureReason.streamEndedEarly ||
+        FailureReason.streamResumeFailed ||
+        FailureReason.rateLimited ||
+        FailureReason.toolExecutionFailed ||
+        FailureReason.internalError ||
+        FailureReason.cancelled =>
+          true,
+      };
 
   /// Translates orchestrator failure copy into user-facing copy.
   ///
@@ -1000,7 +1052,6 @@ class ThreadViewState {
     contextUsage.dispose();
     a2uiSurfaces.dispose();
     unawaited(_a2uiUrlsToOpen.close());
-    acceptsA2uiActions.dispose();
   }
 
   /// Cancels the active run and pending history fetch when the auth

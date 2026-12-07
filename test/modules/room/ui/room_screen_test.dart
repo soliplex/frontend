@@ -41,6 +41,7 @@ import 'package:soliplex_frontend/src/shared/type_to_focus.dart';
 import 'package:soliplex_frontend/src/modules/room/file_sort.dart';
 import 'package:soliplex_frontend/src/modules/room/file_sort_preference.dart';
 import 'package:soliplex_frontend/src/modules/room/ui/room_screen.dart';
+import 'package:soliplex_frontend/src/modules/room/ui/send_error_banner.dart';
 import 'package:soliplex_frontend/src/modules/room/ui/thread_sidebar.dart';
 import 'package:soliplex_frontend/src/modules/room/ui/thread_tile.dart';
 import 'package:soliplex_frontend/src/modules/room/file_downloads_registry.dart';
@@ -132,6 +133,24 @@ class _ScriptedAgUiStreamClient extends FakeAgUiStreamClient {
     void Function(ReconnectStatus)? onReconnectStatus,
   }) =>
       events.stream.map((event) => DecodedEvent(event, const {}));
+}
+
+/// A stream client that keeps each run's input and streams what a test adds
+/// to [events], so a run stays going until the test closes it.
+class _HeldAgUiStreamClient extends RecordingAgUiStreamClient {
+  final events = StreamController<DecodeOutcome>();
+
+  @override
+  Stream<DecodeOutcome> runAgent(
+    String endpoint,
+    SimpleRunAgentInput input, {
+    CancelToken? cancelToken,
+    ResumePolicy? resumePolicy,
+    void Function(ReconnectStatus)? onReconnectStatus,
+  }) {
+    inputs.add(input);
+    return events.stream;
+  }
 }
 
 /// A scripted stream client whose every run reports a reconnect under way.
@@ -6540,6 +6559,117 @@ void main() {
       await tapSegment(tester, 'Size');
 
       expect(rowsInOrder(tester, ['a.pdf', 'b.pdf']), ['b.pdf', 'a.pdf']);
+    });
+  });
+
+  group('an A2UI form in a thread', () {
+    setUpAll(registerLiveSessionFallbacks);
+
+    testWidgets(
+        'answers its run and sends what was typed when Submit is tapped',
+        (tester) async {
+      final stored = StoredHistoryApi()
+        ..nextRooms = [Room(id: 'room-1', name: 'Test Room')]
+        ..nextThreads = [
+          ThreadInfo(
+            id: 'thread-1',
+            roomId: 'room-1',
+            name: 'Test thread',
+            createdAt: DateTime(2026, 3, 1),
+          ),
+        ]
+        ..nextCreateRun = RunInfo(
+          id: 'run-2',
+          threadId: 'thread-1',
+          createdAt: DateTime(2026, 3, 1),
+        )
+        // A run whose only answer is the form.
+        ..stored = [
+          (
+            runId: 'run-1',
+            userMessageId: 'u1',
+            prompt: 'Ask my name',
+            events: [
+              RunStartedEvent(threadId: 'thread-1', runId: 'run-1'),
+              const ToolCallStartEvent(
+                toolCallId: 'call_1',
+                toolCallName: 'generate_a2ui',
+              ),
+              const ToolCallEndEvent(toolCallId: 'call_1'),
+              ActivitySnapshotEvent(
+                messageId: a2uiSurfaceId,
+                activityType: a2uiSurfaceActivityType,
+                content: nameFormContent(),
+              ),
+              RunFinishedEvent(threadId: 'thread-1', runId: 'run-1'),
+            ],
+          ),
+        ];
+      final stream = _HeldAgUiStreamClient();
+      tester.view.physicalSize = const Size(1200, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          messageExpansionsProvider.overrideWithValue(MessageExpansions()),
+        ],
+        child: MaterialApp(
+          theme: soliplexLightTheme(),
+          home: RoomScreen(
+            appName: 'Test App',
+            serverEntry:
+                createTestServerEntry(api: stored, agUiStreamClient: stream),
+            roomId: 'room-1',
+            threadId: 'thread-1',
+            runtimeManager: runtimeManager,
+            registry: registry,
+            uploadRegistry: uploadRegistry,
+            downloadRegistry: downloadRegistry,
+            fileSort: fileSort,
+            documentSelections: DocumentSelections(),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('What should I call you?'), findsOneWidget);
+      expect(find.text('Run finished without a response'), findsNothing);
+      expect(find.text('Report a problem'), findsNothing);
+
+      final field = find.descendant(
+        of: find.byType(A2uiSurfaceView),
+        matching: find.byType(TextField),
+      );
+      bool formEnabled() =>
+          tester.widget<A2uiSurfaceView>(find.byType(A2uiSurfaceView)).enabled;
+      await tester.enterText(field, 'Ada');
+      await tester.tap(find.text('Submit'));
+      // Not settled: the running turn animates until it ends.
+      await tester.pump();
+      await tester.pump();
+
+      expect(formEnabled(), isFalse, reason: 'the turn it started is going');
+      final runId = stream.inputs.single.runId!;
+      stream.events
+        ..add(DecodedEvent(
+          RunStartedEvent(threadId: 'thread-1', runId: runId),
+          const {},
+        ))
+        ..add(DecodedEvent(
+          RunFinishedEvent(threadId: 'thread-1', runId: runId),
+          const {},
+        ));
+      await stream.events.close();
+      await tester.pumpAndSettle();
+      expect(formEnabled(), isTrue, reason: 'the turn it started has ended');
+      expect(find.byType(SendErrorBanner), findsNothing);
+
+      final sent = stream.inputs.single.forwardedProps as Map<String, dynamic>;
+      final userAction = (sent['a2uiAction'] as Map)['userAction'] as Map;
+      expect(userAction['name'], 'submit_name');
+      expect(userAction['context'], {'name': 'Ada'});
     });
   });
 }

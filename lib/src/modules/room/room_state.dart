@@ -346,6 +346,7 @@ class RoomState {
         ),
         errorSignal: _lastError,
         prompt: prompt,
+        a2uiUserAction: null,
         isDisposed: () => _isDisposed,
         onAuthExpired: (parts) => persistComposerDraft(
           serverId: _connection.serverId,
