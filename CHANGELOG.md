@@ -15,11 +15,17 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   one sends what you entered back to the agent as your next turn, shown as a
   chip naming what you did and the values sent. Surfaces stay in the thread
   and come back when you reopen it. They take no input while a reply is
-  running. A button that opens an address first shows the whole address
-  and opens it only when you confirm, since the agent can build the address
-  from what you typed; if your device reports it couldn't open it, a
-  banner says so (a browser never reports that). The backend's A2UI
-  support (soliplex#1564) is needed.
+  running. A form that could be built only in part, as one referring to a
+  part it never sent, is shown read-only with "This could not be shown in
+  full, so it takes no input"; one that could not be built at all, or that
+  the app refuses, is replaced by "Part of this answer could not be shown".
+  A button whose action the app refuses says "This button could not send
+  its action", and the form stays usable. Each rejected form reaches the
+  diagnostics log once, naming the activity it belongs to. A button that
+  opens an address first shows the whole address and opens it only when you
+  confirm, since the agent can build the address from what you typed; if
+  your device reports it couldn't open it, a banner says so (a browser never
+  reports that). The backend's A2UI support (soliplex#1564) is needed.
 - `soliplex_a2ui`, a new workspace package that renders A2UI surfaces sent as
   AG-UI activities; the only package that imports `a2ui_flutter`.
 - `soliplex_agent`: `AgentRuntime.spawn` takes `a2uiUserAction`, a turn
@@ -52,20 +58,6 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 - The questions before deleting a room's file, downloading one and removing
   a server scroll when too long for the screen, as with a long file name,
   rather than being cut off, and their text can be selected and copied.
-- A form the agent sent that could be built only in part, or that would run
-  a function each time it is shown, stays on screen read-only, with "This
-  form could not be shown in full, so it cannot be sent" under it, rather
-  than passing as whole with a working Submit. A form that could not be
-  built at all, or was refused, shows the same note in place of the form,
-  including when it replaces one shown before; that covers a form referring
-  to a field it never sent or holding a part the app does not know.
-  A button whose action the app refuses says "This button could not send
-  its action" instead of doing nothing, and the form stays usable. One
-  form can no longer change or remove another, and two forms may share an
-  id. Each rejected version of a form reaches the diagnostics log once,
-  with a second record of the error itself, and form errors and warnings
-  found while drawing each time the form is put on screen, all naming the
-  activity they belong to.
 
 ## [0.121.1+112] - 2026-12-03
 

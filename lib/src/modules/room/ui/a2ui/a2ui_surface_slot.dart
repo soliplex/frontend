@@ -96,10 +96,14 @@ class _A2uiSurfaceSlotState extends State<A2uiSurfaceSlot> {
                     enabled: enabled,
                   ),
                   if (scope.store.isIncomplete(id).value)
-                    const _SurfaceNote(
-                      'This form could not be shown in full, so it cannot '
-                      'be sent',
-                    )
+                    scope.store.surface(id).value == null
+                        ? const _SurfaceNote(
+                            'Part of this answer could not be shown',
+                          )
+                        : const _SurfaceNote(
+                            'This could not be shown in full, so it takes '
+                            'no input',
+                          )
                   else if (scope.store.isActionRefused(id).value)
                     const _SurfaceNote('This button could not send its action'),
                 ],
@@ -130,7 +134,8 @@ class _A2uiSurfaceSlotState extends State<A2uiSurfaceSlot> {
   }
 }
 
-/// A line under a surface saying why it did not do what the user expects.
+/// A line under a surface, or in its place when none was built, saying why
+/// it does not do what the user expects.
 class _SurfaceNote extends StatelessWidget {
   const _SurfaceNote(this.text);
 

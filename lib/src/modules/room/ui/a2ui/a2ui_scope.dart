@@ -3,8 +3,11 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:soliplex_a2ui/soliplex_a2ui.dart';
+import 'package:soliplex_logging/soliplex_logging.dart';
 
 import '../../../../core/ui/confirm_dialog.dart';
+
+final Logger _logger = LogManager.instance.getLogger('soliplex.a2ui_scope');
 
 /// What the A2UI surfaces of the thread on screen need from the room: the
 /// [store] their state lives in, whether they take input now ([enabled]),
@@ -96,7 +99,19 @@ class _A2uiScopeState extends State<A2uiScope> {
     _actions = widget.store.actions.listen((action) {
       // The views take no input while disabled, so this only stops an
       // action already on its way when a run started.
-      if (widget.enabled.value) widget.onAction(action);
+      if (widget.enabled.value) {
+        widget.onAction(action);
+        return;
+      }
+      // The action's name is the agent's label for it; the values the user
+      // entered are in its context, which stays out.
+      _logger.info(
+        'A2UI action dropped while a run is in progress',
+        attributes: {
+          'messageId': action.messageId,
+          'action': action.userAction['name'],
+        },
+      );
     });
   }
 

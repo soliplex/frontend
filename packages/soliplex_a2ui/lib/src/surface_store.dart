@@ -28,11 +28,9 @@ final Logger _defaultLogger = LogManager.instance.getLogger(
 /// What an activity snapshot must pass. It carries its surface whole, so
 /// each `updateComponents` must leave the surface whole: known components,
 /// a root, references that resolve, every component reachable, among the
-/// other strict checks. The backend's surface generator holds what it
-/// sends to `a2ui-core`'s strict validation too; a surface a tool builds
-/// is not checked before it arrives. Only the messages that build a
-/// surface are allowed: a function call in a snapshot would run again each
-/// time the snapshot is built, as when a conversation's history is loaded.
+/// other strict checks. Only the messages that build a surface are allowed:
+/// a `callRendererFunction` in a snapshot would run again each time the
+/// snapshot is built, as when a conversation's history is loaded.
 const ValidationConfig _snapshotValidation = ValidationConfig(
   allowedMessages: ['createSurface', 'updateComponents', 'updateDataModel'],
 );
@@ -124,8 +122,8 @@ class A2uiSurfaceStore {
   /// An activity snapshot carries a surface whole, so content whose A2UI
   /// messages differ from the last ones given replaces the surface, and the
   /// same messages again leave it as it is: a surface fed the same activity
-  /// on every update keeps what the user typed, and messages that cannot be
-  /// shown are logged once.
+  /// on every update keeps what the user typed, and a failure to apply them
+  /// is logged once.
   void apply(String messageId, Map<String, dynamic> content) {
     if (_disposed) return;
     final operations = operationsOf(content);
@@ -207,15 +205,18 @@ class A2uiSurfaceStore {
     var complete = true;
     // A malformed message throws before any message is applied; one that
     // fails to apply throws after the ones before it were, and the rest are
-    // not applied. An [A2uiError] also reaches [_onError], unless it was
-    // found on a surface that is replaced or disposed before the microtask
-    // delivering it runs, so this record is the one always kept.
+    // not applied. An [A2uiError] also reaches [_onError]: at once when it
+    // names no live surface, otherwise in a microtask that is dropped if the
+    // surface is replaced or disposed first, so this record is the one
+    // always kept.
     try {
       processor.processMessages(operations);
     } on A2uiError catch (error, stackTrace) {
       complete = false;
       // An error's message can quote what the agent put on the surface, so
       // the failure is reduced to its type, its code and the paths it names.
+      // A path points into the messages or the data model; its keys are the
+      // agent's, kept on trust as a server's written reason for an error is.
       _logger.warning(
         'A2UI surface activity could not be applied',
         attributes: {
@@ -333,8 +334,8 @@ class A2uiSurfaceStore {
   }
 
   void _onWarning(String messageId, A2uiWarning warning) {
-    // A warning's message is text whose content `a2ui_core` does not bound;
-    // its code and path identify the warning without it.
+    // A warning's message repeats its path inside free text; its code and
+    // path identify the warning without it.
     _logger.warning(
       'A2UI surface reported a warning',
       attributes: {

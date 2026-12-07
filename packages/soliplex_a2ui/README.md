@@ -48,11 +48,10 @@ store.dispose();
 - **Whole surfaces.** An activity carries its surface whole, so each
   `updateComponents` in it must leave the surface whole under A2UI's strict
   validation: for example known components with valid properties, a `root`,
-  references that resolve, every component reachable from the root. The
-  backend's surface generator checks what it sends the same way; a surface a
-  tool builds arrives unchecked. Only `createSurface`, `updateComponents` and
-  `updateDataModel` are allowed, so a snapshot built again, as when history
-  loads, never runs a function call again.
+  references that resolve, every component reachable from the root. Only
+  `createSurface`, `updateComponents` and `updateDataModel` are allowed, so a
+  snapshot built again, as when history loads, never runs a
+  `callRendererFunction` again.
 - **Incomplete surfaces.** When an activity's content is refused or a
   message in it fails, `isIncomplete(messageId)` is true. Content holding a
   message that is not a well-formed A2UI envelope is refused whole and shows
@@ -65,10 +64,10 @@ store.dispose();
 - **Refused actions.** When the renderer refuses an action the user takes,
   as one the agent gave no name, `isActionRefused(messageId)` is true until
   that surface sends an action or its content is replaced; tell the user.
-  The surface still takes input. An action whose context fails to resolve,
-  such as a format function given an empty field, is dropped by
-  `a2ui_core` and reported only as a renderer error, which the store logs
-  but cannot tell from an error found while drawing.
+  The surface still takes input. Under A2UI 1.0, an action whose context
+  fails to resolve is dropped by `a2ui_core` and reported only as a renderer
+  error, which the store logs but cannot tell from an error found while
+  drawing.
 
 ## Rendering
 

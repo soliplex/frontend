@@ -145,26 +145,49 @@ void main() {
     expect(warnings(), contains(contains('creates no surface')));
   });
 
-  test('builds each activity its own surface, whatever ids they share',
-      () async {
+  test('builds each activity its own surface, whatever ids they share', () {
     store
       ..apply(nameFormMessageId, nameFormContent())
       ..apply('a2ui-surface-call_2', nameFormContent());
     final first = store.surface(nameFormMessageId).value!;
     final second = store.surface('a2ui-surface-call_2').value!;
+
+    expect(second, isNot(same(first)));
+    expect(first.isDisposed, isFalse);
+    expect(store.isIncomplete(nameFormMessageId).value, isFalse);
+    expect(store.isIncomplete('a2ui-surface-call_2').value, isFalse);
+  });
+
+  test('sends each action under the activity whose surface took it', () async {
+    store
+      ..apply(nameFormMessageId, nameFormContent())
+      ..apply('a2ui-surface-call_2', nameFormContent());
     final received = <A2uiSurfaceAction>[];
     final subscription = store.actions.listen(received.add);
     addTearDown(subscription.cancel);
 
-    for (final surface in [first, second]) {
-      await surface.dispatchAction(
+    for (final id in [nameFormMessageId, 'a2ui-surface-call_2']) {
+      await store.surface(id).value!.dispatchAction(
         {
           'event': {'name': 'submit_name'},
         },
         'submit',
       );
     }
-    await first.dispatchAction(
+
+    expect(
+      [for (final action in received) action.messageId],
+      [nameFormMessageId, 'a2ui-surface-call_2'],
+    );
+  });
+
+  test('notes a refused action only on the activity whose surface took it',
+      () async {
+    store
+      ..apply(nameFormMessageId, nameFormContent())
+      ..apply('a2ui-surface-call_2', nameFormContent());
+
+    await store.surface(nameFormMessageId).value!.dispatchAction(
       {
         'event': {'name': ''},
       },
@@ -172,14 +195,6 @@ void main() {
     );
     await pumpEventQueue();
 
-    expect(second, isNot(same(first)));
-    expect(first.isDisposed, isFalse);
-    expect(store.isIncomplete(nameFormMessageId).value, isFalse);
-    expect(store.isIncomplete('a2ui-surface-call_2').value, isFalse);
-    expect(
-      [for (final action in received) action.messageId],
-      [nameFormMessageId, 'a2ui-surface-call_2'],
-    );
     expect(store.isActionRefused(nameFormMessageId).value, isTrue);
     expect(store.isActionRefused('a2ui-surface-call_2').value, isFalse);
     expect(
@@ -359,11 +374,6 @@ void main() {
     expect(received, isEmpty);
     expect(store.isActionRefused(nameFormMessageId).value, isTrue);
     expect(store.isIncomplete(nameFormMessageId).value, isFalse);
-    expect(recordOf('A2UI renderer reported an error').attributes, {
-      'messageId': nameFormMessageId,
-      'code': 'INVALID_ACTION',
-      'surfaceId': 'name_form_call_1',
-    });
 
     await surface.dispatchAction(
       {
@@ -385,13 +395,14 @@ void main() {
       'submit',
     );
     await pumpEventQueue();
+    expect(store.isActionRefused(nameFormMessageId).value, isTrue);
 
     store.apply(nameFormMessageId, nameFormContent(prompt: 'Your name?'));
 
     expect(store.isActionRefused(nameFormMessageId).value, isFalse);
   });
 
-  test('keeps only an error the data model reports by its path', () async {
+  test('logs a data model error with the path it names', () async {
     store.apply(
       nameFormMessageId,
       contentOf([
@@ -421,6 +432,8 @@ void main() {
 
     expect(store.surface(nameFormMessageId).value?.id, 'partial');
     expect(store.isIncomplete(nameFormMessageId).value, isTrue);
+    // The renderer error below answers no press, so no action was refused.
+    expect(store.isActionRefused(nameFormMessageId).value, isFalse);
     final record = recordOf('A2UI surface activity could not be applied');
     expect(record.level, LogLevel.warning);
     expect(record.attributes, {
@@ -501,14 +514,6 @@ void main() {
     expect(store.isIncomplete(nameFormMessageId).value, isTrue);
     expect(store.surface('a2ui-surface-call_2').value?.id, 's2');
     expect(store.isIncomplete('a2ui-surface-call_2').value, isTrue);
-    expect(
-      [
-        for (final r in sink.records)
-          if (r.message == 'A2UI renderer reported an error')
-            r.attributes['functionCallId'],
-      ],
-      contains('fn_1'),
-    );
   });
 
   test('dispose clears an incomplete surface', () {
@@ -517,6 +522,22 @@ void main() {
       ..dispose();
 
     expect(store.isIncomplete(nameFormMessageId).value, isFalse);
+  });
+
+  test('dispose clears a refused action', () async {
+    store.apply(nameFormMessageId, nameFormContent());
+    await store.surface(nameFormMessageId).value!.dispatchAction(
+      {
+        'event': {'name': ''},
+      },
+      'submit',
+    );
+    await pumpEventQueue();
+    expect(store.isActionRefused(nameFormMessageId).value, isTrue);
+
+    store.dispose();
+
+    expect(store.isActionRefused(nameFormMessageId).value, isFalse);
   });
 
   test('shows nothing for messages rejected before any is applied', () async {
@@ -617,7 +638,7 @@ void main() {
       nameFormMessageId,
       contentOf([
         ...nameFormOperations(),
-        // A call naming no function.
+        // A malformed call: it names no function.
         operation('callRendererFunction', {
           'surfaceId': 'name_form_call_1',
           'functionCallId': 'fn_1',

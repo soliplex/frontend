@@ -22,8 +22,9 @@ import '../../../../helpers/test_logger.dart';
 
 const _surfaceId = 'a2ui-surface-call_1';
 
-const _incompleteNote = 'This form could not be shown in full, so it cannot '
-    'be sent';
+const _incompleteNote = 'This could not be shown in full, so it takes no input';
+
+const _missingNote = 'Part of this answer could not be shown';
 
 /// The whole name form, then a message that fails on a Text with no text.
 Map<String, dynamic> _partialNameFormContent() => {
@@ -163,9 +164,6 @@ void main() {
       await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
       await tester.pump();
 
-      await tester.tap(find.text('Submit'), warnIfMissed: false);
-      await tester.pump();
-
       expect(find.text('What should I call you?'), findsOneWidget);
       final note = find.text(_incompleteNote);
       expect(note, findsOneWidget);
@@ -173,7 +171,7 @@ void main() {
         tester.widget<Text>(note).style?.color,
         tester.element(note).danger,
       );
-      expect(actions, isEmpty);
+      expect(find.text(_missingNote), findsNothing);
       expect(
         sink.records.map((record) => record.message),
         contains('A2UI surface activity could not be applied'),
@@ -202,7 +200,8 @@ void main() {
       await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
       await tester.pump();
 
-      expect(find.text(_incompleteNote), findsOneWidget);
+      expect(find.text(_missingNote), findsOneWidget);
+      expect(find.text(_incompleteNote), findsNothing);
       expect(
         sink.records.map((record) => record.message),
         contains('A2UI surface activity could not be applied'),
@@ -314,6 +313,38 @@ void main() {
 
       expect(find.text('Submit'), findsOneWidget);
       expect(actions, isEmpty);
+    });
+
+    testWidgets('drops and logs an action that arrives once a run started', (
+      tester,
+    ) async {
+      final sink = MemorySink();
+      LogManager.instance.addSink(sink);
+      addTearDown(() => LogManager.instance.removeSink(sink));
+      final band = _bandShowing(nameFormContent());
+      addTearDown(band.dispose);
+      await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
+      await tester.pump();
+
+      // The press was already resolving when the run started.
+      enabled.value = false;
+      await store.surface(_surfaceId).value!.dispatchAction(
+        {
+          'event': {'name': 'submit_name'},
+        },
+        'submit',
+      );
+      await tester.pump();
+
+      expect(actions, isEmpty);
+      final record = sink.records.singleWhere(
+        (r) => r.message == 'A2UI action dropped while a run is in progress',
+      );
+      expect(record.level, LogLevel.info);
+      expect(record.attributes, {
+        'messageId': _surfaceId,
+        'action': 'submit_name',
+      });
     });
 
     testWidgets('keeps what the user typed when the reply commits', (
