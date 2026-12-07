@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:soliplex_a2ui/soliplex_a2ui.dart';
+import 'package:soliplex_logging/soliplex_logging.dart';
 
 import '../fixtures.dart';
 
@@ -61,6 +62,41 @@ void main() {
 
     expect(find.text('Submit'), findsOneWidget);
     expect(actions, isEmpty);
+  });
+
+  testWidgets('an incomplete surface sends nothing', (tester) async {
+    final sink = MemorySink();
+    LogManager.instance.addSink(sink);
+    addTearDown(() => LogManager.instance.removeSink(sink));
+    // The whole form, then a message that fails on a Text with no text.
+    store.apply(nameFormMessageId, {
+      a2uiOperationsField: [
+        ...operationsOf(nameFormContent())!,
+        {
+          'version': '1.0',
+          'updateComponents': {
+            'surfaceId': 'name_form_call_1',
+            'components': [
+              {'id': 'extra', 'component': 'Text'},
+            ],
+          },
+        },
+      ],
+    });
+    await tester.pumpWidget(_host(store));
+    final actions = <A2uiSurfaceAction>[];
+    final subscription = store.actions.listen(actions.add);
+    addTearDown(subscription.cancel);
+
+    await tester.tap(find.text('Submit'), warnIfMissed: false);
+    await tester.pump();
+
+    expect(find.text('Submit'), findsOneWidget);
+    expect(actions, isEmpty);
+    expect(
+      sink.records.map((r) => r.message),
+      contains('A2UI surface activity could not be applied'),
+    );
   });
 
   testWidgets('what the user typed survives the view being rebuilt', (

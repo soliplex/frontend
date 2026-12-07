@@ -42,6 +42,16 @@ store.dispose();
   surfaces, so a surface keeps its state when its view scrolls away.
 - **Disabled views.** A view with `enabled: false` shows the surface but takes
   no input, for example while a run is in progress.
+- **One surface per activity.** Content that creates a surface another
+  activity created, or names any surface other than the one it creates, is
+  refused and logged.
+- **Incomplete surfaces.** When an activity's content is refused or fails,
+  `isIncomplete(messageId)` is true, and the content replaces the surface the
+  activity showed before. A message that fails after the surface was
+  created leaves what was built, which its view shows but takes no input
+  on, since a check on a component that never arrived cannot stop a send;
+  otherwise there is no surface. Tell the user either way. The same content
+  fed again leaves it as it is and is not logged again.
 
 ## Rendering
 

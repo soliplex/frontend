@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:soliplex_a2ui/soliplex_a2ui.dart';
 import 'package:soliplex_logging/soliplex_logging.dart';
@@ -24,6 +25,35 @@ void main() {
           if (record.level == LogLevel.warning) record.message,
       ];
 
+  LogRecord recordOf(String message) =>
+      sink.records.singleWhere((record) => record.message == message);
+
+  Map<String, dynamic> operation(String kind, Map<String, dynamic> body) => {
+        'version': '1.0',
+        kind: body,
+      };
+
+  Map<String, dynamic> contentOf(List<Object?> operations) => {
+        a2uiOperationsField: operations,
+      };
+
+  List<Object?> nameFormOperations({String surfaceId = 'name_form_call_1'}) =>
+      operationsOf(nameFormContent(surfaceId: surfaceId))!;
+
+  /// Creates its surface, then fails on a Text that has no text.
+  Map<String, dynamic> partialContent() => contentOf([
+        operation('createSurface', {
+          'surfaceId': 'partial',
+          'catalogId': basicCatalogId,
+        }),
+        operation('updateComponents', {
+          'surfaceId': 'partial',
+          'components': [
+            {'id': 'root', 'component': 'Text'},
+          ],
+        }),
+      ]);
+
   test('has no surface for an activity it was not given', () {
     expect(store.surface(nameFormMessageId).value, isNull);
   });
@@ -34,6 +64,7 @@ void main() {
     final surface = store.surface(nameFormMessageId).value;
     expect(surface, isNotNull);
     expect(surface!.id, 'name_form_call_1');
+    expect(store.isIncomplete(nameFormMessageId).value, isFalse);
   });
 
   test('keeps the surface when given the same content again', () {
@@ -58,11 +89,27 @@ void main() {
     expect(first.isDisposed, isTrue);
   });
 
-  test('ignores content without an operations list, and says so', () {
-    store.apply(nameFormMessageId, {'something': 'else'});
+  test('ignores content without an operations list, and names its shape', () {
+    store
+      ..apply(nameFormMessageId, {'something': 'else'})
+      ..apply('a2ui-surface-call_2', {a2uiOperationsField: 'secret'});
 
     expect(store.surface(nameFormMessageId).value, isNull);
-    expect(warnings(), contains(contains('a2ui_operations')));
+    final records = sink.records
+        .where((r) => r.message.contains('a2ui_operations'))
+        .toList();
+    expect(records, hasLength(2));
+    expect(records.first.level, LogLevel.warning);
+    expect(records.first.attributes, {
+      'messageId': nameFormMessageId,
+      'operationsType': 'Null',
+      'contentKeys': ['something'],
+    });
+    expect(records.last.attributes, {
+      'messageId': 'a2ui-surface-call_2',
+      'operationsType': 'String',
+      'contentKeys': [a2uiOperationsField],
+    });
   });
 
   test('ignores messages that create no surface, and says so', () {
@@ -89,8 +136,250 @@ void main() {
       ..apply('a2ui-surface-call_2', nameFormContent());
 
     expect(store.surface('a2ui-surface-call_2').value, isNull);
+    expect(store.isIncomplete('a2ui-surface-call_2').value, isTrue);
     expect(store.surface(nameFormMessageId).value, isNotNull);
+    expect(store.isIncomplete(nameFormMessageId).value, isFalse);
     expect(warnings(), contains(contains('another activity created')));
+  });
+
+  test('refused content takes the place of the surface it replaces', () {
+    store.apply(nameFormMessageId, nameFormContent());
+    final first = store.surface(nameFormMessageId).value!;
+
+    store.apply(
+      nameFormMessageId,
+      contentOf([
+        ...nameFormOperations(),
+        operation('deleteSurface', {'surfaceId': 'elsewhere'}),
+      ]),
+    );
+
+    expect(first.isDisposed, isTrue);
+    expect(store.surface(nameFormMessageId).value, isNull);
+    expect(store.isIncomplete(nameFormMessageId).value, isTrue);
+  });
+
+  test('marks content that builds no surface incomplete', () {
+    store
+      ..apply(nameFormMessageId, {'something': 'else'})
+      ..apply('a2ui-surface-call_2', contentOf([]))
+      ..apply(
+        'a2ui-surface-call_3',
+        contentOf([
+          operation('createSurface', {
+            'surfaceId': 's3',
+            'catalogId': 'https://example.com/unknown-catalog.json',
+          }),
+        ]),
+      );
+
+    for (final id in [
+      nameFormMessageId,
+      'a2ui-surface-call_2',
+      'a2ui-surface-call_3',
+    ]) {
+      expect(store.surface(id).value, isNull, reason: id);
+      expect(store.isIncomplete(id).value, isTrue, reason: id);
+    }
+  });
+
+  test('logs content it cannot show once, however often it comes', () async {
+    final unknownCatalog = contentOf([
+      operation('createSurface', {
+        'surfaceId': 's3',
+        'catalogId': 'https://example.com/unknown-catalog.json',
+      }),
+    ]);
+    final secondSurface = contentOf([
+      ...nameFormOperations(surfaceId: 's4'),
+      operation('deleteSurface', {'surfaceId': 'elsewhere'}),
+    ]);
+    for (var i = 0; i < 2; i++) {
+      store
+        ..apply(nameFormMessageId, {'something': 'else'})
+        ..apply('a2ui-surface-call_2', contentOf([]))
+        ..apply('a2ui-surface-call_3', unknownCatalog)
+        ..apply('a2ui-surface-call_4', secondSurface);
+    }
+    await pumpEventQueue();
+
+    expect(warnings(), [
+      'A2UI surface activity has no $a2uiOperationsField list',
+      'A2UI surface activity creates no surface',
+      'A2UI renderer reported an error',
+      'A2UI surface activity could not be applied',
+      'A2UI surface activity names a surface it does not create',
+    ]);
+  });
+
+  test('refuses content that acts on a surface it does not create', () {
+    store.apply(nameFormMessageId, nameFormContent());
+    final first = store.surface(nameFormMessageId).value!;
+
+    store.apply(
+      'a2ui-surface-call_2',
+      contentOf([
+        ...nameFormOperations(surfaceId: 's2'),
+        operation('deleteSurface', {'surfaceId': 'name_form_call_1'}),
+      ]),
+    );
+
+    expect(store.surface('a2ui-surface-call_2').value, isNull);
+    expect(store.surface(nameFormMessageId).value, same(first));
+    expect(first.isDisposed, isFalse);
+    final record = recordOf(
+      'A2UI surface activity names a surface it does not create',
+    );
+    expect(record.level, LogLevel.warning);
+    expect(record.attributes, {
+      'messageId': 'a2ui-surface-call_2',
+      'surfaceId': 's2',
+      'otherSurfaceIds': ['name_form_call_1'],
+    });
+  });
+
+  test('refuses content that creates a second surface', () {
+    store.apply(
+      nameFormMessageId,
+      contentOf([
+        ...nameFormOperations(),
+        operation('createSurface', {
+          'surfaceId': 'second',
+          'catalogId': basicCatalogId,
+        }),
+      ]),
+    );
+
+    expect(store.surface(nameFormMessageId).value, isNull);
+    expect(
+      recordOf('A2UI surface activity names a surface it does not create')
+          .attributes,
+      {
+        'messageId': nameFormMessageId,
+        'surfaceId': 'name_form_call_1',
+        'otherSurfaceIds': ['second'],
+      },
+    );
+  });
+
+  test('keeps a surface that failed part-way, marked incomplete', () async {
+    store.apply(nameFormMessageId, partialContent());
+    await pumpEventQueue();
+
+    expect(store.surface(nameFormMessageId).value?.id, 'partial');
+    expect(store.isIncomplete(nameFormMessageId).value, isTrue);
+    final record = recordOf('A2UI surface activity could not be applied');
+    expect(record.level, LogLevel.warning);
+    expect(record.attributes, {
+      'messageId': nameFormMessageId,
+      'surfaceId': 'partial',
+      'code': 'VALIDATION_FAILED',
+      'failure': 'A2uiValidationError',
+    });
+    // The failing message is also reported as a renderer error.
+    expect(
+      recordOf('A2UI renderer reported an error').attributes,
+      {
+        'messageId': nameFormMessageId,
+        'code': 'VALIDATION_FAILED',
+        'surfaceId': 'partial',
+        'path': '/components/0/text',
+      },
+    );
+  });
+
+  test(
+      'keeps a surface that failed part-way when the same content comes '
+      'again', () {
+    store.apply(nameFormMessageId, partialContent());
+    final first = store.surface(nameFormMessageId).value!;
+
+    store.apply(nameFormMessageId, partialContent());
+
+    expect(first.isDisposed, isFalse);
+    expect(store.surface(nameFormMessageId).value, same(first));
+    expect(store.isIncomplete(nameFormMessageId).value, isTrue);
+    // recordOf finds exactly one: the repeat logged no second failure.
+    expect(
+      recordOf('A2UI surface activity could not be applied').level,
+      LogLevel.warning,
+    );
+  });
+
+  test('a surface built whole after a failure is no longer incomplete', () {
+    store
+      ..apply(nameFormMessageId, partialContent())
+      ..apply(nameFormMessageId, nameFormContent());
+
+    expect(store.surface(nameFormMessageId).value?.id, 'name_form_call_1');
+    expect(store.isIncomplete(nameFormMessageId).value, isFalse);
+  });
+
+  test('an incomplete surface deleted by its own content is complete', () {
+    store
+      ..apply(nameFormMessageId, partialContent())
+      ..apply(
+        nameFormMessageId,
+        contentOf([
+          ...nameFormOperations(),
+          operation('deleteSurface', {'surfaceId': 'name_form_call_1'}),
+        ]),
+      );
+
+    expect(store.surface(nameFormMessageId).value, isNull);
+    expect(store.isIncomplete(nameFormMessageId).value, isFalse);
+  });
+
+  test('dispose clears an incomplete surface', () {
+    store
+      ..apply(nameFormMessageId, partialContent())
+      ..dispose();
+
+    expect(store.isIncomplete(nameFormMessageId).value, isFalse);
+  });
+
+  test('shows nothing for messages rejected before any is applied', () async {
+    store
+      ..apply(
+        nameFormMessageId,
+        contentOf([
+          ...nameFormOperations(),
+          {'version': '1.0', 'updateComponents': 'x'},
+        ]),
+      )
+      ..apply(
+        'a2ui-surface-call_2',
+        contentOf([
+          operation('createSurface', {
+            'surfaceId': 's2',
+            'catalogId': 'https://example.com/unknown-catalog.json',
+          }),
+        ]),
+      );
+    await pumpEventQueue();
+
+    expect(store.surface(nameFormMessageId).value, isNull);
+    expect(store.surface('a2ui-surface-call_2').value, isNull);
+    expect(store.isIncomplete(nameFormMessageId).value, isTrue);
+    expect(store.isIncomplete('a2ui-surface-call_2').value, isTrue);
+    final failures = [
+      for (final record in sink.records)
+        if (record.message == 'A2UI surface activity could not be applied')
+          record,
+    ];
+    expect(
+      [for (final r in failures) r.attributes['failure']],
+      ['A2uiValidationError', 'A2uiCatalogError'],
+    );
+    expect(
+      [for (final r in failures) r.attributes['messageId']],
+      [nameFormMessageId, 'a2ui-surface-call_2'],
+    );
+    // Each is also reported as a renderer error first.
+    expect(
+      warnings().where((m) => m == 'A2UI renderer reported an error'),
+      hasLength(2),
+    );
   });
 
   test('reports an action with its activity and resolved context', () async {
@@ -132,8 +421,69 @@ void main() {
     final record = sink.records.lastWhere(
       (r) => r.message == 'A2UI renderer reported an error',
     );
-    expect(record.attributes['code'], 'INVALID_ACTION');
-    expect(record.attributes, isNot(contains('message')));
+    expect(record.attributes, {
+      'messageId': nameFormMessageId,
+      'code': 'INVALID_ACTION',
+      'surfaceId': 'name_form_call_1',
+    });
+  });
+
+  test('logs a renderer error with the function call it names', () async {
+    store.apply(
+      nameFormMessageId,
+      contentOf([
+        ...nameFormOperations(),
+        // A call naming no function.
+        operation('callRendererFunction', {
+          'surfaceId': 'name_form_call_1',
+          'functionCallId': 'fn_1',
+        }),
+      ]),
+    );
+    await pumpEventQueue();
+
+    final record = sink.records.firstWhere(
+      (r) => r.message == 'A2UI renderer reported an error',
+    );
+    expect(record.attributes['functionCallId'], 'fn_1');
+  });
+
+  testWidgets('logs a warning a surface reports', (tester) async {
+    store.apply(
+      nameFormMessageId,
+      contentOf([
+        operation('createSurface', {
+          'surfaceId': 'name_form_call_1',
+          'catalogId': basicCatalogId,
+        }),
+        operation('updateComponents', {
+          'surfaceId': 'name_form_call_1',
+          'components': [
+            {
+              'id': 'root',
+              'component': 'Text',
+              'text': {'@path': '/missing'},
+            },
+          ],
+        }),
+      ]),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: A2uiSurfaceView(store: store, messageId: nameFormMessageId),
+      ),
+    );
+    await tester.pump();
+
+    final record = recordOf('A2UI surface reported a warning');
+    expect(record.level, LogLevel.warning);
+    expect(record.attributes, {
+      'messageId': nameFormMessageId,
+      'code': 'MISSING_DATA_BINDING',
+      'surfaceId': 'name_form_call_1',
+      'path': '/missing',
+    });
   });
 
   test('dispose clears its surfaces and stops taking content', () async {

@@ -52,6 +52,14 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 - The questions before deleting a room's file, downloading one and removing
   a server scroll when too long for the screen, as with a long file name,
   rather than being cut off, and their text can be selected and copied.
+- A form the agent sent that could be built only in part stays on screen
+  read-only, with "This form could not be shown in full, so it cannot be
+  sent" under it, rather than passing as whole with a working Submit. A form
+  that could not be built at all, or was refused, shows the same note in
+  place of the form, including when it replaces one shown before. One form
+  can no longer change or remove another. Rejected forms and form warnings
+  reach the diagnostics log once per version of the form, naming the
+  activity they belong to.
 
 ## [0.121.1+112] - 2026-12-03
 
