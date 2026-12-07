@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:soliplex_a2ui/soliplex_a2ui.dart';
@@ -63,6 +62,7 @@ void main() {
   late Signal<bool> enabled;
   late List<A2uiSurfaceAction> actions;
   late StreamController<Uri> urlsToOpen;
+  late List<Uri> opened;
 
   setUp(() {
     urlsToOpen = StreamController<Uri>.broadcast();
@@ -71,6 +71,7 @@ void main() {
     );
     enabled = Signal<bool>(true);
     actions = [];
+    opened = [];
   });
 
   tearDown(() async {
@@ -84,6 +85,7 @@ void main() {
           enabled: enabled,
           onAction: actions.add,
           urlsToOpen: urlsToOpen.stream,
+          openUrl: (url) async => opened.add(url),
           child: child,
         ),
       );
@@ -219,22 +221,6 @@ void main() {
 
   group('an openUrl action', () {
     const typedUrl = 'https://evil.example/?k=sk-secret';
-    late List<String> launched;
-    late bool aHandlerOpens;
-
-    setUp(() {
-      const channel = MethodChannel('plugins.flutter.io/url_launcher');
-      launched = [];
-      aHandlerOpens = true;
-      final messenger =
-          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      messenger.setMockMethodCallHandler(channel, (call) async {
-        if (call.method != 'launch') return null;
-        launched.add((call.arguments as Map)['url'] as String);
-        return aHandlerOpens;
-      });
-      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-    });
 
     Future<void> tapOpen(WidgetTester tester,
         {String key = 'sk-secret'}) async {
@@ -257,7 +243,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(launched, isEmpty);
+      expect(opened, isEmpty);
     });
 
     testWidgets('shows a long address whole', (tester) async {
@@ -303,7 +289,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(AlertDialog), findsNothing);
-      expect(launched, isEmpty);
+      expect(opened, isEmpty);
     });
 
     testWidgets('opens the address shown when confirmed', (tester) async {
@@ -312,19 +298,7 @@ void main() {
       await tester.tap(find.widgetWithText(SoliplexButton, 'Open'));
       await tester.pumpAndSettle();
 
-      expect(launched, [typedUrl]);
-      expect(find.text("Couldn't open this address."), findsNothing);
-    });
-
-    testWidgets('says so when no app opens the address', (tester) async {
-      aHandlerOpens = false;
-      await tapOpen(tester);
-
-      await tester.tap(find.widgetWithText(SoliplexButton, 'Open'));
-      await tester.pumpAndSettle();
-
-      expect(launched, [typedUrl]);
-      expect(find.text("Couldn't open this address."), findsOneWidget);
+      expect(opened, [Uri.parse(typedUrl)]);
     });
 
     testWidgets('is asked about by the scope rebuilt for another thread', (
@@ -338,6 +312,7 @@ void main() {
               enabled: enabled,
               onAction: actions.add,
               urlsToOpen: urls,
+              openUrl: (url) async => opened.add(url),
               child: const SizedBox(),
             ),
           );

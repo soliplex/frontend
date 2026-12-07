@@ -17,8 +17,10 @@ import 'package:flutter/widgets.dart';
 /// until the user has touched it ([gatedInputComponents]), so a new form does
 /// not open with every required field already in error.
 ///
-/// [openUrl] receives the address an `openUrl` action names. Without it, such
-/// an action fails as an expression error.
+/// [openUrl] receives the address an `openUrl` action names, once
+/// `a2ui_core` has checked it is an absolute `http`, `https`, `mailto` or
+/// `tel` URL. Without it, an action naming an address fails as an expression
+/// error.
 CatalogImplementation soliplexA2uiCatalog({
   String locale = 'en-US',
   OpenUrlCallback? openUrl,

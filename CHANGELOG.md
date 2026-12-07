@@ -17,8 +17,9 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   and come back when you reopen it. They take no input while a reply is
   running. A button that opens an address first shows the whole address
   and opens it only when you confirm, since the agent can build the address
-  from what you typed; if no app can open it, the app says so. The
-  backend's A2UI support (soliplex#1564) is needed.
+  from what you typed; if your device reports it couldn't open it, a
+  banner says so (a browser never reports that). The backend's A2UI
+  support (soliplex#1564) is needed.
 - `soliplex_a2ui`, a new workspace package that renders A2UI surfaces sent as
   AG-UI activities; the only package that imports `a2ui_flutter`.
 - `soliplex_agent`: `AgentRuntime.spawn` takes `a2uiUserAction`, a turn

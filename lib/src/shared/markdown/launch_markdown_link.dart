@@ -6,7 +6,8 @@ final _logger =
 
 /// Opens a link the user chose in the platform's default handler — a browser
 /// for `http(s):`, the mail client for `mailto:`, and so on — and resolves to
-/// whether it opened.
+/// whether the platform reports it opened. A browser reports every address
+/// it may try as opened, whether or not a window or app took it.
 ///
 /// Failures are logged rather than thrown. A missing handler for a
 /// non-web scheme (e.g. no mail client for `mailto:`) is a normal, expected

@@ -13,6 +13,7 @@ import 'execution_bands.dart';
 import 'execution_tracker.dart';
 import 'execution_tracker_extension.dart';
 import 'human_approval_extension.dart';
+import '../../shared/markdown/launch_markdown_link.dart';
 import '../../stores/run_registry.dart';
 import 'send_error.dart';
 import 'session_spawner.dart';
@@ -184,8 +185,8 @@ class ThreadViewState {
 
   /// The A2UI surfaces this thread's agent has shown, kept here rather than
   /// in the tiles that draw them, so what the user typed into one survives
-  /// its tile scrolling away. Built and disposed with the view: a thread
-  /// opened again draws its surfaces afresh from their activities.
+  /// its tile scrolling away. Built on first use and disposed with the view:
+  /// a thread opened again draws its surfaces afresh from their activities.
   ///
   /// The address an `openUrl` action names goes to [a2uiUrlsToOpen].
   late final A2uiSurfaceStore a2uiSurfaces = A2uiSurfaceStore(
@@ -195,13 +196,29 @@ class ThreadViewState {
   final StreamController<Uri> _a2uiUrlsToOpen = StreamController.broadcast();
 
   /// The addresses the `openUrl` actions on [a2uiSurfaces] ask to open. The
-  /// view has no screen to ask the user from, so it leaves opening them to
-  /// whoever shows the surfaces. An address asked for while nothing listens
-  /// is dropped.
+  /// view has no screen to ask the user from, so whoever shows the surfaces
+  /// asks, and hands an address the user confirmed to [openA2uiUrl]. An
+  /// address asked for while nothing listens is dropped.
   ///
-  /// One stream for the view's life, so a listener that compares it with
-  /// the one it already holds can tell another view's apart.
+  /// Read once and kept: the controller's `stream` getter builds a new object
+  /// on each read, and `A2uiScope` tells another view's stream from this one
+  /// with `identical`.
   late final Stream<Uri> a2uiUrlsToOpen = _a2uiUrlsToOpen.stream;
+
+  final Signal<bool> _a2uiUrlNotOpened = Signal<bool>(false);
+
+  /// Whether the last address [openA2uiUrl] tried failed to open, which the
+  /// room shows as a banner until [dismissA2uiUrlNotOpened] or an address
+  /// that opens. A browser reports every address it may try as opened, so
+  /// on the web this is never set.
+  ReadonlySignal<bool> get a2uiUrlNotOpened => _a2uiUrlNotOpened;
+
+  /// Opens [url], an address from [a2uiUrlsToOpen] the user confirmed.
+  Future<void> openA2uiUrl(Uri url) async {
+    _a2uiUrlNotOpened.value = !await launchMarkdownLink(url.toString());
+  }
+
+  void dismissA2uiUrlNotOpened() => _a2uiUrlNotOpened.value = false;
 
   /// Whether a user action on an A2UI surface can start a turn now: when
   /// [sendA2uiAction] would not turn it away.

@@ -34,6 +34,7 @@ import 'package:soliplex_client/soliplex_client.dart'
 import 'package:soliplex_logging/soliplex_logging.dart';
 
 import 'a2ui/a2ui_scope.dart';
+import 'a2ui/url_not_opened_banner.dart';
 import '../../../core/activity_read.dart' show currentUserRoomMarkers;
 import '../../../core/keyed_storage.dart' show storageUser;
 import '../../../core/util/debouncer.dart';
@@ -3149,6 +3150,7 @@ class _RoomScreenState extends State<RoomScreen> {
     final sendError = threadView.lastSendError.watch(context);
     final reconnectStatus = threadView.reconnectStatus.watch(context);
     final stateWarnings = threadView.stateWarnings.watch(context);
+    final urlNotOpened = threadView.a2uiUrlNotOpened.watch(context);
     _restoreUnsentText(sendError?.unsentText);
 
     return Stack(
@@ -3221,6 +3223,7 @@ class _RoomScreenState extends State<RoomScreen> {
                                 stateOverlay: _buildStateOverlay(),
                               ),
                               urlsToOpen: threadView.a2uiUrlsToOpen,
+                              openUrl: threadView.openA2uiUrl,
                               child: MessageTimeline(
                                 key: ValueKey(threadView.threadId),
                                 roomId: widget.roomId,
@@ -3271,6 +3274,10 @@ class _RoomScreenState extends State<RoomScreen> {
               SendErrorBanner(
                 error: sendError,
                 onDismiss: () => threadView.clearSendError(),
+              ),
+            if (urlNotOpened)
+              UrlNotOpenedBanner(
+                onDismiss: threadView.dismissA2uiUrlNotOpened,
               ),
             if (stateWarnings.isNotEmpty)
               ThreadStateWarningBanner(
