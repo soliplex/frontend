@@ -34,7 +34,7 @@
 #
 # Base images are pinned by digest (multi-platform index) so a rebuild of a
 # release is reproducible; Dependabot's docker ecosystem bumps the digests.
-FROM --platform=$BUILDPLATFORM ubuntu:noble@sha256:68ee22004a9109b44973313b02ff7b1de250f1de0f5ecb628d73f579aaff33ac AS builder
+FROM --platform=$BUILDPLATFORM ubuntu:noble@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 AS builder
 
 #------------------------------------------------------------------------------
 # Install system utilities / prereqs.
