@@ -188,9 +188,10 @@ class A2uiSurfaceStore {
   }
 
   void _onError(A2uiRendererError error) {
-    // An error's message can quote a value bound to an input, which may be
-    // one the user typed into an obscured field, so only its code and the
-    // path it names are kept.
+    // An error's message can quote a value bound to an input, or an
+    // `openUrl` address built from one, which may hold what the user typed
+    // into an obscured field, so only its code and the path it names are
+    // kept.
     _logger.warning(
       'A2UI renderer reported an error',
       attributes: {

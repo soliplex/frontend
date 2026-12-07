@@ -6,7 +6,8 @@ import 'package:soliplex_logging/soliplex_logging.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('a failed launch logs no part of the link', () async {
+  test('a launch that throws resolves to false and logs no part of the link',
+      () async {
     const channel = MethodChannel('plugins.flutter.io/url_launcher');
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -23,8 +24,10 @@ void main() {
     LogManager.instance.addSink(sink);
     addTearDown(LogManager.instance.reset);
 
-    await launchMarkdownLink('https://cdn.example/clip.mp4?sig=secret');
+    final opened =
+        await launchMarkdownLink('https://cdn.example/clip.mp4?sig=secret');
 
+    expect(opened, isFalse);
     final record = sink.records.single;
     expect(record.message, contains('scheme: https'));
     expect(record.attributes['failure'], contains('PlatformException'));

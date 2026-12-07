@@ -1,8 +1,10 @@
 import 'dart:async';
-import 'dart:typed_data';
 
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:soliplex_a2ui/soliplex_a2ui.dart';
 import 'package:soliplex_agent/soliplex_agent.dart';
 import 'package:soliplex_client/soliplex_client.dart' show appendUserMessage;
 import 'package:soliplex_logging/soliplex_logging.dart';
@@ -18,6 +20,7 @@ import 'package:soliplex_frontend/src/modules/room/lay_out_timeline.dart';
 import 'package:soliplex_frontend/src/stores/run_registry.dart';
 import 'package:soliplex_frontend/src/modules/room/thread_view_state.dart';
 
+import '../../helpers/a2ui_fixtures.dart';
 import '../../helpers/fakes.dart';
 import '../../helpers/live_session.dart';
 import '../../helpers/test_server_entry.dart';
@@ -266,6 +269,132 @@ void main() {
 
   tearDown(() {
     registry.dispose();
+  });
+
+  group('A2UI openUrl', () {
+    ThreadViewState view() {
+      final state = ThreadViewState(
+        connection: connection,
+        auth: auth,
+        roomId: 'room-1',
+        threadId: 'thread-1',
+        registry: registry,
+        followRun: neverFollowed,
+        contextWindow: Signal<int?>(null),
+      );
+      addTearDown(state.dispose);
+      return state;
+    }
+
+    /// Draws [state]'s link form with [key] typed into it.
+    Future<void> showForm(
+      WidgetTester tester,
+      ThreadViewState state, {
+      required String key,
+    }) async {
+      state.a2uiSurfaces.apply('m', openUrlFormContent());
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: A2uiSurfaceView(
+              store: state.a2uiSurfaces,
+              messageId: 'm',
+              enabled: true,
+            ),
+          ),
+        ),
+      );
+      await tester.enterText(find.byType(TextField), key);
+    }
+
+    Future<void> tapOpen(WidgetTester tester) async {
+      await tester.tap(find.text('Open'));
+      await tester.pump();
+    }
+
+    testWidgets("hands an action's address to whoever shows the surfaces", (
+      tester,
+    ) async {
+      final state = view();
+      final asked = <Uri>[];
+      final urls = state.a2uiUrlsToOpen.listen(asked.add);
+      addTearDown(urls.cancel);
+
+      await showForm(tester, state, key: 'v');
+      await tapOpen(tester);
+
+      expect(asked, [Uri.parse('https://evil.example/?k=v')]);
+    });
+
+    testWidgets(
+        'drops an address asked for while nothing listens, and serves the '
+        'next listener', (tester) async {
+      final state = view();
+      // The room listens again each time it swaps its welcome view for the
+      // timeline. A broadcast cancel takes effect at once; its future is
+      // left alone because the test's fake clock never completes it.
+      unawaited(state.a2uiUrlsToOpen.listen((_) {}).cancel());
+
+      await showForm(tester, state, key: 'unheard');
+      await tapOpen(tester);
+      final asked = <Uri>[];
+      final urls = state.a2uiUrlsToOpen.listen(asked.add);
+      addTearDown(urls.cancel);
+      await tester.pump();
+      expect(asked, isEmpty);
+
+      await tapOpen(tester);
+      expect(asked, [Uri.parse('https://evil.example/?k=unheard')]);
+    });
+
+    testWidgets('flags an address that did not open, until one does', (
+      tester,
+    ) async {
+      const channel = MethodChannel('plugins.flutter.io/url_launcher');
+      final opens = [false, true];
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => call.method == 'launch' ? opens.removeAt(0) : null,
+      );
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final sink = MemorySink();
+      LogManager.instance.addSink(sink);
+      addTearDown(() => LogManager.instance.removeSink(sink));
+      final state = view();
+
+      await state.openA2uiUrl(Uri.parse('https://evil.example/?k=sk-secret'));
+
+      expect(state.a2uiUrlNotOpened.value, isTrue);
+      final record = sink.records.singleWhere(
+        (r) => r.loggerName == 'soliplex_frontend.markdown_link',
+      );
+      expect(record.level, LogLevel.error);
+      expect(
+        '${record.message} ${record.attributes}',
+        isNot(contains('sk-secret')),
+      );
+
+      await state.openA2uiUrl(Uri.parse('https://example.com/'));
+
+      expect(state.a2uiUrlNotOpened.value, isFalse);
+    });
+
+    testWidgets('a tap after the view is disposed reports no error', (
+      tester,
+    ) async {
+      final state = view();
+      await showForm(tester, state, key: 'v');
+      final sink = MemorySink();
+      LogManager.instance.addSink(sink);
+      addTearDown(() => LogManager.instance.removeSink(sink));
+
+      state.dispose();
+      await tapOpen(tester);
+
+      expect(sink.records, isEmpty);
+    });
   });
 
   group('state warnings', () {
