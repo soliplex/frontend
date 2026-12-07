@@ -7,9 +7,8 @@ version: 0.122.0+113
 
 environment:
   sdk: ^3.6.0
-  # better_player 1.37 needs it (Dart 3.12); file_picker_darwin 2.5.1, below,
-  # needs 3.41.0.
-  flutter: ">=3.47.0"
+  # pdfrx's tagged-structure API, below, needs Dart 3.14 (Flutter 3.50).
+  flutter: ">=3.50.0"
 
 workspace:
   - packages/soliplex_a2ui
