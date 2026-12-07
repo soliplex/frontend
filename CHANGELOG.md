@@ -19,13 +19,15 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   part it never sent, is shown read-only with "This could not be shown in
   full, so it takes no input"; one that could not be built at all, or that
   the app refuses, is replaced by "Part of this answer could not be shown".
-  A button whose action the app refuses says "This button could not send
-  its action", and the form stays usable. Each rejected form reaches the
-  diagnostics log once, naming the activity it belongs to. A button that
-  opens an address first shows the whole address and opens it only when you
-  confirm, since the agent can build the address from what you typed; if
-  your device reports it couldn't open it, a banner says so (a browser never
-  reports that). The backend's A2UI support (soliplex#1564) is needed.
+  A button whose press sends nothing, as when the agent's action has no
+  name or a value it would send cannot be worked out, says "This button
+  could not send its action", and the form stays usable. Each rejected form
+  reaches the diagnostics log once, naming the activity it belongs to. A
+  button that opens an address first shows the whole address and opens it
+  only when you confirm, since the agent can build the address from what you
+  typed; if your device reports it couldn't open it, a banner says so (a
+  browser never reports that). The backend's A2UI support (soliplex#1564) is
+  needed.
 - `soliplex_a2ui`, a new workspace package that renders A2UI surfaces sent as
   AG-UI activities; the only package that imports `a2ui_flutter`.
 - `soliplex_agent`: `AgentRuntime.spawn` takes `a2uiUserAction`, a turn

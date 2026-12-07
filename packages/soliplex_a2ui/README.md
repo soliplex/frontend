@@ -61,13 +61,14 @@ store.dispose();
   since the form it would send is not the one the agent defined; tell the
   user. The same A2UI messages fed again leave the surface as it is and are
   not logged again.
-- **Refused actions.** When the renderer refuses an action the user takes,
-  as one the agent gave no name, `isActionRefused(messageId)` is true until
-  that surface sends an action or its content is replaced; tell the user.
-  The surface still takes input. Under A2UI 1.0, an action whose context
-  fails to resolve is dropped by `a2ui_core` and reported only as a renderer
-  error, which the store logs but cannot tell from an error found while
-  drawing.
+- **Unsent actions.** When a press of a button sends no action, as when
+  the agent gave the action no name, its context fails to resolve, or a call
+  to the agent in it fails, `isActionUnsent(messageId)` is true until that
+  surface sends an action or its content is replaced; tell the user. The
+  surface still takes input. The button of `soliplexA2uiCatalog` reports
+  such a press, so a store built with another catalog never sets it. A
+  button whose action is a function call, such as `openUrl`, runs it on the
+  device and sends nothing by design; a failure there is only logged.
 
 ## Rendering
 

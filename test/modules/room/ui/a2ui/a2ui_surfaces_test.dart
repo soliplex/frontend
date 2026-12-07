@@ -42,7 +42,7 @@ Map<String, dynamic> _partialNameFormContent() => {
       ],
     };
 
-const _refusedNote = 'This button could not send its action';
+const _unsentNote = 'This button could not send its action';
 
 /// The name form, its Submit sending an action with no name.
 Map<String, dynamic> _unnamedActionContent() => {
@@ -223,7 +223,7 @@ void main() {
       await tester.pump();
       await tester.enterText(find.byType(TextField), 'Ada');
 
-      final note = find.text(_refusedNote);
+      final note = find.text(_unsentNote);
       expect(note, findsOneWidget);
       expect(
         tester.widget<Text>(note).style?.color,

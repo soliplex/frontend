@@ -81,7 +81,7 @@ class A2uiSurfaceStore {
 
   final Map<String, Signal<bool>> _incomplete = {};
 
-  final Map<String, Signal<bool>> _actionRefused = {};
+  final Map<String, Signal<bool>> _actionUnsent = {};
 
   final StreamController<A2uiSurfaceAction> _actions =
       StreamController.broadcast();
@@ -107,15 +107,17 @@ class A2uiSurfaceStore {
   ReadonlySignal<bool> isIncomplete(String messageId) =>
       _incompleteFor(messageId);
 
-  /// Whether the last action the user took on the surface of the activity
-  /// [messageId] was refused by the renderer rather than sent, as when the
-  /// agent gave a button an action with no name.
+  /// Whether the last press of a button on the surface of the activity
+  /// [messageId] sent no action, as when the agent gave the action no name
+  /// or its context failed to resolve.
+  ///
+  /// Only a button of [soliplexA2uiCatalog] reports such a press.
   ///
   /// False again once an action from that surface is sent, or the activity's
   /// content is replaced. The surface still takes input: its other actions
   /// may work.
-  ReadonlySignal<bool> isActionRefused(String messageId) =>
-      _actionRefusedFor(messageId);
+  ReadonlySignal<bool> isActionUnsent(String messageId) =>
+      _actionUnsentFor(messageId);
 
   /// Builds the surface of the activity [messageId] from its [content].
   ///
@@ -139,7 +141,7 @@ class A2uiSurfaceStore {
     final (surface, complete) = _build(messageId, content, operations);
     batch(() {
       _incompleteFor(messageId).value = !complete;
-      _actionRefusedFor(messageId).value = false;
+      _actionUnsentFor(messageId).value = false;
       _signalFor(messageId).value = surface;
     });
   }
@@ -265,8 +267,8 @@ class A2uiSurfaceStore {
     for (final incomplete in _incomplete.values) {
       incomplete.value = false;
     }
-    for (final refused in _actionRefused.values) {
-      refused.value = false;
+    for (final unsent in _actionUnsent.values) {
+      unsent.value = false;
     }
     for (final processor in _processors.values) {
       processor.dispose();
@@ -283,8 +285,8 @@ class A2uiSurfaceStore {
   Signal<bool> _incompleteFor(String messageId) =>
       _incomplete.putIfAbsent(messageId, () => signal(false));
 
-  Signal<bool> _actionRefusedFor(String messageId) =>
-      _actionRefused.putIfAbsent(messageId, () => signal(false));
+  Signal<bool> _actionUnsentFor(String messageId) =>
+      _actionUnsent.putIfAbsent(messageId, () => signal(false));
 
   static String? _createdSurfaceId(List<Object?> operations) {
     for (final operation in operations) {
@@ -304,7 +306,7 @@ class A2uiSurfaceStore {
       };
 
   void _onAction(String messageId, A2uiRendererAction action) {
-    _actionRefusedFor(messageId).value = false;
+    _actionUnsentFor(messageId).value = false;
     _actions.add(
       A2uiSurfaceAction(messageId: messageId, userAction: action.toJson()),
     );
@@ -326,10 +328,8 @@ class A2uiSurfaceStore {
         if (error.path != null) 'path': error.path,
       },
     );
-    // The renderer reports an action it refuses only when the user takes
-    // it, so this one answers a press that sent nothing.
-    if (error.code == 'INVALID_ACTION') {
-      _actionRefusedFor(messageId).value = true;
+    if (error.code == actionNotSentCode) {
+      _actionUnsentFor(messageId).value = true;
     }
   }
 

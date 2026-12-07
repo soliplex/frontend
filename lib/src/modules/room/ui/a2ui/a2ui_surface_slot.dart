@@ -104,7 +104,7 @@ class _A2uiSurfaceSlotState extends State<A2uiSurfaceSlot> {
                             'This could not be shown in full, so it takes '
                             'no input',
                           )
-                  else if (scope.store.isActionRefused(id).value)
+                  else if (scope.store.isActionUnsent(id).value)
                     const _SurfaceNote('This button could not send its action'),
                 ],
               ),

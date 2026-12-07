@@ -1,8 +1,9 @@
-import 'package:a2ui_core/a2ui_core.dart' show NodeResolver;
+import 'package:a2ui_core/a2ui_core.dart' show A2uiRendererError, NodeResolver;
 import 'package:a2ui_flutter/a2ui_flutter.dart' show ComponentImplementation;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:soliplex_a2ui/soliplex_a2ui.dart';
+import 'package:soliplex_a2ui/src/catalog.dart' show actionNotSentCode;
 import 'package:soliplex_logging/soliplex_logging.dart';
 
 import '../fixtures.dart';
@@ -29,6 +30,20 @@ void main() {
 
   LogRecord recordOf(String message) =>
       sink.records.singleWhere((record) => record.message == message);
+
+  /// What a button on the surface of [messageId] reports when a press of it
+  /// sent no action.
+  Future<void> reportUnsentPress(String messageId) async {
+    final surface = store.surface(messageId).value!;
+    await surface.dispatchError(
+      A2uiRendererError(
+        code: actionNotSentCode,
+        surfaceId: surface.id,
+        message: 'sent no action',
+      ),
+    );
+    await pumpEventQueue();
+  }
 
   Map<String, dynamic> operation(String kind, Map<String, dynamic> body) => {
         'version': '1.0',
@@ -181,22 +196,16 @@ void main() {
     );
   });
 
-  test('notes a refused action only on the activity whose surface took it',
+  test('notes an unsent press only on the activity whose surface took it',
       () async {
     store
       ..apply(nameFormMessageId, nameFormContent())
       ..apply('a2ui-surface-call_2', nameFormContent());
 
-    await store.surface(nameFormMessageId).value!.dispatchAction(
-      {
-        'event': {'name': ''},
-      },
-      'submit',
-    );
-    await pumpEventQueue();
+    await reportUnsentPress(nameFormMessageId);
 
-    expect(store.isActionRefused(nameFormMessageId).value, isTrue);
-    expect(store.isActionRefused('a2ui-surface-call_2').value, isFalse);
+    expect(store.isActionUnsent(nameFormMessageId).value, isTrue);
+    expect(store.isActionUnsent('a2ui-surface-call_2').value, isFalse);
     expect(
       recordOf('A2UI renderer reported an error').attributes['messageId'],
       nameFormMessageId,
@@ -356,26 +365,18 @@ void main() {
     expect(store.isIncomplete(nameFormMessageId).value, isTrue);
   });
 
-  test('notes an action the renderer refuses until one is sent', () async {
+  test('notes a press that sent nothing until an action is sent', () async {
     store.apply(nameFormMessageId, nameFormContent());
-    final surface = store.surface(nameFormMessageId).value!;
     final received = <A2uiSurfaceAction>[];
     final subscription = store.actions.listen(received.add);
     addTearDown(subscription.cancel);
 
-    await surface.dispatchAction(
-      {
-        'event': {'name': ''},
-      },
-      'submit',
-    );
-    await pumpEventQueue();
+    await reportUnsentPress(nameFormMessageId);
 
-    expect(received, isEmpty);
-    expect(store.isActionRefused(nameFormMessageId).value, isTrue);
+    expect(store.isActionUnsent(nameFormMessageId).value, isTrue);
     expect(store.isIncomplete(nameFormMessageId).value, isFalse);
 
-    await surface.dispatchAction(
+    await store.surface(nameFormMessageId).value!.dispatchAction(
       {
         'event': {'name': 'submit_name'},
       },
@@ -383,23 +384,17 @@ void main() {
     );
 
     expect(received, hasLength(1));
-    expect(store.isActionRefused(nameFormMessageId).value, isFalse);
+    expect(store.isActionUnsent(nameFormMessageId).value, isFalse);
   });
 
-  test('forgets a refused action when its content is replaced', () async {
+  test('forgets an unsent press when its content is replaced', () async {
     store.apply(nameFormMessageId, nameFormContent());
-    await store.surface(nameFormMessageId).value!.dispatchAction(
-      {
-        'event': {'name': ''},
-      },
-      'submit',
-    );
-    await pumpEventQueue();
-    expect(store.isActionRefused(nameFormMessageId).value, isTrue);
+    await reportUnsentPress(nameFormMessageId);
+    expect(store.isActionUnsent(nameFormMessageId).value, isTrue);
 
     store.apply(nameFormMessageId, nameFormContent(prompt: 'Your name?'));
 
-    expect(store.isActionRefused(nameFormMessageId).value, isFalse);
+    expect(store.isActionUnsent(nameFormMessageId).value, isFalse);
   });
 
   test('logs a data model error with the path it names', () async {
@@ -432,8 +427,8 @@ void main() {
 
     expect(store.surface(nameFormMessageId).value?.id, 'partial');
     expect(store.isIncomplete(nameFormMessageId).value, isTrue);
-    // The renderer error below answers no press, so no action was refused.
-    expect(store.isActionRefused(nameFormMessageId).value, isFalse);
+    // The renderer error below answers no press, so no press went unsent.
+    expect(store.isActionUnsent(nameFormMessageId).value, isFalse);
     final record = recordOf('A2UI surface activity could not be applied');
     expect(record.level, LogLevel.warning);
     expect(record.attributes, {
@@ -524,20 +519,14 @@ void main() {
     expect(store.isIncomplete(nameFormMessageId).value, isFalse);
   });
 
-  test('dispose clears a refused action', () async {
+  test('dispose clears an unsent press', () async {
     store.apply(nameFormMessageId, nameFormContent());
-    await store.surface(nameFormMessageId).value!.dispatchAction(
-      {
-        'event': {'name': ''},
-      },
-      'submit',
-    );
-    await pumpEventQueue();
-    expect(store.isActionRefused(nameFormMessageId).value, isTrue);
+    await reportUnsentPress(nameFormMessageId);
+    expect(store.isActionUnsent(nameFormMessageId).value, isTrue);
 
     store.dispose();
 
-    expect(store.isActionRefused(nameFormMessageId).value, isFalse);
+    expect(store.isActionUnsent(nameFormMessageId).value, isFalse);
   });
 
   test('shows nothing for messages rejected before any is applied', () async {

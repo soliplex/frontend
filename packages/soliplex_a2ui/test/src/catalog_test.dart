@@ -53,6 +53,15 @@ Map<String, dynamic> _requiredNameForm({String name = ''}) {
   return content;
 }
 
+/// The name form, its Submit given [action].
+Map<String, dynamic> _nameFormActing(Map<String, dynamic> action) {
+  final content =
+      jsonDecode(jsonEncode(nameFormContent())) as Map<String, dynamic>;
+  _components(content).firstWhere((c) => c['id'] == 'submit')['action'] =
+      action;
+  return content;
+}
+
 /// [content]'s components, editable in place.
 List<Map<String, dynamic>> _components(Map<String, dynamic> content) =>
     ((((content['a2ui_operations'] as List)[1] as Map)['updateComponents']
@@ -150,6 +159,90 @@ void main() {
     await show(tester, content);
 
     expect(find.text('Start with a capital'), findsOneWidget);
+  });
+
+  group('a press', () {
+    late List<A2uiSurfaceAction> actions;
+
+    Future<void> press(
+      WidgetTester tester,
+      Map<String, dynamic> content,
+    ) async {
+      await show(tester, content);
+      actions = [];
+      final subscription = store.actions.listen(actions.add);
+      addTearDown(subscription.cancel);
+      await tester.tap(find.text('Submit'));
+      await tester.pump();
+    }
+
+    testWidgets('that sends its action marks nothing unsent', (tester) async {
+      await press(tester, nameFormContent());
+
+      expect(actions, hasLength(1));
+      expect(store.isActionUnsent(nameFormMessageId).value, isFalse);
+    });
+
+    testWidgets('whose action has no name is marked unsent', (tester) async {
+      await press(
+        tester,
+        _nameFormActing({
+          'event': {'name': ''},
+        }),
+      );
+
+      expect(actions, isEmpty);
+      expect(store.isActionUnsent(nameFormMessageId).value, isTrue);
+    });
+
+    testWidgets('whose action context fails to resolve is marked unsent', (
+      tester,
+    ) async {
+      // Validation does not compile the pattern, so only the press finds it
+      // malformed.
+      await press(
+        tester,
+        _nameFormActing({
+          'event': {
+            'name': 'submit_name',
+            'context': {
+              'valid': {
+                '@call': 'regex',
+                'args': {
+                  'value': {'@path': '/name'},
+                  'pattern': '(',
+                },
+              },
+            },
+          },
+        }),
+      );
+
+      expect(actions, isEmpty);
+      expect(store.isActionUnsent(nameFormMessageId).value, isTrue);
+    });
+
+    testWidgets('that runs a function on the device marks nothing unsent', (
+      tester,
+    ) async {
+      final opened = <Uri>[];
+      store.dispose();
+      store =
+          A2uiSurfaceStore(catalog: soliplexA2uiCatalog(openUrl: opened.add));
+
+      await press(
+        tester,
+        _nameFormActing({
+          'functionCall': {
+            '@call': 'openUrl',
+            'args': {'url': 'https://example.com/'},
+          },
+        }),
+      );
+
+      expect(opened, [Uri.parse('https://example.com/')]);
+      expect(store.isActionUnsent(nameFormMessageId).value, isFalse);
+    });
   });
 
   test('gates every basic input that shows check errors', () {
