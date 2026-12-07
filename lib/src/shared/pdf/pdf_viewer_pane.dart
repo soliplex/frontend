@@ -435,9 +435,10 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
     unawaited(_loadContents(document));
   }
 
-  /// Reads the document's table of contents: its outline, or, for an
-  /// indexed document whose outline is empty or can't be read, the headings
-  /// its indexed text shows.
+  /// Reads the document's table of contents: its outline; else the
+  /// headings it tags; else, for an indexed document, the headings its
+  /// indexed text shows. An outline or tags that can't be read count as
+  /// none.
   Future<void> _loadContents(PdfDocumentController document) async {
     var entries = const <PdfTocEntry>[];
     try {
@@ -464,6 +465,28 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
       setState(
         () => _toc = PdfToc(source: PdfTocSource.outline, entries: entries),
       );
+      return;
+    }
+    var tagged = const <PdfTocEntry>[];
+    try {
+      tagged = await document.loadTaggedHeadings();
+    } on Object catch (error, stackTrace) {
+      // As for the outline: PDFium's Exceptions name a stage and an error
+      // code; anything else is reduced to its type.
+      final isException = error is Exception;
+      _logger.warning(
+        'Reading the PDF structure tags failed',
+        error: isException ? error : null,
+        stackTrace: stackTrace,
+        attributes: {
+          'source': widget.source.cacheKey,
+          if (!isException) 'failure': describeFailure(error),
+        },
+      );
+    }
+    if (!mounted || !identical(_document, document)) return;
+    if (tagged.isNotEmpty) {
+      setState(() => _toc = PdfToc(source: PdfTocSource.tags, entries: tagged));
       return;
     }
     if (widget.loadIndexedText == null || _blocksFailed) return;

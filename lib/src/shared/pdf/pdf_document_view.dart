@@ -271,6 +271,10 @@ abstract interface class PdfDocumentController {
   /// entries; empty when it has none.
   Future<List<PdfTocEntry>> loadOutline();
 
+  /// The headings a tagged PDF marks as H1–H6, nested by level; empty when
+  /// the document is not tagged, or the PDF engine cannot read its tags.
+  Future<List<PdfTocEntry>> loadTaggedHeadings();
+
   /// Brings [entry]'s heading to the top of the view, showing every page
   /// first when its page is hidden.
   Future<void> goToEntry(PdfTocEntry entry);

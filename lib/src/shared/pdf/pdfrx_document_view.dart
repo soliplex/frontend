@@ -255,6 +255,13 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
   }
 
   @override
+  Future<List<PdfTocEntry>> loadTaggedHeadings() async {
+    if (!_viewer.isReady) return const [];
+    final headings = await _viewer.useDocument(_taggedHeadings);
+    return nestHeadings(headings ?? const []);
+  }
+
+  @override
   Future<void> goToEntry(PdfTocEntry entry) async {
     if (!await _reveal(entry.page) || !_viewer.isReady) return;
     final top = entry.top;
@@ -718,6 +725,38 @@ List<PdfTocEntry> tocEntriesFromOutline(List<PdfOutlineNode> nodes) => [
           _ => tocEntriesFromOutline(node.children),
         },
     ];
+
+/// The headings [document]'s pages tag H1–H6, in reading order; a heading
+/// whose text can't be told for certain is left out, and one whose place on
+/// its page can't be is kept, to go to its page.
+Future<List<PdfLeveledHeading>> _taggedHeadings(PdfDocument document) async {
+  final found = <PdfLeveledHeading>[];
+  for (final page in document.pages) {
+    final PdfPageStructTree? tree;
+    try {
+      tree = await (await page.ensureLoaded()).loadStructTree();
+    } on UnsupportedError {
+      return const [];
+    }
+    // PDFium gives no tree only for a document not marked as tagged, so
+    // its first page answers for the rest.
+    if (tree == null) return const [];
+    for (final heading in tree.headings) {
+      final title = switch (heading.actualText?.trim()) {
+        final text? when text.isNotEmpty => text,
+        _ => heading.displayText,
+      };
+      if (title == null || title.isEmpty) continue;
+      found.add((
+        level: heading.headingLevel!,
+        title: title,
+        page: tree.pageNumber,
+        top: heading.firstContentRect?.top,
+      ));
+    }
+  }
+  return found;
+}
 
 /// The height on its page [dest] points at, where its command names one.
 double? _destTop(PdfDest dest) {

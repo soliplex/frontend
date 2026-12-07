@@ -71,6 +71,20 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   answering a user's action on a surface. `soliplex_client`: `TextMessage`
   keeps a user message's AG-UI `name`, and `a2uiActionMessage` builds the
   action message the backend stores.
+- **Contents** for a tagged PDF without an outline, from the headings its
+  structure tags mark (H1 to H6), nested by their level. Tried after the
+  outline and before headings detected in the indexed text, so it also
+  serves a PDF that isn't indexed.
+
+### Changed
+
+- Flutter 3.50 is required (`flutter: ">=3.50.0"`, Dart 3.14), for pdfrx's
+  tagged-structure API. Until pdfrx releases it, `pdfrx` comes from a commit
+  in the soliplex fork (`soliplex/pdfrx`, tag `soliplex-911-1`), which also
+  supplies `pdfrx_engine`; an app that pins either package itself must
+  follow. Flutter 3.50 deprecates `package:flutter/material.dart`; the
+  analyzer's `deprecated_member_use` is off until #789 moves to
+  `material_ui`.
 
 ### Fixed
 

@@ -89,6 +89,12 @@ class FakePdfDocument implements PdfDocumentController {
     return outline;
   }
 
+  /// What [loadTaggedHeadings] gives.
+  List<PdfTocEntry> tagged = const [];
+
+  @override
+  Future<List<PdfTocEntry>> loadTaggedHeadings() async => tagged;
+
   @override
   Future<void> goToEntry(PdfTocEntry entry) async => entries.add(entry);
 

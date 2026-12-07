@@ -5,6 +5,9 @@ enum PdfTocSource {
   /// The PDF's own outline — its bookmarks — as its author wrote them.
   outline,
 
+  /// The headings a tagged PDF marks as H1–H6, as its author wrote them.
+  tags,
+
   /// Headings inferred from the document's indexed text, which a reader
   /// should trust less than an outline.
   inferred,
@@ -66,4 +69,37 @@ class PdfToc {
 
   @override
   int get hashCode => Object.hash(source, Object.hashAll(entries));
+}
+
+/// A heading found flat, at [level] 1 and deeper, before it is nested.
+typedef PdfLeveledHeading = ({int level, String title, int page, double? top});
+
+/// [headings], in reading order, nested each under the last one shallower
+/// than it.
+List<PdfTocEntry> nestHeadings(List<PdfLeveledHeading> headings) {
+  final roots = <_Nest>[];
+  final open = <_Nest>[];
+  for (final heading in headings) {
+    final node = _Nest(heading);
+    while (open.isNotEmpty && open.last.heading.level >= heading.level) {
+      open.removeLast();
+    }
+    (open.isEmpty ? roots : open.last.children).add(node);
+    open.add(node);
+  }
+  return [for (final node in roots) node.entry()];
+}
+
+class _Nest {
+  _Nest(this.heading);
+
+  final PdfLeveledHeading heading;
+  final children = <_Nest>[];
+
+  PdfTocEntry entry() => PdfTocEntry(
+        title: heading.title,
+        page: heading.page,
+        top: heading.top,
+        children: [for (final child in children) child.entry()],
+      );
 }

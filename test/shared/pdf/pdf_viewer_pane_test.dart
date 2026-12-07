@@ -2475,6 +2475,37 @@ void main() {
       expect(find.text('Headings detected automatically'), findsNothing);
     });
 
+    testWidgets('prefers tagged headings to inferring headings',
+        (tester) async {
+      var loads = 0;
+      views.document.tagged = const [
+        PdfTocEntry(
+          title: 'Report',
+          page: 1,
+          top: 760,
+          children: [PdfTocEntry(title: 'Findings', page: 2, top: 700)],
+        ),
+      ];
+      await pump(
+        tester,
+        bytesSource(),
+        loadIndexedText: () async {
+          loads++;
+          return [heading('1 Scope'), heading('2 Method')];
+        },
+      );
+      await tester.pump();
+      views.ready();
+      await tester.pump();
+      await tester.pump();
+
+      expect(loads, 0);
+      await tester.tap(find.byTooltip('Contents'));
+      await tester.pump();
+      expect(find.text('Findings'), findsOneWidget);
+      expect(find.text('Headings detected automatically'), findsNothing);
+    });
+
     testWidgets('offers no Contents when the indexed text has no headings',
         (tester) async {
       await pump(

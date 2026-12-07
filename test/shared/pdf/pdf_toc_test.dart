@@ -240,4 +240,48 @@ void main() {
       expect(reading.jump, isNull);
     });
   });
+
+  group('nestHeadings', () {
+    test('nests each heading under the last shallower one', () {
+      final entries = nestHeadings(const [
+        (level: 1, title: 'Report', page: 1, top: 760),
+        (level: 2, title: 'Intro', page: 1, top: 600),
+        (level: 3, title: 'Scope', page: 1, top: 400),
+        (level: 2, title: 'Method', page: 2, top: null),
+        (level: 4, title: 'Deep', page: 2, top: 300),
+        (level: 1, title: 'Annex', page: 3, top: 760),
+      ]);
+
+      expect(entries, const [
+        PdfTocEntry(
+          title: 'Report',
+          page: 1,
+          top: 760,
+          children: [
+            PdfTocEntry(
+              title: 'Intro',
+              page: 1,
+              top: 600,
+              children: [PdfTocEntry(title: 'Scope', page: 1, top: 400)],
+            ),
+            PdfTocEntry(
+              title: 'Method',
+              page: 2,
+              children: [PdfTocEntry(title: 'Deep', page: 2, top: 300)],
+            ),
+          ],
+        ),
+        PdfTocEntry(title: 'Annex', page: 3, top: 760),
+      ]);
+    });
+
+    test('keeps headings that start deeper than the first at the top', () {
+      final entries = nestHeadings(const [
+        (level: 2, title: 'A', page: 1, top: null),
+        (level: 1, title: 'B', page: 1, top: null),
+      ]);
+
+      expect(entries.map((e) => e.title), ['A', 'B']);
+    });
+  });
 }
