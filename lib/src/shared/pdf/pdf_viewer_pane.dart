@@ -175,10 +175,11 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
   final _query = TextEditingController();
   final _searchFocus = FocusNode(debugLabel: 'PDF search');
 
-  /// The View menu's options. Only cited pages starts on; it goes off when
-  /// the reader turns it off, or when a search match or a Contents heading
-  /// on a hidden page shows every page.
-  var _onlyCited = true;
+  /// The View menu's options. Only cited pages starts off, so a citation
+  /// opens on the whole document; once the reader turns it on, it goes off
+  /// again when they turn it off, or when a search match or a Contents
+  /// heading on a hidden page shows every page.
+  var _onlyCited = false;
   var _showContext = false;
   var _showIndexed = false;
 
@@ -236,7 +237,7 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.source.cacheKey != widget.source.cacheKey) {
       _closeSearch();
-      _onlyCited = true;
+      _onlyCited = false;
       _showIndexed = false;
       _blocks = null;
       _fetchingBlocks = null;
@@ -895,7 +896,23 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
                     ],
                     Expanded(
                       key: const ValueKey('pdf-body'),
-                      child: _buildBody(context),
+                      // The progress bar lies over the document's top edge
+                      // rather than above it, so nothing moves when it
+                      // shows; the body stays the Stack's first child, so
+                      // it keeps its state when the bar comes.
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          _buildBody(context),
+                          if (document != null)
+                            Positioned(
+                              top: 0,
+                              left: 0,
+                              right: 0,
+                              child: _ScrollProgress(status: document.status),
+                            ),
+                        ],
+                      ),
                     ),
                   ],
                 );
@@ -1102,6 +1119,38 @@ class _OcrHint extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A bar along the document's top edge, filled as far as the view has
+/// scrolled down it; nothing while the whole document fits in the view.
+class _ScrollProgress extends StatelessWidget {
+  const _ScrollProgress({required this.status});
+
+  final ReadonlySignal<PdfViewStatus> status;
+
+  @override
+  Widget build(BuildContext context) => Watch((context) {
+        final progress = status.value.scrollProgress;
+        if (progress == null) return const SizedBox.shrink();
+        return IgnorePointer(
+          child: Semantics(
+            label: 'Reading progress',
+            value: '${(progress * 100).round()}%',
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: FractionallySizedBox(
+                widthFactor: progress,
+                child: SizedBox(
+                  height: SoliplexSpacing.s1,
+                  child: ColoredBox(
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      });
 }
 
 class _Header extends StatelessWidget {

@@ -36,6 +36,68 @@ void main() {
     });
   });
 
+  group('scrollProgressIn', () {
+    test('runs from 0 at the top to 1 at the end', () {
+      Rect at(double top) => Rect.fromLTWH(0, top, 600, 800);
+      expect(scrollProgressIn(view: at(0), documentHeight: 4800), 0);
+      expect(scrollProgressIn(view: at(2000), documentHeight: 4800), 0.5);
+      expect(scrollProgressIn(view: at(4000), documentHeight: 4800), 1);
+    });
+
+    test('stays within 0 and 1 past either end', () {
+      Rect at(double top) => Rect.fromLTWH(0, top, 600, 800);
+      expect(scrollProgressIn(view: at(-50), documentHeight: 4800), 0);
+      expect(scrollProgressIn(view: at(4100), documentHeight: 4800), 1);
+    });
+
+    test('is null while the whole document fits in the view', () {
+      expect(
+        scrollProgressIn(
+          view: const Rect.fromLTWH(0, 0, 600, 800),
+          documentHeight: 700,
+        ),
+        isNull,
+      );
+    });
+  });
+
+  group('focusMargin', () {
+    test('leaves 48 pixels in a view with room for them', () {
+      expect(focusMargin(const Size(800, 600)), 48);
+    });
+
+    test('keeps half the shorter side for the passage in a small view', () {
+      expect(focusMargin(const Size(300, 120)), 30);
+    });
+  });
+
+  group('headingDestTop', () {
+    test('lands the heading the margin below the view top', () {
+      // 2 pixels a point: 48 pixels is 24 points above the heading.
+      expect(
+        headingDestTop(
+          top: 700,
+          pageHeight: 792,
+          pixelsPerPoint: 2,
+          margin: 48,
+        ),
+        724,
+      );
+    });
+
+    test('goes no higher than the top of the page', () {
+      expect(
+        headingDestTop(
+          top: 780,
+          pageHeight: 792,
+          pixelsPerPoint: 2,
+          margin: 48,
+        ),
+        792,
+      );
+    });
+  });
+
   group('pagingStep', () {
     const shown = {2, 4, 6};
     const top = PdfPageAnchor.top;

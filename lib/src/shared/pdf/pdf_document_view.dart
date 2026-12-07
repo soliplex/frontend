@@ -22,6 +22,7 @@ class PdfViewStatus {
     this.checkedEveryPage = false,
     this.onlyPages,
     this.readingPosition,
+    this.scrollProgress,
   });
 
   /// The page being read, 1-based: the page shown with the largest share
@@ -62,6 +63,11 @@ class PdfViewStatus {
   /// laid out.
   final PdfReadingPosition? readingPosition;
 
+  /// How far down the document the view has scrolled, from 0 at its top to
+  /// 1 at its end; null until it has laid out, and while the whole of it
+  /// fits in the view.
+  final double? scrollProgress;
+
   PdfViewStatus copyWith({
     int? pageNumber,
     int? pageCount,
@@ -73,6 +79,7 @@ class PdfViewStatus {
     bool? checkedEveryPage,
     Set<int>? Function()? onlyPages,
     PdfReadingPosition? readingPosition,
+    double? Function()? scrollProgress,
   }) =>
       PdfViewStatus(
         pageNumber: pageNumber ?? this.pageNumber,
@@ -87,6 +94,8 @@ class PdfViewStatus {
         checkedEveryPage: checkedEveryPage ?? this.checkedEveryPage,
         onlyPages: onlyPages == null ? this.onlyPages : onlyPages(),
         readingPosition: readingPosition ?? this.readingPosition,
+        scrollProgress:
+            scrollProgress == null ? this.scrollProgress : scrollProgress(),
       );
 
   @override
@@ -101,7 +110,8 @@ class PdfViewStatus {
       setEquals(other.textlessPages, textlessPages) &&
       other.checkedEveryPage == checkedEveryPage &&
       setEquals(other.onlyPages, onlyPages) &&
-      other.readingPosition == readingPosition;
+      other.readingPosition == readingPosition &&
+      other.scrollProgress == scrollProgress;
 
   @override
   int get hashCode => Object.hash(
@@ -115,6 +125,7 @@ class PdfViewStatus {
         checkedEveryPage,
         onlyPages == null ? null : Object.hashAllUnordered(onlyPages!),
         readingPosition,
+        scrollProgress,
       );
 }
 

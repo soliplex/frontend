@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' show min;
 
 import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
@@ -140,8 +141,16 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     );
     _jumpedTo = jump;
     final page = pageBeingRead(layout.pageLayouts, view);
+    final progress = scrollProgressIn(
+      view: view,
+      documentHeight: layout.documentSize.height,
+    );
     _update(
-      (s) => s.copyWith(pageNumber: page, readingPosition: position),
+      (s) => s.copyWith(
+        pageNumber: page,
+        readingPosition: position,
+        scrollProgress: () => progress,
+      ),
     );
   }
 
@@ -287,10 +296,20 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
         anchor: PdfPageAnchor.top,
       );
     } else {
-      // XYZ with no left and no zoom keeps both, and puts [top] at the
-      // view's top edge, as a reader's outline does.
-      went = await _viewer
-          .goToDest(PdfDest(entry.page, PdfDestCommand.xyz, [null, top, null]));
+      // XYZ with no left and no zoom keeps both, and puts the height it
+      // names at the view's top edge: a little above the heading, so it
+      // lands with room above it.
+      final page = _viewer.document.pages[entry.page - 1];
+      final laidOut = _viewer.layout.pageLayouts[entry.page - 1];
+      final destTop = headingDestTop(
+        top: top,
+        pageHeight: page.height,
+        pixelsPerPoint: _viewer.currentZoom * laidOut.width / page.width,
+        margin: focusMargin(_viewer.viewSize),
+      );
+      went = await _viewer.goToDest(
+        PdfDest(entry.page, PdfDestCommand.xyz, [null, destTop, null]),
+      );
     }
     if (!mounted || _jumpedTo != landing) return;
     _jumpedTo = went ? (at: at, view: _viewer.visibleRect) : null;
@@ -341,11 +360,24 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     }
     final focus = _passageFocus();
     if (focus == null) return;
-    // Zooms to fit the passage, as opening a citation should.
-    await _viewer.goToRectInsidePage(
+    // Zooms to fit the passage, as opening a citation should, with room
+    // around it; as pdfrx's own fit does, a passage taller or wider than
+    // the view shows its middle rather than zooming out to all of it.
+    final area = _viewer.calcRectForRectInsidePage(
       pageNumber: focus.page,
       rect: focus.rect,
-      anchor: PdfPageAnchor.center,
+    );
+    final view = _viewer.visibleRect.size;
+    final shown = Rect.fromCenter(
+      center: area.center,
+      width: min(area.width, view.width),
+      height: min(area.height, view.height),
+    );
+    await _viewer.goTo(
+      _viewer.calcMatrixForRect(
+        shown,
+        margin: focusMargin(_viewer.viewSize),
+      ),
     );
   }
 
@@ -788,6 +820,33 @@ List<PdfLeveledHeading> taggedHeadingsOn(PdfPageStructTree tree) {
   }
   return found;
 }
+
+/// How far down a document [documentHeight] tall [view] has scrolled,
+/// from 0 at its top to 1 at its end; null while all of it fits in the
+/// view, when there is nowhere to scroll.
+double? scrollProgressIn({required Rect view, required double documentHeight}) {
+  final travel = documentHeight - view.height;
+  if (travel <= 0) return null;
+  return (view.top / travel).clamp(0.0, 1.0);
+}
+
+/// The room, in logical pixels, left around a citation's passage and above
+/// a Contents heading when the view goes to it; less in a view too small
+/// to spare it, which keeps at least half its shorter side for the
+/// passage.
+double focusMargin(Size viewSize) =>
+    min(SoliplexSpacing.s6 * 2, viewSize.shortestSide / 4);
+
+/// The height, in points from the page's bottom, to put at the view's top
+/// edge so a heading at [top] lands [margin] logical pixels below it, at
+/// [pixelsPerPoint]; no higher than the page's top.
+double headingDestTop({
+  required double top,
+  required double pageHeight,
+  required double pixelsPerPoint,
+  required double margin,
+}) =>
+    min(top + margin / pixelsPerPoint, pageHeight);
 
 /// The height on its page [dest] points at, where its command names one.
 double? _destTop(PdfDest dest) {

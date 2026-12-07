@@ -228,6 +228,45 @@ void main() {
     });
   });
 
+  group('reading progress', () {
+    Future<void> openAt(WidgetTester tester, double? progress) async {
+      await pump(tester, bytesSource());
+      await tester.pump();
+      views.ready();
+      views.document.report(
+        PdfViewStatus(pageNumber: 1, pageCount: 5, scrollProgress: progress),
+      );
+      await tester.pump();
+    }
+
+    testWidgets('fills a bar as far as the view has scrolled', (tester) async {
+      await openAt(tester, 0.25);
+
+      final bar = find.bySemanticsLabel('Reading progress');
+      expect(bar, findsOneWidget);
+      expect(tester.getSemantics(bar).value, '25%');
+      expect(
+        tester
+            .widget<FractionallySizedBox>(find.byType(FractionallySizedBox))
+            .widthFactor,
+        0.25,
+      );
+
+      views.document.report(
+        const PdfViewStatus(pageNumber: 4, pageCount: 5, scrollProgress: 0.75),
+      );
+      await tester.pump();
+      expect(tester.getSemantics(bar).value, '75%');
+    });
+
+    testWidgets('shows no bar while the whole document fits in view',
+        (tester) async {
+      await openAt(tester, null);
+
+      expect(find.bySemanticsLabel('Reading progress'), findsNothing);
+    });
+  });
+
   group('size cap', () {
     testWidgets('turns away a file listed as too large, without fetching it',
         (tester) async {
@@ -1268,6 +1307,7 @@ void main() {
       Set<int>? citedPages = const {2, 4},
       PdfPassage? passage = passage,
       Future<List<PdfTextBlock>> Function()? load,
+      bool onlyCited = true,
     }) async {
       await pump(
         tester,
@@ -1279,21 +1319,29 @@ void main() {
       await tester.pump();
       views.ready();
       await tester.pump();
+      // Off by default; most of these tests are about what it shows.
+      if (onlyCited) await toggleView(tester, 'Only cited pages');
     }
 
-    testWidgets('shows only the cited pages, and the passage, by default',
+    testWidgets('shows every page, and the passage, by default',
         (tester) async {
-      await open(tester);
+      await open(tester, onlyCited: false);
 
-      // The passage's own page joins the citations'.
-      expect(views.document.onlyPages, [
-        {2, 3, 4},
-      ]);
-      expect(find.textContaining('3 cited pages shown'), findsOneWidget);
+      expect(views.document.onlyPages, [null]);
+      expect(find.textContaining('cited pages shown'), findsNothing);
       expect(
         views.document.passages.single,
         PdfPassage(anchor: passage.anchor),
       );
+    });
+
+    testWidgets('shows only the cited pages, and the passage, once asked',
+        (tester) async {
+      await open(tester);
+
+      // The passage's own page joins the citations'.
+      expect(views.document.onlyPages.last, {2, 3, 4});
+      expect(find.textContaining('3 cited pages shown'), findsOneWidget);
     });
 
     group('cited pages the document lacks', () {
@@ -1332,6 +1380,7 @@ void main() {
           citedPages: const {99},
           passage: null,
           load: () async => const [],
+          onlyCited: false,
         );
 
         expect(views.document.onlyPages.last, isNull);
@@ -1393,9 +1442,9 @@ void main() {
 
     testWidgets('lists what the document offers, with its defaults',
         (tester) async {
-      await open(tester, load: () async => const []);
+      await open(tester, load: () async => const [], onlyCited: false);
 
-      expect(await checkedInView(tester, 'Only cited pages'), isTrue);
+      expect(await checkedInView(tester, 'Only cited pages'), isFalse);
       expect(await checkedInView(tester, 'Show context'), isFalse);
       expect(await checkedInView(tester, 'Show indexed text'), isFalse);
     });
@@ -1622,7 +1671,7 @@ void main() {
 
     testWidgets('offers no View menu where there is nothing to choose',
         (tester) async {
-      await open(tester, citedPages: null, passage: null);
+      await open(tester, citedPages: null, passage: null, onlyCited: false);
 
       expect(find.byTooltip('View'), findsNothing);
       expect(views.document.onlyPages, [null]);
@@ -2393,6 +2442,7 @@ void main() {
     testWidgets('a jump off the cited pages turns Only cited pages off',
         (tester) async {
       await open(tester, citedPages: {1});
+      await toggleView(tester, 'Only cited pages');
       expect(views.document.status.value.onlyPages, {1});
       await tester.tap(find.byTooltip('Contents'));
       await tester.pump();
