@@ -3220,6 +3220,7 @@ class _RoomScreenState extends State<RoomScreen> {
                                 _state.runtime,
                                 stateOverlay: _buildStateOverlay(),
                               ),
+                              urlsToOpen: threadView.a2uiUrlsToOpen,
                               child: MessageTimeline(
                                 key: ValueKey(threadView.threadId),
                                 roomId: widget.roomId,

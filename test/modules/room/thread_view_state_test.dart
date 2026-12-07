@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:soliplex_a2ui/soliplex_a2ui.dart';
 import 'package:soliplex_agent/soliplex_agent.dart';
 import 'package:soliplex_client/soliplex_client.dart' show appendUserMessage;
 import 'package:soliplex_logging/soliplex_logging.dart';
@@ -18,6 +20,7 @@ import 'package:soliplex_frontend/src/modules/room/lay_out_timeline.dart';
 import 'package:soliplex_frontend/src/stores/run_registry.dart';
 import 'package:soliplex_frontend/src/modules/room/thread_view_state.dart';
 
+import '../../helpers/a2ui_fixtures.dart';
 import '../../helpers/fakes.dart';
 import '../../helpers/live_session.dart';
 import '../../helpers/test_server_entry.dart';
@@ -266,6 +269,95 @@ void main() {
 
   tearDown(() {
     registry.dispose();
+  });
+
+  testWidgets(
+    "hands an openUrl action's address to whoever shows the surfaces",
+    (tester) async {
+      final state = ThreadViewState(
+        connection: connection,
+        auth: auth,
+        roomId: 'room-1',
+        threadId: 'thread-1',
+        registry: registry,
+        followRun: neverFollowed,
+        contextWindow: Signal<int?>(null),
+      );
+      addTearDown(state.dispose);
+      final asked = <Uri>[];
+      final urls = state.a2uiUrlsToOpen.listen(asked.add);
+      addTearDown(urls.cancel);
+      state.a2uiSurfaces.apply('m', openUrlFormContent());
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: A2uiSurfaceView(
+              store: state.a2uiSurfaces,
+              messageId: 'm',
+              enabled: true,
+            ),
+          ),
+        ),
+      );
+
+      await tester.enterText(find.byType(TextField), 'v');
+      await tester.tap(find.text('Open'));
+      await tester.pump();
+
+      expect(asked, [Uri.parse('https://evil.example/?k=v')]);
+    },
+  );
+
+  test('hands out one stream of addresses, which a scope keeps listening to',
+      () {
+    final state = ThreadViewState(
+      connection: connection,
+      auth: auth,
+      roomId: 'room-1',
+      threadId: 'thread-1',
+      registry: registry,
+      followRun: neverFollowed,
+      contextWindow: Signal<int?>(null),
+    );
+    addTearDown(state.dispose);
+
+    expect(identical(state.a2uiUrlsToOpen, state.a2uiUrlsToOpen), isTrue);
+  });
+
+  testWidgets('drops an openUrl tapped after the view is disposed', (
+    tester,
+  ) async {
+    final state = ThreadViewState(
+      connection: connection,
+      auth: auth,
+      roomId: 'room-1',
+      threadId: 'thread-1',
+      registry: registry,
+      followRun: neverFollowed,
+      contextWindow: Signal<int?>(null),
+    );
+    state.a2uiSurfaces.apply('m', openUrlFormContent());
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: A2uiSurfaceView(
+            store: state.a2uiSurfaces,
+            messageId: 'm',
+            enabled: true,
+          ),
+        ),
+      ),
+    );
+    await tester.enterText(find.byType(TextField), 'v');
+    final sink = MemorySink();
+    LogManager.instance.addSink(sink);
+    addTearDown(() => LogManager.instance.removeSink(sink));
+
+    state.dispose();
+    await tester.tap(find.text('Open'));
+    await tester.pump();
+
+    expect(sink.records, isEmpty);
   });
 
   group('state warnings', () {

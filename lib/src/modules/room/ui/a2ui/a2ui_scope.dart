@@ -1,12 +1,16 @@
 import 'dart:async';
 
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:soliplex_a2ui/soliplex_a2ui.dart';
 
+import '../../../../core/ui/confirm_dialog.dart';
+import '../../../../shared/markdown/launch_markdown_link.dart';
+
 /// What the A2UI surfaces of the thread on screen need from the room: the
 /// [store] their state lives in, whether they take input now ([enabled]),
-/// and where a user's action goes ([onAction]).
+/// where a user's action goes ([onAction]), and the addresses their
+/// `openUrl` actions ask to open ([urlsToOpen]).
 ///
 /// A tile below draws its surfaces only under a scope, so a timeline built
 /// without one, as a test or a mockup builds it, draws none.
@@ -15,6 +19,7 @@ class A2uiScope extends StatefulWidget {
     required this.store,
     required this.enabled,
     required this.onAction,
+    required this.urlsToOpen,
     required this.child,
     super.key,
   });
@@ -24,6 +29,11 @@ class A2uiScope extends StatefulWidget {
 
   /// Called with each action taken on [store]'s surfaces while [enabled].
   final void Function(A2uiSurfaceAction action) onAction;
+
+  /// Addresses to open, fed by the `openUrl` callback of [store]'s catalog.
+  /// Each is shown whole and opens only when the user confirms: an agent can
+  /// build one from what was typed into a surface, obscured fields included.
+  final Stream<Uri> urlsToOpen;
 
   final Widget child;
 
@@ -55,11 +65,13 @@ class A2uiScopeData {
 
 class _A2uiScopeState extends State<A2uiScope> {
   StreamSubscription<A2uiSurfaceAction>? _actions;
+  StreamSubscription<Uri>? _urls;
 
   @override
   void initState() {
     super.initState();
     _listen();
+    _listenForUrls();
   }
 
   @override
@@ -68,6 +80,10 @@ class _A2uiScopeState extends State<A2uiScope> {
     if (!identical(oldWidget.store, widget.store)) {
       unawaited(_actions?.cancel());
       _listen();
+    }
+    if (!identical(oldWidget.urlsToOpen, widget.urlsToOpen)) {
+      unawaited(_urls?.cancel());
+      _listenForUrls();
     }
   }
 
@@ -79,9 +95,32 @@ class _A2uiScopeState extends State<A2uiScope> {
     });
   }
 
+  void _listenForUrls() {
+    _urls = widget.urlsToOpen.listen((url) => unawaited(_confirmOpen(url)));
+  }
+
+  Future<void> _confirmOpen(Uri url) async {
+    final confirmed = await showConfirmDialog(
+      context,
+      title: 'Open this address?',
+      message: '$url\n\n'
+          'Anything in this address, including anything you typed, is shared '
+          'when it opens.',
+      confirmLabel: 'Open',
+    );
+    // A cancel is the user's own choice, so it is left unlogged.
+    if (!confirmed) return;
+    final opened = await launchMarkdownLink(url.toString());
+    if (opened || !mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text("Couldn't open this address.")),
+    );
+  }
+
   @override
   void dispose() {
     unawaited(_actions?.cancel());
+    unawaited(_urls?.cancel());
     super.dispose();
   }
 

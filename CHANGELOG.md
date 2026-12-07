@@ -15,7 +15,10 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   one sends what you entered back to the agent as your next turn, shown as a
   chip naming what you did and the values sent. Surfaces stay in the thread
   and come back when you reopen it. They take no input while a reply is
-  running. The backend's A2UI support (soliplex#1564) is needed.
+  running. A button that opens an address first shows the whole address
+  and opens it only when you confirm, since the agent can build the address
+  from what you typed; if no app can open it, the app says so. The
+  backend's A2UI support (soliplex#1564) is needed.
 - `soliplex_a2ui`, a new workspace package that renders A2UI surfaces sent as
   AG-UI activities; the only package that imports `a2ui_flutter`.
 - `soliplex_agent`: `AgentRuntime.spawn` takes `a2uiUserAction`, a turn
@@ -45,6 +48,9 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   selection starts on a scanned page with a stray page number, and, on
   touch screens, when the menu opens by itself with a scanned page just
   above the selection; both showed only "This page has no text to select."
+- The questions before deleting a room's file, downloading one and removing
+  a server scroll when too long for the screen, as with a long file name,
+  rather than being cut off, and their text can be selected and copied.
 
 ## [0.121.1+112] - 2026-12-03
 

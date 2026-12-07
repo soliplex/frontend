@@ -1,4 +1,4 @@
-import 'dart:async' show unawaited;
+import 'dart:async' show StreamController, unawaited;
 
 import 'package:soliplex_a2ui/soliplex_a2ui.dart';
 import 'package:soliplex_agent/soliplex_agent.dart';
@@ -13,7 +13,6 @@ import 'execution_bands.dart';
 import 'execution_tracker.dart';
 import 'execution_tracker_extension.dart';
 import 'human_approval_extension.dart';
-import '../../shared/markdown/launch_markdown_link.dart';
 import '../../stores/run_registry.dart';
 import 'send_error.dart';
 import 'session_spawner.dart';
@@ -188,13 +187,21 @@ class ThreadViewState {
   /// its tile scrolling away. Built and disposed with the view: a thread
   /// opened again draws its surfaces afresh from their activities.
   ///
-  /// An `openUrl` action opens its address as a link in an answer opens: both
-  /// are the agent's.
-  final A2uiSurfaceStore a2uiSurfaces = A2uiSurfaceStore(
-    catalog: soliplexA2uiCatalog(
-      openUrl: (uri) => launchMarkdownLink(uri.toString()),
-    ),
+  /// The address an `openUrl` action names goes to [a2uiUrlsToOpen].
+  late final A2uiSurfaceStore a2uiSurfaces = A2uiSurfaceStore(
+    catalog: soliplexA2uiCatalog(openUrl: _a2uiUrlsToOpen.add),
   );
+
+  final StreamController<Uri> _a2uiUrlsToOpen = StreamController.broadcast();
+
+  /// The addresses the `openUrl` actions on [a2uiSurfaces] ask to open. The
+  /// view has no screen to ask the user from, so it leaves opening them to
+  /// whoever shows the surfaces. An address asked for while nothing listens
+  /// is dropped.
+  ///
+  /// One stream for the view's life, so a listener that compares it with
+  /// the one it already holds can tell another view's apart.
+  late final Stream<Uri> a2uiUrlsToOpen = _a2uiUrlsToOpen.stream;
 
   /// Whether a user action on an A2UI surface can start a turn now: when
   /// [sendA2uiAction] would not turn it away.
@@ -962,8 +969,9 @@ class ThreadViewState {
     );
   }
 
-  /// Releases what the view holds: its subscriptions, the load in flight, and
-  /// the context reading's timer. Its signals are left as they are: disposing
+  /// Releases what the view holds: its subscriptions, the load in flight, the
+  /// context reading's timer, and its A2UI surfaces with the stream of
+  /// addresses they ask to open. Its signals are left as they are: disposing
   /// one frees nothing, and would only make a read from a callback that
   /// outlived the view print a warning, and a write throw.
   void dispose() {
@@ -974,6 +982,7 @@ class ThreadViewState {
     _detachSession();
     contextUsage.dispose();
     a2uiSurfaces.dispose();
+    unawaited(_a2uiUrlsToOpen.close());
     acceptsA2uiActions.dispose();
   }
 
