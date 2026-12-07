@@ -41,6 +41,36 @@ Map<String, dynamic> _partialNameFormContent() => {
       ],
     };
 
+const _refusedNote = 'This button could not send its action';
+
+/// The name form, its Submit sending an action with no name.
+Map<String, dynamic> _unnamedActionContent() => {
+      a2uiOperationsField: [
+        for (final operation in operationsOf(nameFormContent())!)
+          if (operation case {'updateComponents': final Map update})
+            {
+              ...operation as Map<String, dynamic>,
+              'updateComponents': {
+                ...update,
+                'components': [
+                  for (final component in update['components'] as List)
+                    if (component case {'id': 'submit'})
+                      {
+                        ...component as Map<String, dynamic>,
+                        'action': {
+                          'event': {'name': ''},
+                        },
+                      }
+                    else
+                      component,
+                ],
+              },
+            }
+          else
+            operation,
+      ],
+    };
+
 ActivityRecord _surfaceRecord(Map<String, dynamic> content) => ActivityRecord(
       messageId: _surfaceId,
       activityType: a2uiSurfaceActivityType,
@@ -176,6 +206,36 @@ void main() {
       expect(
         sink.records.map((record) => record.message),
         contains('A2UI surface activity could not be applied'),
+      );
+    });
+
+    testWidgets('notes a button that could not send, and stays usable', (
+      tester,
+    ) async {
+      final sink = MemorySink();
+      LogManager.instance.addSink(sink);
+      addTearDown(() => LogManager.instance.removeSink(sink));
+      final band = _bandShowing(_unnamedActionContent());
+      addTearDown(band.dispose);
+      await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
+      await tester.pump();
+
+      await tester.tap(find.text('Submit'));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'Ada');
+
+      final note = find.text(_refusedNote);
+      expect(note, findsOneWidget);
+      expect(
+        tester.widget<Text>(note).style?.color,
+        tester.element(note).danger,
+      );
+      expect(find.text(_incompleteNote), findsNothing);
+      expect(find.text('Ada'), findsOneWidget);
+      expect(actions, isEmpty);
+      expect(
+        sink.records.map((record) => record.message),
+        contains('A2UI renderer reported an error'),
       );
     });
 

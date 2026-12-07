@@ -42,16 +42,33 @@ store.dispose();
   surfaces, so a surface keeps its state when its view scrolls away.
 - **Disabled views.** A view with `enabled: false` shows the surface but takes
   no input, for example while a run is in progress.
-- **One surface per activity.** Content that creates a surface another
-  activity created, or names any surface other than the one it creates, is
-  refused and logged.
-- **Incomplete surfaces.** When an activity's content is refused or fails,
-  `isIncomplete(messageId)` is true, and the content replaces the surface the
-  activity showed before. A message that fails after the surface was
-  created leaves what was built, which its view shows but takes no input
-  on, since a check on a component that never arrived cannot stop a send;
-  otherwise there is no surface. Tell the user either way. The same content
-  fed again leaves it as it is and is not logged again.
+- **One surface per activity.** Each activity's surface is built apart from
+  every other's, so two activities may use the same surface id. Content that
+  names any surface other than the one it creates is refused and logged.
+- **Whole surfaces.** An activity carries its surface whole, so each
+  `updateComponents` in it must leave the surface whole under A2UI's strict
+  validation: for example known components with valid properties, a `root`,
+  references that resolve, every component reachable from the root. The
+  backend's surface generator checks what it sends the same way; a surface a
+  tool builds arrives unchecked. Only `createSurface`, `updateComponents` and
+  `updateDataModel` are allowed, so a snapshot built again, as when history
+  loads, never runs a function call again.
+- **Incomplete surfaces.** When an activity's content is refused or a
+  message in it fails, `isIncomplete(messageId)` is true. Content holding a
+  message that is not a well-formed A2UI envelope is refused whole and shows
+  no surface; a message that fails as it is applied leaves what the messages
+  before it built. Either way the content replaces the surface the activity
+  showed before. A view shows an incomplete surface but takes no input,
+  since the form it would send is not the one the agent defined; tell the
+  user. The same A2UI messages fed again leave the surface as it is and are
+  not logged again.
+- **Refused actions.** When the renderer refuses an action the user takes,
+  as one the agent gave no name, `isActionRefused(messageId)` is true until
+  that surface sends an action or its content is replaced; tell the user.
+  The surface still takes input. An action whose context fails to resolve,
+  such as a format function given an empty field, is dropped by
+  `a2ui_core` and reported only as a renderer error, which the store logs
+  but cannot tell from an error found while drawing.
 
 ## Rendering
 

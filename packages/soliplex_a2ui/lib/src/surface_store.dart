@@ -4,12 +4,15 @@ import 'dart:async';
 // clash with the app's `signals_flutter`.
 import 'package:a2ui_core/a2ui_core.dart'
     show
+        A2uiDataError,
         A2uiError,
         A2uiRendererAction,
         A2uiRendererError,
+        A2uiValidationError,
         A2uiWarning,
         MessageProcessor,
-        SurfaceModel;
+        SurfaceModel,
+        ValidationConfig;
 import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
@@ -20,6 +23,18 @@ import 'package:soliplex_logging/soliplex_logging.dart';
 
 final Logger _defaultLogger = LogManager.instance.getLogger(
   'soliplex_a2ui.surface_store',
+);
+
+/// What an activity snapshot must pass. It carries its surface whole, so
+/// each `updateComponents` must leave the surface whole: known components,
+/// a root, references that resolve, every component reachable, among the
+/// other strict checks. The backend's surface generator holds what it
+/// sends to `a2ui-core`'s strict validation too; a surface a tool builds
+/// is not checked before it arrives. Only the messages that build a
+/// surface are allowed: a function call in a snapshot would run again each
+/// time the snapshot is built, as when a conversation's history is loaded.
+const ValidationConfig _snapshotValidation = ValidationConfig(
+  allowedMessages: ['createSurface', 'updateComponents', 'updateDataModel'],
 );
 
 /// What the user did on a surface: the action an A2UI renderer reports.
@@ -48,22 +63,16 @@ class A2uiSurfaceAction {
 /// widgets can draw the same surface.
 class A2uiSurfaceStore {
   A2uiSurfaceStore({CatalogImplementation? catalog, Logger? logger})
-      : _logger = logger ?? _defaultLogger {
-    _processor = MessageProcessor<ComponentImplementation>(
-      catalogs: [catalog ?? soliplexA2uiCatalog()],
-      onAction: _onAction,
-      onError: _onError,
-    );
-    _processor.model.onSurfaceCreated.subscribe(
-      (surface) => surface.onWarning.subscribe(_onWarning),
-    );
-  }
+      : _catalog = catalog ?? soliplexA2uiCatalog(),
+        _logger = logger ?? _defaultLogger;
 
+  final CatalogImplementation _catalog;
   final Logger _logger;
-  late final MessageProcessor<ComponentImplementation> _processor;
 
-  /// The surface id each activity created.
-  final Map<String, String> _surfaceIds = {};
+  /// The processor each activity's last content was built with. Each
+  /// activity has its own, so one activity's surface ids never meet
+  /// another's.
+  final Map<String, MessageProcessor<ComponentImplementation>> _processors = {};
 
   /// The A2UI messages each activity last gave, null when its content had no
   /// list of them.
@@ -73,6 +82,8 @@ class A2uiSurfaceStore {
       {};
 
   final Map<String, Signal<bool>> _incomplete = {};
+
+  final Map<String, Signal<bool>> _actionRefused = {};
 
   final StreamController<A2uiSurfaceAction> _actions =
       StreamController.broadcast();
@@ -91,22 +102,30 @@ class A2uiSurfaceStore {
       _signalFor(messageId);
 
   /// Whether the latest content of the activity [messageId] could not be
-  /// shown in full: it was refused, or failed before or part-way through
-  /// building its surface.
+  /// shown in full: it was refused, or a message in it failed.
   ///
   /// [surface] then holds what was built, if anything. Such a surface should
-  /// take no input: a check on a component that never arrived cannot stop
-  /// its form being sent.
+  /// take no input: the form it would send is not the one the agent defined.
   ReadonlySignal<bool> isIncomplete(String messageId) =>
       _incompleteFor(messageId);
 
+  /// Whether the last action the user took on the surface of the activity
+  /// [messageId] was refused by the renderer rather than sent, as when the
+  /// agent gave a button an action with no name.
+  ///
+  /// False again once an action from that surface is sent, or the activity's
+  /// content is replaced. The surface still takes input: its other actions
+  /// may work.
+  ReadonlySignal<bool> isActionRefused(String messageId) =>
+      _actionRefusedFor(messageId);
+
   /// Builds the surface of the activity [messageId] from its [content].
   ///
-  /// An activity snapshot carries a surface whole, so content that differs
-  /// from the last content given replaces the surface, and the same content
-  /// again leaves it as it is: a surface fed the same activity on every
-  /// update keeps what the user typed, and content that cannot be shown is
-  /// logged once.
+  /// An activity snapshot carries a surface whole, so content whose A2UI
+  /// messages differ from the last ones given replaces the surface, and the
+  /// same messages again leave it as it is: a surface fed the same activity
+  /// on every update keeps what the user typed, and messages that cannot be
+  /// shown are logged once.
   void apply(String messageId, Map<String, dynamic> content) {
     if (_disposed) return;
     final operations = operationsOf(content);
@@ -118,23 +137,20 @@ class A2uiSurfaceStore {
       return;
     }
     _applied[messageId] = operations;
-    final previousSurfaceId = _surfaceIds.remove(messageId);
-    if (previousSurfaceId != null) {
-      _processor.model.deleteSurface(previousSurfaceId);
-    }
-    final complete = _build(messageId, content, operations);
-    final surfaceId = _surfaceIds[messageId];
+    _processors.remove(messageId)?.dispose();
+    final (surface, complete) = _build(messageId, content, operations);
     batch(() {
       _incompleteFor(messageId).value = !complete;
-      _signalFor(messageId).value =
-          surfaceId == null ? null : _processor.model.getSurface(surfaceId);
+      _actionRefusedFor(messageId).value = false;
+      _signalFor(messageId).value = surface;
     });
   }
 
-  /// Builds the surface [operations] create for the activity [messageId],
-  /// mapping it to that activity when any of it was built, and returns
-  /// whether all of it was.
-  bool _build(
+  /// Builds the surface [operations] create for the activity [messageId].
+  ///
+  /// Returns the surface, or null when none is left, and whether the content
+  /// was accepted and every message in it applied.
+  (SurfaceModel<ComponentImplementation>?, bool) _build(
     String messageId,
     Map<String, dynamic> content,
     List<Object?>? operations,
@@ -150,7 +166,7 @@ class A2uiSurfaceStore {
           'contentKeys': content.keys.toList(),
         },
       );
-      return false;
+      return (null, false);
     }
     final surfaceId = _createdSurfaceId(operations);
     if (surfaceId == null) {
@@ -158,19 +174,7 @@ class A2uiSurfaceStore {
         'A2UI surface activity creates no surface',
         attributes: {'messageId': messageId},
       );
-      return false;
-    }
-    final owner = _messageIdOf(surfaceId);
-    if (owner != null) {
-      _logger.warning(
-        'A2UI surface activity reuses a surface another activity created',
-        attributes: {
-          'messageId': messageId,
-          'surfaceId': surfaceId,
-          'ownerMessageId': owner,
-        },
-      );
-      return false;
+      return (null, false);
     }
     final otherSurfaceIds = _namedSurfaceIds(operations)..remove(surfaceId);
     if (otherSurfaceIds.isNotEmpty) {
@@ -182,19 +186,36 @@ class A2uiSurfaceStore {
           'otherSurfaceIds': otherSurfaceIds.toList(),
         },
       );
-      return false;
+      return (null, false);
     }
+    final processor = MessageProcessor<ComponentImplementation>(
+      catalogs: [_catalog],
+      validationConfig: _snapshotValidation,
+      onAction: (action) => _onAction(messageId, action),
+      onError: (error) => _onError(messageId, error),
+    );
+    processor.model.onSurfaceCreated.subscribe(
+      (surface) => surface.onWarning.subscribe((warning) {
+        // A disposed surface still delivers the warnings it queued, which
+        // are about content the activity no longer shows.
+        if (identical(_processors[messageId], processor)) {
+          _onWarning(messageId, warning);
+        }
+      }),
+    );
+    _processors[messageId] = processor;
     var complete = true;
     // A malformed message throws before any message is applied; one that
-    // fails to apply throws after the ones before it were. An [A2uiError]
-    // also reaches [_onError]; this record names the activity even when
-    // that one cannot.
+    // fails to apply throws after the ones before it were, and the rest are
+    // not applied. An [A2uiError] also reaches [_onError], unless it was
+    // found on a surface that is replaced or disposed before the microtask
+    // delivering it runs, so this record is the one always kept.
     try {
-      _processor.processMessages(operations);
+      processor.processMessages(operations);
     } on A2uiError catch (error, stackTrace) {
       complete = false;
       // An error's message can quote what the agent put on the surface, so
-      // the failure is reduced to its type and code.
+      // the failure is reduced to its type, its code and the paths it names.
       _logger.warning(
         'A2UI surface activity could not be applied',
         attributes: {
@@ -202,6 +223,17 @@ class A2uiSurfaceStore {
           'surfaceId': surfaceId,
           'code': error.code,
           'failure': describeFailure(error),
+          if (error
+              case A2uiValidationError(:final path?) ||
+                  A2uiDataError(:final path?))
+            'path': path,
+          if (error is A2uiValidationError) ...{
+            if (error.errors.isNotEmpty)
+              'details': [
+                for (final detail in error.errors)
+                  {'code': detail.code, 'path': detail.path},
+              ],
+          },
         },
         stackTrace: stackTrace,
       );
@@ -219,12 +251,7 @@ class A2uiSurfaceStore {
         stackTrace: stackTrace,
       );
     }
-    // No surface is left when the content failed before creating it, or
-    // deleted it.
-    if (_processor.model.getSurface(surfaceId) != null) {
-      _surfaceIds[messageId] = surfaceId;
-    }
-    return complete;
+    return (processor.model.getSurface(surfaceId), complete);
   }
 
   /// Disposes of every surface. The store does nothing after.
@@ -237,7 +264,13 @@ class A2uiSurfaceStore {
     for (final incomplete in _incomplete.values) {
       incomplete.value = false;
     }
-    _processor.model.dispose();
+    for (final refused in _actionRefused.values) {
+      refused.value = false;
+    }
+    for (final processor in _processors.values) {
+      processor.dispose();
+    }
+    _processors.clear();
     unawaited(_actions.close());
   }
 
@@ -249,9 +282,8 @@ class A2uiSurfaceStore {
   Signal<bool> _incompleteFor(String messageId) =>
       _incomplete.putIfAbsent(messageId, () => signal(false));
 
-  String? _messageIdOf(String surfaceId) => _surfaceIds.entries
-      .firstWhereOrNull((entry) => entry.value == surfaceId)
-      ?.key;
+  Signal<bool> _actionRefusedFor(String messageId) =>
+      _actionRefused.putIfAbsent(messageId, () => signal(false));
 
   static String? _createdSurfaceId(List<Object?> operations) {
     for (final operation in operations) {
@@ -270,20 +302,14 @@ class A2uiSurfaceStore {
               if (body case {'surfaceId': final String id}) id,
       };
 
-  void _onAction(A2uiRendererAction action) {
-    final messageId = _messageIdOf(action.surfaceId);
-    // Never null: a surface's actions reach the processor only while it is
-    // in the processor's group, and [apply] maps every surface it leaves
-    // there.
-    if (messageId == null || _actions.isClosed) return;
+  void _onAction(String messageId, A2uiRendererAction action) {
+    _actionRefusedFor(messageId).value = false;
     _actions.add(
       A2uiSurfaceAction(messageId: messageId, userAction: action.toJson()),
     );
   }
 
-  void _onError(A2uiRendererError error) {
-    final surfaceId = error.surfaceId;
-    final messageId = surfaceId == null ? null : _messageIdOf(surfaceId);
+  void _onError(String messageId, A2uiRendererError error) {
     // An error's message and details can quote a value bound to an input,
     // or an `openUrl` address built from one, either of which may hold what
     // the user typed into an obscured field, so only its code and the ids
@@ -291,27 +317,30 @@ class A2uiSurfaceStore {
     _logger.warning(
       'A2UI renderer reported an error',
       attributes: {
-        if (messageId != null) 'messageId': messageId,
+        'messageId': messageId,
         'code': error.code,
-        'surfaceId': surfaceId,
+        'surfaceId': error.surfaceId,
         if (error.functionCallId != null)
           'functionCallId': error.functionCallId,
         if (error.path != null) 'path': error.path,
       },
     );
+    // The renderer reports an action it refuses only when the user takes
+    // it, so this one answers a press that sent nothing.
+    if (error.code == 'INVALID_ACTION') {
+      _actionRefusedFor(messageId).value = true;
+    }
   }
 
-  void _onWarning(A2uiWarning warning) {
-    final surfaceId = warning.surfaceId;
-    final messageId = surfaceId == null ? null : _messageIdOf(surfaceId);
-    // A warning's message is free text that may quote values, as an error's
-    // can; its code and path say what it is about without them.
+  void _onWarning(String messageId, A2uiWarning warning) {
+    // A warning's message is text whose content `a2ui_core` does not bound;
+    // its code and path identify the warning without it.
     _logger.warning(
       'A2UI surface reported a warning',
       attributes: {
-        if (messageId != null) 'messageId': messageId,
+        'messageId': messageId,
         'code': warning.code,
-        'surfaceId': surfaceId,
+        'surfaceId': warning.surfaceId,
         if (warning.path != null) 'path': warning.path,
       },
     );

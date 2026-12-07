@@ -9,8 +9,8 @@ import 'package:soliplex_a2ui/src/surface_store.dart';
 /// [enabled] is false, or the surface is incomplete
 /// ([A2uiSurfaceStore.isIncomplete]), the surface stays visible but takes no
 /// pointer or keyboard input, so it sends no action. A conversation disables
-/// its surfaces while a run is in progress; an incomplete surface could send
-/// a form its checks never saw.
+/// its surfaces while a run is in progress; an incomplete surface would send
+/// a form other than the one the agent defined.
 class A2uiSurfaceView extends StatelessWidget {
   const A2uiSurfaceView({
     required this.store,

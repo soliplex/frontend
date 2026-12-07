@@ -96,17 +96,12 @@ class _A2uiSurfaceSlotState extends State<A2uiSurfaceSlot> {
                     enabled: enabled,
                   ),
                   if (scope.store.isIncomplete(id).value)
-                    Padding(
-                      padding: const EdgeInsets.only(top: SoliplexSpacing.s1),
-                      child: Text(
-                        'This form could not be shown in full, so it cannot '
-                        'be sent',
-                        style: Theme.of(context)
-                            .textTheme
-                            .bodySmall
-                            ?.copyWith(color: context.danger),
-                      ),
-                    ),
+                    const _SurfaceNote(
+                      'This form could not be shown in full, so it cannot '
+                      'be sent',
+                    )
+                  else if (scope.store.isActionRefused(id).value)
+                    const _SurfaceNote('This button could not send its action'),
                 ],
               ),
             ),
@@ -133,4 +128,23 @@ class _A2uiSurfaceSlotState extends State<A2uiSurfaceSlot> {
             .where(surfaces.contains),
     ];
   }
+}
+
+/// A line under a surface saying why it did not do what the user expects.
+class _SurfaceNote extends StatelessWidget {
+  const _SurfaceNote(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: SoliplexSpacing.s1),
+        child: Text(
+          text,
+          style: Theme.of(context)
+              .textTheme
+              .bodySmall
+              ?.copyWith(color: context.danger),
+        ),
+      );
 }
