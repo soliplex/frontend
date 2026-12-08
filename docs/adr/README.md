@@ -30,6 +30,8 @@ that the rule can be changed deliberately rather than eroded.
 | [ADR-010](ADR-010-mini-app-information-control.md) | Information control for mini-apps: the host enforces, the human approves, prompts only guide | Proposed | 2026-12-08 |
 | [ADR-011](ADR-011-mini-app-registry.md) | One mini-app registry per deployment: versions pinned by hash, shared by visibility, approved by people | Proposed | 2026-12-08 |
 | [ADR-012](ADR-012-mini-app-format-versions.md) | Mini-app format versions: one field selects the sandbox; majors run side by side, minors only add | Proposed | 2026-12-08 |
+| [ADR-013](ADR-013-side-panel-stack.md) | The side panel is a per-thread stack of typed entries over a catalog | Proposed | 2026-12-08 |
+| [ADR-014](ADR-014-mini-apps-outside-a-room.md) | Mini-apps outside a room: an Apps tab after signing in, offline use of installed apps, no loading without a server | Proposed | 2026-12-08 |
 
 The repo-wide rule "Riverpod is DI only; signals carry state" is argued in
 ADR-001 §5.3, among the rejected alternatives.

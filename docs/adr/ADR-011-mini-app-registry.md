@@ -6,7 +6,7 @@
 - **Supersedes:** —
 - **Superseded by:** —
 - **Related:** ADR-008 (package), ADR-009 (sandbox), ADR-010 (information
-  control), ADR-012 (format versions)
+  control), ADR-012 (format versions), ADR-014 (outside a room)
 
 ---
 
@@ -19,7 +19,7 @@ where that happens, and also where it could go wrong: sharing is how one
 person's unreviewed app reaches everyone, and how one person's data could
 reach people it should not.
 
-This ADR is the most speculative of the five. Nothing here exists yet, on
+This ADR is the most speculative of the mini-app ADRs. Nothing here exists yet, on
 either side. It records a starting position so the other ADRs have
 something to point at. Terms (*package*, *instance*) are ADR-008's.
 
@@ -183,7 +183,7 @@ deployment sees the per-format report of apps and instances it would stop.
 
 When the registry cannot be reached, a client runs a version only if its
 last successful check is within a window the deployment sets, and refuses
-after that. In a regulated deployment, being able to stop a version
+after that (ADR-014 §3.2 for offline use). In a regulated deployment, being able to stop a version
 everywhere matters as much as being able to approve one.
 
 ### 3.8 Forks
@@ -267,8 +267,6 @@ frontend's needs.
 ## 5. Known Limitations and Open Questions
 
 - Sharing data (§3.6), pending discussion with the team.
-- Where the registry's list lives in the UI (lobby, side panel, both): for
-  the mockup.
 - Whether a deployment can require review for "Shared" as well.
 - Discovery beyond a list: search, tags, the thread labels' catalogue.
 - Whether an instance can outlive its app being deleted by the owner

@@ -4,9 +4,10 @@
 - **Date:** 2026-12-08
 - **Owner:** William Karol Di Cioccio
 - **Design:** ADR-008 (package), ADR-009 (sandbox), ADR-010 (information
-  control), ADR-011 (registry), ADR-012 (format versions)
+  control), ADR-011 (registry), ADR-012 (format versions), ADR-013 (side
+  panel), ADR-014 (outside a room)
 
-This plan orders the work the five ADRs describe into milestones that each
+This plan orders the work the seven ADRs describe into milestones that each
 end in something that runs and can be shown. It says what each milestone
 delivers, who it needs, what it depends on, and when it is done. It gives
 no dates: each owner estimates their own part once the ADRs have been read.
@@ -83,6 +84,25 @@ Runs in parallel tracks. Nothing here ships.
 **Done when** each track has a written answer, and every answer that
 contradicts an ADR has become an edit to that ADR.
 
+### P. The side panel as a stack (ADR-013)
+
+Frontend only. Starts during M0, after the open PDF viewer pull requests
+(#790 and #791) land or are rebased onto it; useful on its own, before any
+mini-app.
+
+- `SidePanelLayout` from `feat/side-panel`, with the per-thread stack, its
+  rules (ADR-013 §3.2) and in-memory view state, in a store under
+  `lib/src/stores/`.
+- The catalog: the room's documents (today only on the info page), cited
+  documents.
+- Every PDF opener (citations, workspace files, the info page) pushes onto
+  the stack.
+- The entry-type contract, with the PDF as its first type.
+
+**Done when** opening a citation over a document and pressing back returns
+to the document at its page; switching threads and back restores each
+stack; the phone back gesture pops before it closes.
+
 ### M1. A running app, without the model (format 1.0 runtime)
 
 Frontend only.
@@ -95,14 +115,18 @@ Frontend only.
 - The confirmation service and the client-drawn dialog (ADR-010 §3.3), with
   the floor for format 1.0: deletes in `state`, file overwrites, downloads,
   opening an address.
-- `lib/src/modules/miniapps`: the side panel rendering pages through
-  `soliplex_a2ui`, with actions going to the mini-app host; `navigate`.
-- Packages loaded from a file or hard-coded; no builder, no registry yet.
+- `lib/src/modules/miniapps`: the mini-app entry type in the side panel
+  (P), rendering pages through `soliplex_a2ui`, with actions going to the
+  mini-app host; `navigate`. The inspector's App and Source tabs (ADR-013
+  §3.5).
+- Packages loaded from a file or hard-coded, in development builds only
+  (ADR-014 §3.3); no builder, no registry yet.
 - The conformance suite: haiku.love's apps ported to format 1.0, plus our
   own for pages and for every refusal; on the VM and in Chrome, in CI.
 
 **Done when** a hand-written CRUD-style app on JSON state runs in the side
-panel on Android, iOS and the web; a delete asks first and Deny leaves
+panel on Android, iOS and the web, and its Source tab shows the exact
+package with its hash; a delete asks first and Deny leaves
 everything as it was; the conformance suite passes on both engines.
 
 ### M2. The model uses the app
@@ -201,6 +225,25 @@ Backend and frontend.
 and a weather lookup goes through `fetch`; a request above its destination's
 ceiling is refused and audited.
 
+### A. Apps outside a room (ADR-014)
+
+Frontend, with a small backend part. Follows M3, since it needs instances
+and a registry.
+
+- The lobby's Apps tab: the user's instances and installable apps; each
+  instance opens full-screen in the inspector, without the agent; a route
+  per instance.
+- Offline use of installed instances: the deployment's offline policy
+  cached per instance, the offline window, the audit queue and its limit,
+  the checks on reconnection, offering instances at launch when no server
+  answers.
+- **Backend:** the offline policy per deployment and app; accepting late
+  audit records.
+
+**Done when** a user opens an installed app from the lobby; with the
+network off, opens it at launch and uses it; and on reconnection the
+queued audit arrives and a version withdrawn meanwhile is closed.
+
 ### M7. Sharing, review and export
 
 Backend-led, with registry UI in the frontend.
@@ -220,12 +263,14 @@ audited.
 
 ```text
 M0 ─► M1 ─► M2 ─► M3 ══► release format 1.0 (with the M3 condition)
+ P ──┘        │      ├─► A
               │      └─► M4 ══► format 1.1
               └────────► M5 ─► M6 ══► format 1.2
                           └──► M7
 ```
 
-M4 and M5 can run in parallel: one is client work on the database, the
+P runs beside M0 and gates M1. A runs beside M4. M4 and M5 can run in
+parallel: one is client work on the database, the
 other backend work on levels. M7 can start its registry UI during M5, but
 cannot open sharing beyond the owner before M5 is done, since a definition
 can carry data (ADR-011 §3.2).
@@ -256,6 +301,8 @@ implements it, per `docs/adr/README.md`.
 | Sensitivity enforced, and who may see which level | Before M5 | Product, security, backend |
 | Free SQL or named queries (ADR-010 §3.7) | Before M4 | Team |
 | Data sharing, and a server-side copy of app data | Before M7 | Product, backend |
+| Headless mode: the three-way split of ADR-014 | Before A | Product (Alan) |
+| How the client confirms the user offline | Before A | Security, product |
 
 ## 7. Risks
 
@@ -272,6 +319,8 @@ implements it, per `docs/adr/README.md`.
 ## 8. What can be shown early
 
 - **After M0:** the mockup, and a short written result for each spike.
+- **After P:** the side panel as a stack, with the room's documents one
+  tap away; useful before any mini-app exists.
 - **After M1:** a working app in the side panel on all three platforms,
   with a real confirmation.
 - **After M2:** the model operating that app in a conversation.

@@ -293,15 +293,18 @@ drawn by the client outside the panel, so an app cannot draw a convincing
 copy of one.
 
 An app opens in the room's side panel, next to the conversation, as
-haiku.love shows it next to its chat. A message that produced or used an
-app shows a card that opens it. Apps are also reachable without a
-conversation, from wherever the registry's list lives (ADR-011). The exact
-layout is the mockup's to decide.
+haiku.love shows it next to its chat. The panel is a per-thread stack of
+entries, and an app is one entry type there, with its own App, Source,
+Behaviour and Versions tabs (ADR-013). A message that produced or used an
+app shows a card that pushes it. Apps are also reachable without a
+conversation, from the lobby's Apps tab (ADR-014 §3.1).
 
 ### 3.7 When the model drives the app
 
-The model acts only on the app open in the user's side panel, as
-haiku.love's agent acts only on the app on screen. It cannot install or
+The model acts only on an app in the thread's side-panel stack, and a
+call on a covered app first brings it to the top, so the user sees the app
+the model is driving (ADR-013 §3.6), as haiku.love's agent acts only on the
+app on screen. It cannot install or
 open an app; the user does, and a `start` hook run on opening is recorded as
 the user's.
 
@@ -330,8 +333,8 @@ origin recorded as the model.
   its mini-app host) lives in `lib/src/stores/`, per ADR-005; the room
   module does not import the mini-app module.
 - **The room takes contributions, it does not look for them.** The side
-  panel renders whatever the store says is open, through a builder the
-  mini-app module registers in the store. The tools reach the agent through
+  panel renders whatever the thread's stack holds, through entry types the
+  mini-app module registers in the store (ADR-013 §3.7). The tools reach the agent through
   the `SessionExtension` factories the flavor composes, the one layer
   allowed to import both modules, after the `soliplex_agent` changes of
   ADR-008 §3.6.
