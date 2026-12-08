@@ -25,6 +25,11 @@ that the rule can be changed deliberately rather than eroded.
 | [ADR-005](ADR-005-module-layering.md) | Module layering and cross-feature state | Accepted | 2026-10-13 |
 | [ADR-006](ADR-006-thread-timeline-model.md) | The thread timeline model: runs, `RunFold`, bands and one layout | Accepted (retroactive) | 2026-10-13 |
 | [ADR-007](ADR-007-thread-labels.md) | Thread labels: one curated catalogue, applied by owners and the assistant, with no visibility rules yet | Accepted | 2026-10-22 |
+| [ADR-008](ADR-008-mini-app-package.md) | A mini-app is a declared package: pages, Python, a database and tools, owned as a resource of its own | Proposed | 2026-12-08 |
+| [ADR-009](ADR-009-mini-app-sandbox.md) | The mini-app sandbox is the Soliplex client: Monty for code, SQLite for data, every way out through the host | Proposed | 2026-12-08 |
+| [ADR-010](ADR-010-mini-app-information-control.md) | Information control for mini-apps: the host enforces, the human approves, prompts only guide | Proposed | 2026-12-08 |
+| [ADR-011](ADR-011-mini-app-registry.md) | One mini-app registry per deployment: versions pinned by hash, shared by visibility, approved by people | Proposed | 2026-12-08 |
+| [ADR-012](ADR-012-mini-app-format-versions.md) | Mini-app format versions: one field selects the sandbox; majors run side by side, minors only add | Proposed | 2026-12-08 |
 
 The repo-wide rule "Riverpod is DI only; signals carry state" is argued in
 ADR-001 §5.3, among the rejected alternatives.
