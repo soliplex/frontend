@@ -113,4 +113,42 @@ void main() {
       );
     });
   });
+
+  group('markA2uiPlacements', () {
+    String placed(int index) => '[placed $index]';
+
+    test('marks each fence that places a surface with its index', () {
+      const text = 'A\n\n```a2ui\nui-1\n```\n\nB\n\n~~~A2UI\nui-1\n~~~\n';
+
+      expect(
+        markA2uiPlacements(text, placed: placed),
+        'A\n\n[placed 0]\n\nB\n\n[placed 1]\n',
+      );
+    });
+
+    test('leaves fences that place nothing as they are written', () {
+      const text = '> ```a2ui\n> ui-1\n> ```\n\n```a2ui foo\nui-1\n```';
+
+      expect(markA2uiPlacements(text, placed: placed), text);
+    });
+
+    test('marks an a2ui fence still open at the end when asked', () {
+      const text = 'A\n\n```a2ui\nui-1\n```\n\n```a2ui\nui-';
+
+      expect(
+        markA2uiPlacements(text, placed: placed, open: '[open]'),
+        'A\n\n[placed 0]\n\n[open]',
+      );
+      expect(
+        markA2uiPlacements(text, placed: placed),
+        'A\n\n[placed 0]\n\n```a2ui\nui-',
+      );
+    });
+
+    test('leaves a fence of another language open at the end', () {
+      const text = 'A\n\n```dart\nvoid';
+
+      expect(markA2uiPlacements(text, placed: placed, open: '[open]'), text);
+    });
+  });
 }

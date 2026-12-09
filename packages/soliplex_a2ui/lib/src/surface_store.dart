@@ -69,8 +69,8 @@ class A2uiSurfaceStore {
   final Logger _logger;
 
   /// The processor each activity's last content was built with. Each
-  /// activity has its own, so one activity's surface ids never meet
-  /// another's.
+  /// activity has its own, so one activity's messages never touch another's
+  /// surface.
   final Map<String, MessageProcessor<ComponentImplementation>> _processors = {};
 
   /// The id of the surface each activity's content creates, whether or not
@@ -136,14 +136,16 @@ class A2uiSurfaceStore {
       _creatorIn(_surfaceIds.value, surfaceId);
 
   /// The A2UI id of the surface the activity [messageId] creates, or null
-  /// while its content creates none. Read inside a signal effect or a
+  /// while its content creates none or was refused for creating an id
+  /// another activity created first. Read inside a signal effect or a
   /// `Watch`, it updates when that changes.
   String? surfaceIdOf(String messageId) => _surfaceIds.value[messageId];
 
-  /// [markdown], a reply, as a reader copies it: each surface it places
-  /// becomes a JSON code block of the A2UI messages that built it, so a
-  /// copy keeps the surface in a form another A2UI renderer can draw. A
-  /// fence naming a surface the store does not hold stays as it is written.
+  /// [markdown], a reply, as a reader copies it: each fence placing a surface
+  /// an activity created becomes a JSON code block of that activity's A2UI
+  /// messages, so a copy keeps the surface in a form another A2UI renderer
+  /// can draw. A fence naming a surface id no activity created stays as it
+  /// is written.
   /// Read inside a signal effect or a `Watch`, it updates as surfaces
   /// arrive.
   String copyableText(String markdown) => replaceA2uiFences(markdown, (id) {

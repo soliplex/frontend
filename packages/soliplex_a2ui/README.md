@@ -97,17 +97,22 @@ Pick the ones that apply.
 - `a2uiPlacedSurfaceIds(text)` lists the ids a reply places. A fence still
   streaming in places nothing yet, and nor does any other fence: one whose
   info string says more than `a2ui`, one holding more than the id, or one
-  quoted inside a longer fenced block. Those stay code.
+  quoted inside a longer fenced block or in a quote. Those stay code.
+- `markA2uiPlacements(text, placed:, open:)` rewrites each fence that places
+  a surface into what `placed` gives for its index in that list, and an
+  `a2ui` fence still open at the end into `open`, so a renderer tells each
+  placement apart from every other fence.
 - `store.messageIdOfSurface(id)` finds the activity that created a surface,
   and `store.surfaceIdOf(messageId)` goes the other way. Read in a `Watch`,
   both update when a surface arrives, so a fence drawn first fills in.
-- `store.copyableText(text)` is the reply as a reader copies it: each placed
-  surface becomes a JSON code block of the A2UI messages that built it, which
-  another A2UI renderer can draw. A fence naming a surface the store does not
-  hold stays as it is written.
+- `store.copyableText(text)` is the reply as a reader copies it: each fence
+  placing a surface an activity created becomes a JSON code block of that
+  activity's A2UI messages, which another A2UI renderer can draw. A fence
+  naming a surface id no activity created stays as it is written.
 
-The room draws each surface once: where the last run whose reply places it
-fences it, or under the reply of the run that showed it when no reply does.
+The room draws each surface once: at the first fence of the last run whose
+reply places it, or under the reply of the run that showed it when no reply
+does.
 Each earlier place says it moved to a later answer. A reply placing an id
 before any activity creates it breaks the contract above, and the surface is
 then drawn in both places.

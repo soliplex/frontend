@@ -21,16 +21,17 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   no input. Copying a reply copies each surface it places as a JSON block of
   its A2UI messages. The backend's placement support (soliplex-a2ui) is
   needed.
-- `soliplex_a2ui`: `a2uiFenceLanguage` names the fence language, and
-  `a2uiPlacedSurfaceIds` reads the surface ids a reply places.
+- `soliplex_a2ui`: `a2uiFenceLanguage` names the fence language,
+  `a2uiPlacedSurfaceIds` reads the surface ids a reply places, and
+  `markA2uiPlacements` marks each placing fence for a renderer.
   `A2uiSurfaceStore` finds the activity that created a surface id
   (`messageIdOfSurface`), the surface id an activity creates
   (`surfaceIdOf`), and a reply as a reader copies it (`copyableText`).
 
 ### Changed
 
-- `soliplex_a2ui`: a surface id belongs to the first activity that creates
-  it, as A2UI refuses a second `createSurface` for a surface that exists. A
+- `soliplex_a2ui`: a surface id belongs to the first activity the app
+  receives that creates it, as A2UI refuses a second `createSurface` for a surface that exists. A
   later activity creating the same id is refused: it shows "Part of this
   answer could not be shown", and a warning names both activities. Two
   activities could share a surface id before.

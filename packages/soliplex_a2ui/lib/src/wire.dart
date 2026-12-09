@@ -52,7 +52,8 @@ final RegExp _surfaceId = RegExp(r'^[^\s`~]+$');
 /// id of the surface.
 typedef _Placement = ({int start, int end, String surfaceId});
 
-/// The fences in [markdown] that place a surface, in its order.
+/// The fences in [markdown] that place a surface, in its order, and where an
+/// `a2ui` fence still open at its end starts, if one is.
 ///
 /// Fenced blocks are read as CommonMark reads them outside a list or a
 /// quote: a block runs to the first line that closes it with a run of its
@@ -60,7 +61,8 @@ typedef _Placement = ({int start, int end, String surfaceId});
 /// `a2ui` fence quoted inside a longer block places nothing. A fence places
 /// a surface when it is closed, its info string is `a2ui` in any case, and
 /// its only line is the surface id.
-Iterable<_Placement> _placements(String markdown) sync* {
+({List<_Placement> placements, int? openStart}) _scan(String markdown) {
+  final placements = <_Placement>[];
   ({int start, String run, String info, List<String> lines})? open;
   var offset = 0;
   for (final rawLine in markdown.split('\n')) {
@@ -82,21 +84,28 @@ Iterable<_Placement> _placements(String markdown) sync* {
         fence[1]!.length >= open.run.length &&
         fence[2]!.trim().isEmpty) {
       final id = open.lines.length == 1 ? open.lines.single.trim() : '';
-      if (open.info.toLowerCase() == a2uiFenceLanguage &&
-          _surfaceId.hasMatch(id)) {
-        yield (start: open.start, end: start + line.length, surfaceId: id);
+      if (_isA2uiInfo(open.info) && _surfaceId.hasMatch(id)) {
+        placements.add(
+          (start: open.start, end: start + line.length, surfaceId: id),
+        );
       }
       open = null;
     } else {
       open.lines.add(line);
     }
   }
+  return (
+    placements: placements,
+    openStart: open != null && _isA2uiInfo(open.info) ? open.start : null,
+  );
 }
+
+bool _isA2uiInfo(String info) => info.toLowerCase() == a2uiFenceLanguage;
 
 /// The ids of the surfaces [markdown] places, in its order. A fence still
 /// open, as one streaming in is, places nothing yet.
 List<String> a2uiPlacedSurfaceIds(String markdown) => [
-      for (final placement in _placements(markdown)) placement.surfaceId,
+      for (final placement in _scan(markdown).placements) placement.surfaceId,
     ];
 
 /// [markdown] with each fence that places a surface replaced by what
@@ -105,11 +114,41 @@ List<String> a2uiPlacedSurfaceIds(String markdown) => [
 String replaceA2uiFences(
   String markdown,
   String? Function(String surfaceId) replace,
+) =>
+    _rewrite(
+      markdown,
+      _scan(markdown).placements,
+      (_, surfaceId) => replace(surfaceId),
+    );
+
+/// [markdown] with the fence placing the surface at index `n` of
+/// [a2uiPlacedSurfaceIds] replaced by what [placed] gives for `n`, so a
+/// renderer can tell each placement from every other fence. When [open] is
+/// given, an `a2ui` fence still open at the end, as one streaming in is,
+/// runs to the end of the text and is replaced by [open].
+String markA2uiPlacements(
+  String markdown, {
+  required String Function(int index) placed,
+  String? open,
+}) {
+  final (:placements, :openStart) = _scan(markdown);
+  final marked = _rewrite(
+    markdown.substring(0, open == null ? markdown.length : openStart),
+    placements,
+    (index, _) => placed(index),
+  );
+  return open == null || openStart == null ? marked : '$marked$open';
+}
+
+String _rewrite(
+  String markdown,
+  List<_Placement> placements,
+  String? Function(int index, String surfaceId) replace,
 ) {
   final text = StringBuffer();
   var copied = 0;
-  for (final placement in _placements(markdown)) {
-    final replacement = replace(placement.surfaceId);
+  for (final (index, placement) in placements.indexed) {
+    final replacement = replace(index, placement.surfaceId);
     if (replacement == null) continue;
     text
       ..write(markdown.substring(copied, placement.start))

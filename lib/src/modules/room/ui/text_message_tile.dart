@@ -9,6 +9,7 @@ import '../../../shared/zoomable_view.dart';
 import '../citation_markers.dart';
 import '../execution_tracker.dart';
 import 'a2ui/a2ui_action_chip.dart';
+import 'a2ui/a2ui_inline_surface.dart';
 import 'a2ui/a2ui_scope.dart';
 import 'a2ui/a2ui_surface_slot.dart';
 import 'attachment_pill.dart';
@@ -261,7 +262,11 @@ class _MessageBubble extends StatelessWidget {
               : A2uiInlineSurfaces(
                   messageId: message.id,
                   child: FlutterMarkdownPlusRenderer(
-                    data: message.text,
+                    data: a2uiMarkedReply(
+                      context,
+                      message.text,
+                      isStreaming: isStreaming,
+                    ),
                     selectable: false,
                     citationNumbers: citationNumbers,
                     isStreaming: isStreaming,

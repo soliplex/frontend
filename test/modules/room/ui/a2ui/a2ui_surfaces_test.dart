@@ -538,6 +538,7 @@ void main() {
               onAction: actions.add,
               urlsToOpen: urls,
               openUrl: (url) async => opened.add(url),
+              bands: const {},
               child: const SizedBox(),
             ),
           );
@@ -1071,6 +1072,30 @@ void main() {
   });
 
   group('placement across runs', () {
+    test('tell nothing below to rebuild when the tiles place the same', () {
+      final band = bandShowing(nameFormContent());
+      addTearDown(band.dispose);
+      A2uiPlacedSurfaces placements(String surfaceId) => A2uiPlacedSurfaces(
+            tiles: [
+              (
+                message: _replyPlacing(surfaceId, runId: 'run-1'),
+                band: band,
+                besideReply: false,
+              ),
+            ],
+            child: const SizedBox(),
+          );
+
+      expect(
+        placements(_a2uiId).updateShouldNotify(placements(_a2uiId)),
+        isFalse,
+      );
+      expect(
+        placements(_a2uiId).updateShouldNotify(placements('ui-9')),
+        isTrue,
+      );
+    });
+
     /// Draws [replies] as a timeline does, each over the band [bands] keys
     /// to its id.
     Future<void> pumpTimeline(
@@ -1165,6 +1190,62 @@ void main() {
       expect(find.text(_prompt), findsOneWidget);
       expect(inFence(find.text(_prompt), at: 0), findsOneWidget);
       expect(find.text(_movedNote), findsNothing);
+    });
+
+    testWidgets('a reply placing a surface twice draws it at the first', (
+      tester,
+    ) async {
+      final band = bandShowing(nameFormContent());
+      addTearDown(band.dispose);
+      final reply = TextMessage.create(
+        id: 'reply-1',
+        user: ChatUser.assistant,
+        text: '```a2ui\n$_a2uiId\n```\n\nAgain:\n\n```a2ui\n$_a2uiId\n```',
+        runId: 'run-1',
+      );
+
+      await pumpTimeline(tester, [reply], bands: {'reply-1': band});
+
+      expect(find.text(_prompt), findsOneWidget);
+      expect(inFence(find.text(_prompt), at: 0), findsOneWidget);
+      expect(inFence(find.text(_movedNote), at: 1), findsOneWidget);
+    });
+
+    testWidgets('two replies of one run placing a surface draw it at the first',
+        (tester) async {
+      final band = bandShowing(nameFormContent());
+      addTearDown(band.dispose);
+
+      await pumpTimeline(
+        tester,
+        [
+          _replyPlacing(_a2uiId, id: 'reply-1', runId: 'run-1'),
+          _replyPlacing(_a2uiId, id: 'reply-2', runId: 'run-1'),
+        ],
+        bands: {'reply-1': band},
+      );
+
+      expect(find.text(_prompt), findsOneWidget);
+      expect(inFence(find.text(_prompt), at: 0), findsOneWidget);
+      expect(inFence(find.text(_movedNote), at: 1), findsOneWidget);
+    });
+
+    testWidgets('a quoted a2ui fence stays code beside the placement', (
+      tester,
+    ) async {
+      final band = bandShowing(nameFormContent());
+      addTearDown(band.dispose);
+      final reply = TextMessage.create(
+        id: 'reply-1',
+        user: ChatUser.assistant,
+        text: '```a2ui\n$_a2uiId\n```\n\n> ```a2ui\n> $_a2uiId\n> ```',
+        runId: 'run-1',
+      );
+
+      await pumpTimeline(tester, [reply], bands: {'reply-1': band});
+
+      expect(find.text(_prompt), findsOneWidget);
+      expect(find.byType(A2uiInlineSurface), findsOneWidget);
     });
 
     testWidgets(
@@ -1293,6 +1374,8 @@ void main() {
         streamingTimeline('Before the form.\n\n```a2ui\n$_a2uiId', band),
       );
       await tester.pump();
+      expect(find.byType(A2uiPendingSurface), findsOneWidget);
+      expect(find.textContaining(_a2uiId), findsNothing);
       expect(find.text(_prompt), findsOneWidget);
       expect(
         find.descendant(
@@ -1350,6 +1433,27 @@ void main() {
         ),
         findsOneWidget,
       );
+    });
+
+    testWidgets('a closed a2ui fence placing nothing is code while streaming', (
+      tester,
+    ) async {
+      final reply = TextMessage.create(
+        id: 'reply',
+        user: ChatUser.assistant,
+        text: 'Before.\n\n```a2ui\n{"not": "an id"}\n{}\n```\n\nAfter',
+      );
+
+      await tester.pumpWidget(
+        scoped(
+          TextMessageTile(isStreaming: true, roomId: 'r', message: reply),
+          messages: [reply],
+        ),
+      );
+      await tester.pump();
+
+      expect(find.byType(SoliplexShimmer), findsNothing);
+      expect(find.textContaining('"not"'), findsOneWidget);
     });
 
     testWidgets('a fence still waiting when the reply ends says it is missing',

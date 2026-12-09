@@ -13,8 +13,8 @@ import 'a2ui_scope.dart';
 /// one, or below the run's progress while it has none yet, in the order of
 /// the band's timeline.
 ///
-/// A surface a reply of the run places with an `a2ui` fence is drawn there
-/// instead, and one a later run's reply places says it moved.
+/// A surface a reply of the run places with an `a2ui` fence is left to that
+/// fence, and one only a later run's reply places says it moved.
 ///
 /// Feeds the scope's store every surface activity the band's [tracker]
 /// mirrors, live or replayed. The store keeps a surface it already holds as
@@ -97,7 +97,7 @@ class _A2uiSurfaceSlotState extends State<A2uiSurfaceSlot> {
           .where((surface) => surface.placement != A2uiSlotPlacement.inReply)
           .toList();
       if (placed.isEmpty) return const SizedBox.shrink();
-      final enabled = scope.enabled.value && !A2uiReadOnly.of(context);
+      final enabled = scope.takesInput(context);
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

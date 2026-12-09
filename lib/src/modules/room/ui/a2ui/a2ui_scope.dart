@@ -31,8 +31,8 @@ class A2uiScope extends StatefulWidget {
     required this.onAction,
     required this.urlsToOpen,
     required this.openUrl,
+    required this.bands,
     required this.child,
-    this.bands = const {},
     super.key,
   });
 
@@ -72,6 +72,13 @@ class A2uiScopeData {
   final A2uiSurfaceStore store;
   final ReadonlySignal<bool> enabled;
 
+  /// Whether a surface drawn at [context] takes input: the thread is not
+  /// running a reply ([enabled]) and [context] is not in a turn the user has
+  /// moved past ([A2uiReadOnly]). Read inside a `Watch`, it updates when a
+  /// run starts or ends.
+  bool takesInput(BuildContext context) =>
+      enabled.value && !A2uiReadOnly.of(context);
+
   @override
   bool operator ==(Object other) =>
       other is A2uiScopeData &&
@@ -86,7 +93,7 @@ class _A2uiScopeState extends State<A2uiScope> {
   StreamSubscription<A2uiSurfaceAction>? _actions;
   StreamSubscription<Uri>? _urls;
 
-  /// The subscription feeding [A2uiScope.store] from each band, by band.
+  /// What stops each band feeding [A2uiScope.store], by band.
   final Map<ExecutionTracker, void Function()> _feeds = {};
 
   @override
@@ -196,21 +203,23 @@ enum A2uiSlotPlacement {
   /// The slot draws it: no reply of its run or a later one places it.
   drawn,
 
-  /// A reply of the slot's own run draws it.
+  /// A reply of the slot's own run places it, so the slot leaves it to that
+  /// reply's fence.
   inReply,
 
-  /// A later run's reply places it, and draws it there.
+  /// Only a later run's reply places it, and draws it there.
   moved,
 }
 
-/// Which surfaces each reply among the timeline's [tiles] places with an
-/// `a2ui` fence, and where each surface is drawn.
+/// Where each `a2ui` fence among the timeline's [tiles] places a surface, and
+/// which one draws it.
 ///
-/// A surface is drawn once, in the last run whose reply places it, or in the
-/// slot of the run that showed it when no reply does. Each earlier placement
-/// says it moved. Within the run that draws it, a fence draws it and the
-/// band's slot leaves it to the fence. A reply placing an id before a later
-/// run creates it breaks the surface-id contract, and both draw it.
+/// A surface is drawn once: at the first placement of the last run whose
+/// reply places it, or in the slot of the run that showed it when no reply
+/// does. Every other placement says it moved, and a band's slot leaves to
+/// the fences a surface a reply of its own run places. A reply placing an id
+/// before a later run creates it breaks the surface-id contract, and both
+/// draw it.
 ///
 /// [tiles] are the ones a timeline shows, the reply still streaming
 /// included, so a placement changes as a fence closes.
@@ -221,16 +230,22 @@ class A2uiPlacedSurfaces extends InheritedWidget {
     super.key,
   }) {
     for (final (:message, :band, besideReply: _) in tiles) {
-      // A band only goes to a tile of its own run, so a tile with no run id
-      // holds no band, and a reply's fences count as a run of their own.
+      // A tile with no run id, and any band it holds, stands as a run of its
+      // own.
       final run = message.runId ?? message.id;
       _runOrder.putIfAbsent(run, () => _runOrder.length);
       if (band != null) _runOfBand[band] = run;
       if (message case TextMessage(user: ChatUser.assistant, :final text)) {
-        final surfaceIds = a2uiPlacedSurfaceIds(text).toSet();
-        _replies[message.id] = (run: run, surfaceIds: surfaceIds);
-        for (final surfaceId in surfaceIds) {
+        final surfaceIds = a2uiPlacedSurfaceIds(text);
+        _runOfReply[message.id] = run;
+        _placedByReply[message.id] = surfaceIds;
+        for (final (index, surfaceId) in surfaceIds.indexed) {
           (_fencingRuns[surfaceId] ??= {}).add(run);
+          final drawing = _drawnAt[surfaceId];
+          if (drawing == null ||
+              _runOrder[run]! > _runOrder[_runOfReply[drawing.replyId]]!) {
+            _drawnAt[surfaceId] = (replyId: message.id, index: index);
+          }
         }
       }
     }
@@ -238,18 +253,27 @@ class A2uiPlacedSurfaces extends InheritedWidget {
 
   final Map<String, int> _runOrder = {};
   final Map<ExecutionTracker, String> _runOfBand = {};
-  final Map<String, ({String run, Set<String> surfaceIds})> _replies = {};
+  final Map<String, String> _runOfReply = {};
+  final Map<String, List<String>> _placedByReply = {};
   final Map<String, Set<String>> _fencingRuns = {};
+
+  /// The placement that draws each surface, by its A2UI id.
+  final Map<String, ({String replyId, int index})> _drawnAt = {};
 
   /// The nearest placements, or null when no [A2uiPlacedSurfaces] is above.
   static A2uiPlacedSurfaces? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<A2uiPlacedSurfaces>();
 
-  /// The A2UI ids of the surfaces the reply [replyId] places. Only these
-  /// fences draw a surface: the rest, such as a fence holding more than an
-  /// id, stay code, as a band's slot reads them.
-  Set<String> placedBy(String replyId) =>
-      _replies[replyId]?.surfaceIds ?? const {};
+  /// The A2UI id of the surface the [index]th placement of the reply
+  /// [replyId] places, in the order [a2uiPlacedSurfaceIds] reads them, or
+  /// null when it has no such placement.
+  String? surfaceIdAt(String replyId, int index) =>
+      _placedByReply[replyId]?.elementAtOrNull(index);
+
+  /// Whether the [index]th placement of the reply [replyId] leaves its
+  /// surface to another placement, which draws it.
+  bool movedFromFence(String replyId, int index) =>
+      _drawnAt[surfaceIdAt(replyId, index)] != (replyId: replyId, index: index);
 
   /// Where the slot of [band] leaves the surface whose A2UI id is
   /// [surfaceId].
@@ -259,24 +283,11 @@ class A2uiPlacedSurfaces extends InheritedWidget {
     if (_fencingRuns[surfaceId]?.contains(run) ?? false) {
       return A2uiSlotPlacement.inReply;
     }
-    return _placedAfter(run, surfaceId)
+    final drawing = _drawnAt[surfaceId];
+    return drawing != null &&
+            _runOrder[_runOfReply[drawing.replyId]]! > _runOrder[run]!
         ? A2uiSlotPlacement.moved
         : A2uiSlotPlacement.drawn;
-  }
-
-  /// Whether a fence of the reply [replyId] leaves the surface [surfaceId]
-  /// to a later run's reply.
-  bool movedFromFence(String replyId, String surfaceId) {
-    final run = _replies[replyId]?.run;
-    return run != null && _placedAfter(run, surfaceId);
-  }
-
-  /// Whether a reply of a run after [run] places [surfaceId].
-  bool _placedAfter(String run, String surfaceId) {
-    final order = _runOrder[run]!;
-    return _fencingRuns[surfaceId]
-            ?.any((placing) => _runOrder[placing]! > order) ??
-        false;
   }
 
   @override
@@ -284,8 +295,8 @@ class A2uiPlacedSurfaces extends InheritedWidget {
     const equality = DeepCollectionEquality();
     return !equality.equals(_runOrder, oldWidget._runOrder) ||
         !equality.equals(_runOfBand, oldWidget._runOfBand) ||
-        !equality.equals(_replies, oldWidget._replies) ||
-        !equality.equals(_fencingRuns, oldWidget._fencingRuns);
+        !equality.equals(_runOfReply, oldWidget._runOfReply) ||
+        !equality.equals(_placedByReply, oldWidget._placedByReply);
   }
 }
 
@@ -311,9 +322,8 @@ class A2uiReadOnly extends InheritedWidget {
       readOnly != oldWidget.readOnly;
 }
 
-/// Marks markdown below as the agent's reply [messageId], whose `a2ui`
-/// fences place the surfaces [A2uiPlacedSurfaces.placedBy] names. Anywhere
-/// else, such as a quoted source, a fence is only code.
+/// Marks markdown below as the agent's reply [messageId], so the fences
+/// [a2uiMarkedReply] marks in it find their placements.
 class A2uiInlineSurfaces extends InheritedWidget {
   const A2uiInlineSurfaces({
     required this.messageId,

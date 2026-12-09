@@ -326,6 +326,7 @@ void main() {
             onAction: (_) {},
             urlsToOpen: const Stream.empty(),
             openUrl: (_) async {},
+            bands: const {},
             child: SingleChildScrollView(child: child),
           ),
         );

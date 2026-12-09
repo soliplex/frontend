@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
-import 'package:soliplex_a2ui/soliplex_a2ui.dart' show a2uiFenceLanguage;
 import 'package:soliplex_design/soliplex_design.dart' show SoliplexSpacing;
 
 import '../a2ui/a2ui_inline_surface.dart';
@@ -86,30 +85,28 @@ class _Fence extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (language == a2uiFenceLanguage) {
+    if (language == a2uiPlacementLanguage) {
       final reply = A2uiInlineSurfaces.maybeOf(context);
       final placements = A2uiPlacedSurfaces.maybeOf(context);
       final scope = A2uiScope.maybeOf(context);
-      final surfaceId = content.trim();
-      final isStreaming = FenceStreaming.of(context);
       if (reply != null && placements != null && scope != null) {
-        final placed = placements.placedBy(reply.messageId).contains(surfaceId);
-        // A fence still open places nothing yet, so while the reply streams
-        // it only holds its place: the id it holds so far may be partial,
-        // and the band's slot still draws the surface.
-        if (placed || isStreaming) {
-          return Padding(
-            padding: const EdgeInsets.symmetric(vertical: SoliplexSpacing.s2),
-            child: placed
-                ? A2uiInlineSurface(
-                    scope: scope,
-                    replyId: reply.messageId,
-                    surfaceId: surfaceId,
-                    isStreaming: isStreaming,
-                  )
-                : const A2uiPendingSurface(),
-          );
-        }
+        // An empty marker is a fence still open: its id may be partial, and
+        // the band's slot still draws the surface.
+        final index = int.tryParse(content.trim());
+        final surfaceId = index == null
+            ? null
+            : placements.surfaceIdAt(reply.messageId, index);
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: SoliplexSpacing.s2),
+          child: index == null || surfaceId == null
+              ? const A2uiPendingSurface()
+              : A2uiInlineSurface(
+                  scope: scope,
+                  surfaceId: surfaceId,
+                  moved: placements.movedFromFence(reply.messageId, index),
+                  isStreaming: FenceStreaming.of(context),
+                ),
+        );
       }
     }
     return ContentViewer(

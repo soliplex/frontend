@@ -14,5 +14,6 @@ export 'src/wire.dart'
         a2uiOperationsField,
         a2uiPlacedSurfaceIds,
         a2uiSurfaceActivityType,
+        markA2uiPlacements,
         operationsOf,
         toolCallIdOf;
