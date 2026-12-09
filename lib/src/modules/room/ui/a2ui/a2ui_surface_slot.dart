@@ -12,6 +12,7 @@ import 'a2ui_scope.dart';
 /// under the reply, under the assistant's name when the run ended without
 /// one, or below the run's progress while it has none yet, in the order of
 /// the band's timeline.
+///
 /// A surface a reply places with an `a2ui` fence is drawn there instead.
 ///
 /// Feeds the scope's store every surface activity the band's [tracker]
@@ -131,8 +132,6 @@ List<String> a2uiSurfaceIds(
   ];
 }
 
-/// A line under a surface, or in its place when none was built, saying why
-/// it does not do what the user expects.
 /// What went wrong with the surface of the activity [messageId], under it:
 /// it could not be shown in full, or its last button press sent nothing.
 /// Empty when nothing did.
@@ -162,6 +161,8 @@ class A2uiSurfaceNotes extends StatelessWidget {
       });
 }
 
+/// A line under a surface, or in its place when none was built, saying why
+/// it does not do what the user expects.
 class _SurfaceNote extends StatelessWidget {
   const _SurfaceNote(this.text);
 

@@ -126,9 +126,11 @@ class A2uiSurfaceStore {
       _actionUnsentFor(messageId);
 
   /// The id of the activity that showed the surface whose A2UI id is
-  /// [surfaceId], or null while none has. When several have, as with a
-  /// client that numbers surfaces per run, it is the first. Read inside a
-  /// signal effect or a `Watch`, it updates when that changes.
+  /// [surfaceId], or null while none has. Assumes surface ids are unique
+  /// per thread, as they are when the agent sees the tool calls the client
+  /// sends in its history; an id shown by more than one activity is not
+  /// handled. Read inside a signal effect or a `Watch`, it updates when
+  /// that changes.
   String? messageIdOfSurface(String surfaceId) => _surfaceIds.value.entries
       .firstWhereOrNull((entry) => entry.value == surfaceId)
       ?.key;
