@@ -17,8 +17,8 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   typing an answer, stays on screen but takes no input. Copying a reply
   copies each surface it places as a JSON block of its A2UI messages. The
   backend's placement support (soliplex-a2ui) is needed.
-- `soliplex_a2ui`: `a2uiPlacedSurfaceIds` and `replaceA2uiFences` read a
-  reply's placement fences, and `A2uiSurfaceStore` looks a surface up by its
+- `soliplex_a2ui`: `a2uiPlacedSurfaceIds` reads a reply's placement
+  fences, and `A2uiSurfaceStore` looks a surface up by its
   A2UI id (`messageIdOfSurface`, `surfaceIdOf`) and gives a reply's
   `copyableText`.
 

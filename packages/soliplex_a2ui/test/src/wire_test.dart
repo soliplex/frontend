@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:soliplex_a2ui/soliplex_a2ui.dart';
+import 'package:soliplex_a2ui/src/wire.dart' show replaceA2uiFences;
 
 void main() {
   group('toolCallIdOf', () {
@@ -67,16 +68,21 @@ void main() {
       );
     });
 
-    test('closes up the lines a fence replaced by nothing leaves', () {
+    test('keeps a fence it gives nothing for as it is written', () {
       const text = 'Before\n\n```a2ui\nui-1\n```\n\nAfter';
 
-      expect(replaceA2uiFences(text, (_) => ''), 'Before\n\nAfter');
+      expect(replaceA2uiFences(text, (_) => null), text);
     });
 
-    test('keeps a text without fences as it is', () {
-      const text = 'Just text\n\n```dart\nx\n```';
+    test('keeps the rest of the text as it is, blank lines and all', () {
+      const text = '\n```python\ndef a():\n    pass\n\n\ndef b():\n'
+          '    pass\n```\n\n```a2ui\nui-1\n```\n';
 
-      expect(replaceA2uiFences(text, (_) => 'x'), text);
+      expect(
+        replaceA2uiFences(text, (id) => '[$id]'),
+        '\n```python\ndef a():\n    pass\n\n\ndef b():\n    pass\n```\n\n'
+        '[ui-1]\n',
+      );
     });
   });
 }

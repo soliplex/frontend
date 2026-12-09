@@ -59,16 +59,13 @@ List<String> a2uiPlacedSurfaceIds(String markdown) => [
     ];
 
 /// [markdown] with each fence that places a surface replaced by what
-/// [replace] gives for the surface's id, and the blank lines a fence replaced
-/// by nothing leaves behind closed up.
+/// [replace] gives for the surface's id. A fence it gives null for stays as
+/// it is written.
 String replaceA2uiFences(
   String markdown,
-  String Function(String surfaceId) replace,
+  String? Function(String surfaceId) replace,
 ) =>
-    markdown
-        .replaceAllMapped(
-          _placementFence,
-          (match) => replace((match as RegExpMatch).namedGroup('id')!),
-        )
-        .replaceAll(RegExp(r'\n{3,}'), '\n\n')
-        .trim();
+    markdown.replaceAllMapped(
+      _placementFence,
+      (match) => replace((match as RegExpMatch).namedGroup('id')!) ?? match[0]!,
+    );

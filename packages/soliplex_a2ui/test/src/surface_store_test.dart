@@ -764,11 +764,10 @@ void main() {
       );
     });
 
-    test('leaves out a surface it does not hold', () {
-      expect(
-        store.copyableText('Before\n\n```a2ui\nui-9\n```\n\nAfter'),
-        'Before\n\nAfter',
-      );
+    test('keeps the fence of a surface it does not hold as written', () {
+      const text = 'Before\n\n```a2ui\nui-9\n```\n\nAfter';
+
+      expect(store.copyableText(text), text);
     });
   });
 }

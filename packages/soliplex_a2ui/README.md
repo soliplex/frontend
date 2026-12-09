@@ -95,7 +95,8 @@ Pick the ones that apply.
   both update when a surface arrives, so a fence drawn first fills in.
 - `store.copyableText(text)` is the reply as a reader copies it: each placed
   surface becomes a JSON code block of the A2UI messages that built it, which
-  another A2UI renderer can draw. `replaceA2uiFences` is the general form.
+  another A2UI renderer can draw. A fence naming a surface the store does not
+  hold stays as it is written.
 
 The room draws a placed surface where its fence is, and every other surface
 under the reply of the run that showed it.

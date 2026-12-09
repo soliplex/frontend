@@ -15,5 +15,4 @@ export 'src/wire.dart'
         a2uiPlacedSurfaceIds,
         a2uiSurfaceActivityType,
         operationsOf,
-        replaceA2uiFences,
         toolCallIdOf;

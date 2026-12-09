@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:signals_flutter/signals_flutter.dart' show Watch;
-import 'package:soliplex_a2ui/soliplex_a2ui.dart' show replaceA2uiFences;
 import 'package:soliplex_agent/soliplex_agent.dart';
 import 'package:soliplex_logging/soliplex_logging.dart';
 
@@ -164,7 +163,10 @@ class TextMessageTile extends StatelessWidget {
           key: const ValueKey('message-actions'),
           mainAxisSize: MainAxisSize.min,
           children: [
-            _ReplyCopyButton(text: message.text),
+            if (isUser)
+              CopyButton(text: message.text)
+            else
+              _ReplyCopyButton(text: message.text),
             if (isUser && onInspect != null) ...[
               const SizedBox(width: SoliplexSpacing.s1),
               Tooltip(
@@ -732,8 +734,8 @@ class _AttachmentTile extends StatelessWidget {
   }
 }
 
-/// Copies a message as a reader expects: each surface it places becomes the
-/// JSON of its A2UI messages, or nothing outside an A2UI scope.
+/// Copies a reply with each surface it places as the JSON of its A2UI
+/// messages. Outside an A2UI scope, it copies the reply as written.
 class _ReplyCopyButton extends StatelessWidget {
   const _ReplyCopyButton({required this.text});
 
@@ -742,9 +744,7 @@ class _ReplyCopyButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final store = A2uiScope.maybeOf(context)?.store;
-    if (store == null) {
-      return CopyButton(text: replaceA2uiFences(text, (_) => ''));
-    }
+    if (store == null) return CopyButton(text: text);
     return Watch((context) => CopyButton(text: store.copyableText(text)));
   }
 }

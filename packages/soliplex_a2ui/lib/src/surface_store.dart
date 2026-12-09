@@ -143,12 +143,13 @@ class A2uiSurfaceStore {
   /// [markdown], a reply, as a reader copies it: each surface it places
   /// becomes a JSON code block of the A2UI messages that built it, so a
   /// copy keeps the surface in a form another A2UI renderer can draw. A
-  /// fence naming a surface the store does not hold is left out. Read
-  /// inside a signal effect or a `Watch`, it updates as surfaces arrive.
+  /// fence naming a surface the store does not hold stays as it is written.
+  /// Read inside a signal effect or a `Watch`, it updates as surfaces
+  /// arrive.
   String copyableText(String markdown) => replaceA2uiFences(markdown, (id) {
         final messageId = messageIdOfSurface(id);
         final operations = messageId == null ? null : _applied[messageId];
-        if (operations == null) return '';
+        if (operations == null) return null;
         final json = const JsonEncoder.withIndent('  ').convert(operations);
         return '```json\n$json\n```';
       });

@@ -889,7 +889,7 @@ void main() {
       expect(copy, isNot(contains('```a2ui')));
     });
 
-    testWidgets('copying outside a scope leaves the fences out', (
+    testWidgets('copying outside a scope copies the reply as written', (
       tester,
     ) async {
       final reply = _replyPlacing(_a2uiId);
@@ -903,7 +903,30 @@ void main() {
       // The fence draws as a code block with its own copy button; the
       // reply's is the last.
       final copy = tester.widget<CopyButton>(find.byType(CopyButton).last).text;
-      expect(copy, 'Before the form.\n\nAfter the form.');
+      expect(copy, reply.text);
+    });
+
+    testWidgets('copying a user message copies it as written', (
+      tester,
+    ) async {
+      final band = bandShowing(nameFormContent());
+      addTearDown(band.dispose);
+      final message = TextMessage.create(
+        id: 'question',
+        user: ChatUser.user,
+        text: 'What does this place?\n\n\n```a2ui\n$_a2uiId\n```',
+      );
+
+      await tester.pumpWidget(
+        scoped(
+          TextMessageTile(isStreaming: false, roomId: 'r', message: message),
+          bands: {'reply': band},
+        ),
+      );
+      await tester.pump();
+
+      final copy = tester.widget<CopyButton>(find.byType(CopyButton).last).text;
+      expect(copy, message.text);
     });
   });
 
