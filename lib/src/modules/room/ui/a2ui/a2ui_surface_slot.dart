@@ -107,16 +107,10 @@ class _A2uiSurfaceSlotState extends State<A2uiSurfaceSlot> {
               padding: const EdgeInsets.only(top: SoliplexSpacing.s2),
               child: placement == A2uiSlotPlacement.moved
                   ? const A2uiMovedNote()
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        A2uiSurfaceView(
-                          store: scope.store,
-                          messageId: id,
-                          enabled: enabled,
-                        ),
-                        A2uiSurfaceNotes(store: scope.store, messageId: id),
-                      ],
+                  : A2uiDrawnSurface(
+                      store: scope.store,
+                      messageId: id,
+                      enabled: enabled,
                     ),
             ),
         ],
@@ -145,15 +139,35 @@ List<String> a2uiSurfaceIds(
   ];
 }
 
+/// The surface of the activity [messageId], with what went wrong with it
+/// noted under it. It takes input while [enabled].
+class A2uiDrawnSurface extends StatelessWidget {
+  const A2uiDrawnSurface({
+    required this.store,
+    required this.messageId,
+    required this.enabled,
+    super.key,
+  });
+
+  final A2uiSurfaceStore store;
+  final String messageId;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          A2uiSurfaceView(store: store, messageId: messageId, enabled: enabled),
+          _A2uiSurfaceNotes(store: store, messageId: messageId),
+        ],
+      );
+}
+
 /// What went wrong with the surface of the activity [messageId], under it:
 /// it could not be shown in full, or its last button press sent nothing.
 /// Empty when nothing did.
-class A2uiSurfaceNotes extends StatelessWidget {
-  const A2uiSurfaceNotes({
-    required this.store,
-    required this.messageId,
-    super.key,
-  });
+class _A2uiSurfaceNotes extends StatelessWidget {
+  const _A2uiSurfaceNotes({required this.store, required this.messageId});
 
   final A2uiSurfaceStore store;
   final String messageId;

@@ -10,7 +10,6 @@ export 'src/surface_store.dart' show A2uiSurfaceAction, A2uiSurfaceStore;
 export 'src/surface_view.dart' show A2uiSurfaceView;
 export 'src/wire.dart'
     show
-        a2uiFenceLanguage,
         a2uiOperationsField,
         a2uiPlacedSurfaceIds,
         a2uiSurfaceActivityType,

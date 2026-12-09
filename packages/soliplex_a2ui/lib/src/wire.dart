@@ -132,12 +132,13 @@ String markA2uiPlacements(
   String? open,
 }) {
   final (:placements, :openStart) = _scan(markdown);
+  final cut = open == null ? null : openStart;
   final marked = _rewrite(
-    markdown.substring(0, open == null ? markdown.length : openStart),
+    markdown.substring(0, cut),
     placements,
     (index, _) => placed(index),
   );
-  return open == null || openStart == null ? marked : '$marked$open';
+  return cut == null ? marked : '$marked$open';
 }
 
 String _rewrite(

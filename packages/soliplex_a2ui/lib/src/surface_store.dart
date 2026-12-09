@@ -149,6 +149,7 @@ class A2uiSurfaceStore {
   /// messages, so a copy keeps the surface in a form another A2UI renderer
   /// can draw. A fence naming a surface id no activity created stays as it
   /// is written.
+  ///
   /// Read inside a signal effect or a `Watch`, it updates as surfaces
   /// arrive.
   String copyableText(String markdown) => replaceA2uiFences(markdown, (id) {
@@ -196,6 +197,7 @@ class A2uiSurfaceStore {
     final createdBy =
         createdId == null ? null : _creatorIn(_surfaceIds.peek(), createdId);
     final duplicate = createdBy != null && createdBy != messageId;
+    final keptId = duplicate ? null : createdId;
     if (duplicate) {
       _logger.warning(
         'A2UI surface activity creates a surface another activity created',
@@ -213,9 +215,8 @@ class A2uiSurfaceStore {
       _actionUnsentFor(messageId).value = false;
       _signalFor(messageId).value = surface;
       final surfaceIds = _surfaceIds.peek();
-      final surfaceId = duplicate ? null : createdId;
-      if (surfaceId != null) {
-        _surfaceIds.value = {...surfaceIds, messageId: surfaceId};
+      if (keptId != null) {
+        _surfaceIds.value = {...surfaceIds, messageId: keptId};
       } else if (surfaceIds.containsKey(messageId)) {
         _surfaceIds.value = {...surfaceIds}..remove(messageId);
       }

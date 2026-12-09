@@ -5,7 +5,6 @@ import 'package:soliplex_design/soliplex_design.dart' show SoliplexSpacing;
 
 import '../a2ui/a2ui_inline_surface.dart';
 import '../a2ui/a2ui_scope.dart';
-
 import '../content_viewer/content_kind.dart';
 import '../content_viewer/content_viewer.dart';
 

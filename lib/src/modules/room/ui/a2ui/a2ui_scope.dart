@@ -243,7 +243,7 @@ class A2uiPlacedSurfaces extends InheritedWidget {
           (_fencingRuns[surfaceId] ??= {}).add(run);
           final drawing = _drawnAt[surfaceId];
           if (drawing == null ||
-              _runOrder[run]! > _runOrder[_runOfReply[drawing.replyId]]!) {
+              _runOrder[run]! > _orderOfReply(drawing.replyId)) {
             _drawnAt[surfaceId] = (replyId: message.id, index: index);
           }
         }
@@ -259,6 +259,9 @@ class A2uiPlacedSurfaces extends InheritedWidget {
 
   /// The placement that draws each surface, by its A2UI id.
   final Map<String, ({String replyId, int index})> _drawnAt = {};
+
+  /// Where the run of the reply [replyId] stands among the runs.
+  int _orderOfReply(String replyId) => _runOrder[_runOfReply[replyId]]!;
 
   /// The nearest placements, or null when no [A2uiPlacedSurfaces] is above.
   static A2uiPlacedSurfaces? maybeOf(BuildContext context) =>
@@ -284,8 +287,7 @@ class A2uiPlacedSurfaces extends InheritedWidget {
       return A2uiSlotPlacement.inReply;
     }
     final drawing = _drawnAt[surfaceId];
-    return drawing != null &&
-            _runOrder[_runOfReply[drawing.replyId]]! > _runOrder[run]!
+    return drawing != null && _orderOfReply(drawing.replyId) > _runOrder[run]!
         ? A2uiSlotPlacement.moved
         : A2uiSlotPlacement.drawn;
   }

@@ -67,21 +67,14 @@ class A2uiInlineSurface extends StatelessWidget {
   Widget build(BuildContext context) {
     return Watch((context) {
       final messageId = scope.store.messageIdOfSurface(surfaceId);
-      if (messageId != null && moved) {
-        return const A2uiMovedNote();
-      }
       if (messageId != null) {
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            A2uiSurfaceView(
-              store: scope.store,
-              messageId: messageId,
-              enabled: scope.takesInput(context),
-            ),
-            A2uiSurfaceNotes(store: scope.store, messageId: messageId),
-          ],
-        );
+        return moved
+            ? const A2uiMovedNote()
+            : A2uiDrawnSurface(
+                store: scope.store,
+                messageId: messageId,
+                enabled: scope.takesInput(context),
+              );
       }
       if (isStreaming) return const A2uiPendingSurface();
       scope.store.reportMissingSurface(replyId, surfaceId);
