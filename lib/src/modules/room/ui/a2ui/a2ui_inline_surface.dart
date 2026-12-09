@@ -6,8 +6,9 @@ import 'package:soliplex_design/soliplex_design.dart';
 import 'a2ui_scope.dart';
 import 'a2ui_surface_slot.dart';
 
-/// The surface an agent's reply places with an `a2ui` fence, drawn where the
-/// fence is.
+/// The surface the agent's reply [replyId] places with an `a2ui` fence,
+/// drawn where the fence is, or a note that it moved when a later run's
+/// reply places it too.
 ///
 /// The fence names the surface by its A2UI id. Until a surface with that id
 /// reaches the store, a reply still streaming shows a placeholder, and a
@@ -16,47 +17,53 @@ import 'a2ui_surface_slot.dart';
 class A2uiInlineSurface extends StatelessWidget {
   const A2uiInlineSurface({
     required this.scope,
+    required this.replyId,
     required this.surfaceId,
     required this.isStreaming,
     super.key,
   });
 
   final A2uiScopeData scope;
+  final String replyId;
   final String surfaceId;
   final bool isStreaming;
 
   @override
   Widget build(BuildContext context) {
     final readOnly = A2uiReadOnly.of(context);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: SoliplexSpacing.s2),
-      child: Watch((context) {
-        final messageId = scope.store.messageIdOfSurface(surfaceId);
-        if (messageId != null) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              A2uiSurfaceView(
-                store: scope.store,
-                messageId: messageId,
-                enabled: scope.enabled.value && !readOnly,
-              ),
-              A2uiSurfaceNotes(store: scope.store, messageId: messageId),
-            ],
-          );
-        }
-        if (isStreaming) {
-          return const SoliplexShimmer(lineFractions: [1, 0.7]);
-        }
-        final theme = Theme.of(context);
-        return Text(
-          'This interface is not available.',
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-            fontStyle: FontStyle.italic,
-          ),
+    final moved = A2uiPlacedSurfaces.maybeOf(context)
+            ?.movedFromFence(replyId, surfaceId) ??
+        false;
+    return Watch((context) {
+      final messageId = scope.store.messageIdOfSurface(surfaceId);
+      if (messageId != null && moved) {
+        return const A2uiSurfaceNote(a2uiMovedNote);
+      }
+      if (messageId != null) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            A2uiSurfaceView(
+              store: scope.store,
+              messageId: messageId,
+              enabled: scope.enabled.value && !readOnly,
+            ),
+            A2uiSurfaceNotes(store: scope.store, messageId: messageId),
+          ],
         );
-      }),
-    );
+      }
+      if (isStreaming) return const A2uiPendingSurface();
+      return const A2uiSurfaceNote('Part of this answer is missing.');
+    });
   }
+}
+
+/// What holds the place of a surface a streaming reply places, until it is
+/// drawn.
+class A2uiPendingSurface extends StatelessWidget {
+  const A2uiPendingSurface({super.key});
+
+  @override
+  Widget build(BuildContext context) =>
+      const SoliplexShimmer(lineFractions: [1, 0.7]);
 }

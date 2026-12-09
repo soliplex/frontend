@@ -73,14 +73,17 @@ void main() {
       ]);
 
   /// A surface 'f' holding [components].
-  Map<String, dynamic> formContent(List<Map<String, dynamic>> components) =>
+  Map<String, dynamic> formContent(
+    List<Map<String, dynamic>> components, {
+    String surfaceId = 'f',
+  }) =>
       contentOf([
         operation('createSurface', {
-          'surfaceId': 'f',
+          'surfaceId': surfaceId,
           'catalogId': basicCatalogId,
         }),
         operation('updateComponents', {
-          'surfaceId': 'f',
+          'surfaceId': surfaceId,
           'components': components,
         }),
       ]);
@@ -143,23 +146,10 @@ void main() {
     });
   });
 
-  test('builds each activity its own surface, whatever ids they share', () {
-    store
-      ..apply(nameFormMessageId, nameFormContent())
-      ..apply('a2ui-surface-call_2', nameFormContent());
-    final first = store.surface(nameFormMessageId).value!;
-    final second = store.surface('a2ui-surface-call_2').value!;
-
-    expect(second, isNot(same(first)));
-    expect(first.isDisposed, isFalse);
-    expect(store.isIncomplete(nameFormMessageId).value, isFalse);
-    expect(store.isIncomplete('a2ui-surface-call_2').value, isFalse);
-  });
-
   test('sends each action under the activity whose surface took it', () async {
     store
       ..apply(nameFormMessageId, nameFormContent())
-      ..apply('a2ui-surface-call_2', nameFormContent());
+      ..apply('a2ui-surface-call_2', nameFormContent(surfaceId: 's2'));
     final received = <A2uiSurfaceAction>[];
     final subscription = store.actions.listen(received.add);
     addTearDown(subscription.cancel);
@@ -183,7 +173,7 @@ void main() {
       () async {
     store
       ..apply(nameFormMessageId, nameFormContent())
-      ..apply('a2ui-surface-call_2', nameFormContent());
+      ..apply('a2ui-surface-call_2', nameFormContent(surfaceId: 's2'));
 
     await reportUnsentPress(nameFormMessageId);
 
@@ -316,9 +306,10 @@ void main() {
   });
 
   test('marks a form strict validation rejects incomplete', () async {
-    for (final (messageId, components, failure) in [
+    for (final (messageId, surfaceId, components, failure) in [
       (
         nameFormMessageId,
+        'f',
         [
           {'id': 'root', 'component': 'Card', 'child': 'missing'},
         ],
@@ -326,16 +317,21 @@ void main() {
       ),
       (
         'a2ui-surface-call_2',
+        'g',
         [
           {'id': 'root', 'component': 'Mystery'},
         ],
         'A2uiValidationError',
       ),
     ]) {
-      store.apply(messageId, formContent(components));
+      store.apply(messageId, formContent(components, surfaceId: surfaceId));
       await pumpEventQueue();
 
-      expect(store.surface(messageId).value?.id, 'f', reason: messageId);
+      expect(
+        store.surface(messageId).value?.id,
+        surfaceId,
+        reason: messageId,
+      );
       expect(store.isIncomplete(messageId).value, isTrue, reason: messageId);
       expect(
         sink.records
@@ -744,6 +740,28 @@ void main() {
 
       expect(store.messageIdOfSurface('name_form_call_1'), isNull);
       expect(store.surfaceIdOf(nameFormMessageId), 'ui-2');
+    });
+
+    test('refuse a second activity creating a surface id already created', () {
+      store
+        ..apply(nameFormMessageId, nameFormContent())
+        ..apply('a2ui-surface-call_2', nameFormContent());
+
+      expect(store.messageIdOfSurface('name_form_call_1'), nameFormMessageId);
+      expect(store.surface(nameFormMessageId).value, isNotNull);
+      expect(store.isIncomplete(nameFormMessageId).value, isFalse);
+      expect(store.surface('a2ui-surface-call_2').value, isNull);
+      expect(store.isIncomplete('a2ui-surface-call_2').value, isTrue);
+      expect(store.surfaceIdOf('a2ui-surface-call_2'), isNull);
+      final record = recordOf(
+        'A2UI surface activity creates a surface another activity created',
+      );
+      expect(record.level, LogLevel.warning);
+      expect(record.attributes, {
+        'messageId': 'a2ui-surface-call_2',
+        'surfaceId': 'name_form_call_1',
+        'createdBy': nameFormMessageId,
+      });
     });
 
     test('can be fed from inside an effect that reads them', () {

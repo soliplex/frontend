@@ -259,6 +259,7 @@ class _MessageBubble extends StatelessWidget {
           : message.text.isEmpty
               ? const SoliplexShimmer(lineFractions: [1, 1, 0.55])
               : A2uiInlineSurfaces(
+                  messageId: message.id,
                   child: FlutterMarkdownPlusRenderer(
                     data: message.text,
                     selectable: false,

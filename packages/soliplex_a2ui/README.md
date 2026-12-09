@@ -43,8 +43,13 @@ store.dispose();
 - **Disabled views.** A view with `enabled: false` shows the surface but takes
   no input, for example while a run is in progress.
 - **One surface per activity.** Each activity's surface is built apart from
-  every other's, so two activities may use the same surface id. Content that
-  names any surface other than the one it creates is refused and logged.
+  every other's. Content that names any surface other than the one it
+  creates is refused and logged.
+- **One activity per surface id.** A surface id belongs to the first
+  activity given to the store that creates it, as A2UI refuses a second
+  `createSurface` for a surface that exists. A later activity creating the
+  same id is refused: it shows no surface, `isIncomplete` is true, and a
+  warning names both activities.
 - **Whole surfaces.** An activity carries its surface whole, so each
   `updateComponents` in it must leave the surface whole under A2UI's strict
   validation: for example known components with valid properties, a `root`,
@@ -73,10 +78,11 @@ store.dispose();
 
 ## Placement
 
-The backend names each surface with a short id that is unique in its thread
-(`ui-1`, `ui-2`, ...). The agent places a surface in its reply with a fenced
-block in the `a2ui` language (`a2uiFenceLanguage`) whose only line is that
-id:
+Placement relies on a contract with the backend (soliplex-a2ui), not on the
+A2UI spec: each surface id is created once in a thread (`ui-1`, `ui-2`, ...,
+numbered from the full history AG-UI sends), and any later reply may place
+it again. The agent places a surface in its reply with a fenced block in the
+`a2ui` language (`a2uiFenceLanguage`) whose only line is that id:
 
 ````markdown
 Here are the options:
@@ -89,8 +95,10 @@ Pick the ones that apply.
 ````
 
 - `a2uiPlacedSurfaceIds(text)` lists the ids a reply places. A fence still
-  streaming in places nothing yet.
-- `store.messageIdOfSurface(id)` finds the activity that showed a surface,
+  streaming in places nothing yet, and nor does any other fence: one whose
+  info string says more than `a2ui`, one holding more than the id, or one
+  quoted inside a longer fenced block. Those stay code.
+- `store.messageIdOfSurface(id)` finds the activity that created a surface,
   and `store.surfaceIdOf(messageId)` goes the other way. Read in a `Watch`,
   both update when a surface arrives, so a fence drawn first fills in.
 - `store.copyableText(text)` is the reply as a reader copies it: each placed
@@ -98,8 +106,11 @@ Pick the ones that apply.
   another A2UI renderer can draw. A fence naming a surface the store does not
   hold stays as it is written.
 
-The room draws a placed surface where its fence is, and every other surface
-under the reply of the run that showed it.
+The room draws each surface once: where the last run whose reply places it
+fences it, or under the reply of the run that showed it when no reply does.
+Each earlier place says it moved to a later answer. A reply placing an id
+before any activity creates it breaks the contract above, and the surface is
+then drawn in both places.
 
 ## Rendering
 

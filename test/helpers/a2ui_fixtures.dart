@@ -20,16 +20,20 @@ ActivityRecord a2uiSurfaceRecord(
       timestamp: 0,
     );
 
-/// A band that called `generate_a2ui` and showed [content] as its surface.
-ExecutionTracker bandShowing(Map<String, dynamic> content) =>
-    bandShowingEach([content]);
+/// A band that called `generate_a2ui` as `call_[call]` and showed [content]
+/// as its surface.
+ExecutionTracker bandShowing(Map<String, dynamic> content, {int call = 1}) =>
+    bandShowingEach([content], firstCall: call);
 
 /// A band that called `generate_a2ui` once for each of [contents], the call
-/// `call_N` showing the Nth as its surface.
-ExecutionTracker bandShowingEach(List<Map<String, dynamic>> contents) {
+/// `call_N` showing the Nth as its surface, N counting from [firstCall].
+ExecutionTracker bandShowingEach(
+  List<Map<String, dynamic>> contents, {
+  int firstCall = 1,
+}) {
   final surfaces = [
     for (final (i, content) in contents.indexed)
-      (callId: 'call_${i + 1}', content: content),
+      (callId: 'call_${i + firstCall}', content: content),
   ];
   final activities = Signal<List<ActivityRecord>>([
     for (final (:callId, :content) in surfaces)

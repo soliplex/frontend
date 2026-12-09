@@ -516,7 +516,7 @@ class _MessageTimelineState extends State<MessageTimeline> {
       (tile) => tile.message.user == ChatUser.user,
     );
 
-    return LayoutBuilder(
+    final timeline = LayoutBuilder(
       builder: (context, constraints) {
         // The viewport height drops when the keyboard opens (the Scaffold
         // reflows the body shorter); keep the latest message pinned above the
@@ -619,5 +619,6 @@ class _MessageTimelineState extends State<MessageTimeline> {
         );
       },
     );
+    return A2uiPlacedSurfaces(tiles: tiles, child: timeline);
   }
 }

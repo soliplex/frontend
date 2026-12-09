@@ -12,15 +12,28 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 
 - **A2UI surfaces inside the reply:** an agent can place a surface between
   the paragraphs of its reply, where an `a2ui` fenced block names it, instead
-  of under the reply. A surface the reply does not place still shows under
-  it. A surface from a turn you have moved past, by submitting it or by
-  typing an answer, stays on screen but takes no input. Copying a reply
-  copies each surface it places as a JSON block of its A2UI messages. The
-  backend's placement support (soliplex-a2ui) is needed.
-- `soliplex_a2ui`: `a2uiPlacedSurfaceIds` reads a reply's placement
-  fences, and `A2uiSurfaceStore` looks a surface up by its
-  A2UI id (`messageIdOfSurface`, `surfaceIdOf`) and gives a reply's
-  `copyableText`.
+  of under the reply. A surface no reply places stays under the reply of the
+  run that showed it. A later answer can place an earlier surface again: it
+  is drawn there, keeping what you typed, and its earlier place says "Moved
+  to a later answer." A reply naming a surface the agent never showed says
+  "Part of this answer is missing." A surface from a turn you have moved
+  past, by submitting it or by typing an answer, stays on screen but takes
+  no input. Copying a reply copies each surface it places as a JSON block of
+  its A2UI messages. The backend's placement support (soliplex-a2ui) is
+  needed.
+- `soliplex_a2ui`: `a2uiFenceLanguage` names the fence language, and
+  `a2uiPlacedSurfaceIds` reads the surface ids a reply places.
+  `A2uiSurfaceStore` finds the activity that created a surface id
+  (`messageIdOfSurface`), the surface id an activity creates
+  (`surfaceIdOf`), and a reply as a reader copies it (`copyableText`).
+
+### Changed
+
+- `soliplex_a2ui`: a surface id belongs to the first activity that creates
+  it, as A2UI refuses a second `createSurface` for a surface that exists. A
+  later activity creating the same id is refused: it shows "Part of this
+  answer could not be shown", and a warning names both activities. Two
+  activities could share a surface id before.
 
 ## [0.122.0+113] - 2026-12-07
 

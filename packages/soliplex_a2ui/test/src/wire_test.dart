@@ -56,6 +56,28 @@ void main() {
     test('ignores a fence holding more than one line', () {
       expect(a2uiPlacedSurfaceIds('```a2ui\nui-1\nui-2\n```'), isEmpty);
     });
+
+    test('ignores a fence whose info string says more than a2ui', () {
+      expect(a2uiPlacedSurfaceIds('```a2ui form\nui-1\n```'), isEmpty);
+    });
+
+    test('reads a fence closed by a longer fence', () {
+      expect(a2uiPlacedSurfaceIds('```a2ui\nui-1\n`````'), ['ui-1']);
+    });
+
+    test('ignores a fence quoted inside a longer one', () {
+      const text = '````markdown\n```a2ui\nui-1\n```\n````\n\n'
+          '```a2ui\nui-2\n```';
+
+      expect(a2uiPlacedSurfaceIds(text), ['ui-2']);
+    });
+
+    test('ignores a fence inside a block left open to the end', () {
+      expect(
+        a2uiPlacedSurfaceIds('````markdown\n```a2ui\nui-1\n```\n'),
+        isEmpty,
+      );
+    });
   });
 
   group('replaceA2uiFences', () {
@@ -72,6 +94,12 @@ void main() {
       const text = 'Before\n\n```a2ui\nui-1\n```\n\nAfter';
 
       expect(replaceA2uiFences(text, (_) => null), text);
+    });
+
+    test('keeps a fence quoted inside a longer one as it is written', () {
+      const text = '````markdown\n```a2ui\nui-1\n```\n````';
+
+      expect(replaceA2uiFences(text, (id) => '[$id]'), text);
     });
 
     test('keeps the rest of the text as it is, blank lines and all', () {

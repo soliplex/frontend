@@ -75,7 +75,8 @@ class A2uiSurfaceStore {
 
   /// The id of the surface each activity's content creates, whether or not
   /// it could be built, so a fence placing a surface that failed finds the
-  /// activity that says why. [apply] reads it with `peek`: it runs inside
+  /// activity that says why. An activity refused for creating an id another
+  /// created first has none here. [apply] reads it with `peek`: it runs inside
   /// its callers' effects, which must not come to depend on what they write.
   final Signal<Map<String, String>> _surfaceIds = signal(const {});
 
@@ -127,14 +128,12 @@ class A2uiSurfaceStore {
       _actionUnsentFor(messageId);
 
   /// The id of the activity whose content creates the surface whose A2UI id
-  /// is [surfaceId], or null while none does. Assumes surface ids are unique
-  /// per thread, as they are when the agent sees the tool calls the client
-  /// sends in its history; an id shown by more than one activity is not
-  /// handled. Read inside a signal effect or a `Watch`, it updates when
-  /// that changes.
-  String? messageIdOfSurface(String surfaceId) => _surfaceIds.value.entries
-      .firstWhereOrNull((entry) => entry.value == surfaceId)
-      ?.key;
+  /// is [surfaceId], or null while none does. The first activity [apply] is
+  /// given that creates an id keeps it: a later one is refused, as A2UI
+  /// refuses a second `createSurface` for a surface that exists. Read inside
+  /// a signal effect or a `Watch`, it updates when that changes.
+  String? messageIdOfSurface(String surfaceId) =>
+      _creatorIn(_surfaceIds.value, surfaceId);
 
   /// The A2UI id of the surface the activity [messageId] creates, or null
   /// while its content creates none. Read inside a signal effect or a
@@ -157,6 +156,9 @@ class A2uiSurfaceStore {
 
   /// Builds the surface of the activity [messageId] from its [content].
   ///
+  /// Content creating a surface id another activity created is refused, as
+  /// [messageIdOfSurface] says.
+  ///
   /// An activity snapshot carries a surface whole, so content whose A2UI
   /// messages differ from the last ones given replaces the surface, and the
   /// same messages again leave it as it is: a surface fed the same activity
@@ -174,14 +176,28 @@ class A2uiSurfaceStore {
     }
     _applied[messageId] = operations;
     _processors.remove(messageId)?.dispose();
-    final (surface, complete) = _build(messageId, content, operations);
+    final createdId = operations == null ? null : _createdSurfaceId(operations);
+    final createdBy =
+        createdId == null ? null : _creatorIn(_surfaceIds.peek(), createdId);
+    final duplicate = createdBy != null && createdBy != messageId;
+    if (duplicate) {
+      _logger.warning(
+        'A2UI surface activity creates a surface another activity created',
+        attributes: {
+          'messageId': messageId,
+          'surfaceId': createdId,
+          'createdBy': createdBy,
+        },
+      );
+    }
+    final (surface, complete) =
+        duplicate ? (null, false) : _build(messageId, content, operations);
     batch(() {
       _incompleteFor(messageId).value = !complete;
       _actionUnsentFor(messageId).value = false;
       _signalFor(messageId).value = surface;
       final surfaceIds = _surfaceIds.peek();
-      final surfaceId =
-          operations == null ? null : _createdSurfaceId(operations);
+      final surfaceId = duplicate ? null : createdId;
       if (surfaceId != null) {
         _surfaceIds.value = {...surfaceIds, messageId: surfaceId};
       } else if (surfaceIds.containsKey(messageId)) {
@@ -331,6 +347,12 @@ class A2uiSurfaceStore {
 
   Signal<bool> _actionUnsentFor(String messageId) =>
       _actionUnsent.putIfAbsent(messageId, () => signal(false));
+
+  /// The activity among [surfaceIds] whose content creates [surfaceId].
+  static String? _creatorIn(Map<String, String> surfaceIds, String surfaceId) =>
+      surfaceIds.entries
+          .firstWhereOrNull((entry) => entry.value == surfaceId)
+          ?.key;
 
   static String? _createdSurfaceId(List<Object?> operations) {
     for (final operation in operations) {

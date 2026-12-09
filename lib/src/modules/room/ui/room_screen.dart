@@ -3219,7 +3219,6 @@ class _RoomScreenState extends State<RoomScreen> {
                               store: threadView.a2uiSurfaces,
                               enabled: threadView.acceptsA2uiActions,
                               bands: threadView.executionTrackers,
-                              messages: messages,
                               onAction: (action) => threadView.sendA2uiAction(
                                 action.userAction,
                                 _state.runtime,

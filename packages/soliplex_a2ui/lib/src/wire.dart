@@ -41,21 +41,62 @@ List<Object?>? operationsOf(Map<String, dynamic> content) =>
 /// ````
 const String a2uiFenceLanguage = 'a2ui';
 
-/// A closed `a2ui` fence on lines of its own, with the surface id it holds as
-/// its `id` group.
-final RegExp _placementFence = RegExp(
-  r'^ {0,3}(?<fence>`{3,}|~{3,})[ \t]*a2ui[ \t]*\r?\n'
-  r'[ \t]*(?<id>[^\s`~]+)[ \t]*\r?\n'
-  r' {0,3}\k<fence>[ \t]*$',
-  multiLine: true,
-  caseSensitive: false,
-);
+/// A line that opens or closes a fenced block: up to three spaces of
+/// indent, a run of three or more backticks or tildes, and the rest.
+final RegExp _fenceLine = RegExp(r'^ {0,3}(`{3,}|~{3,})(.*)$');
+
+/// A surface id: one word, with no backtick or tilde to end a fence.
+final RegExp _surfaceId = RegExp(r'^[^\s`~]+$');
+
+/// A fence in a text that places a surface: where it starts and ends, and the
+/// id of the surface.
+typedef _Placement = ({int start, int end, String surfaceId});
+
+/// The fences in [markdown] that place a surface, in its order.
+///
+/// Fenced blocks are read as CommonMark reads them outside a list or a
+/// quote: a block runs to the first line that closes it with a run of its
+/// own character at least as long, or else to the end of the text, so an
+/// `a2ui` fence quoted inside a longer block places nothing. A fence places
+/// a surface when it is closed, its info string is `a2ui` in any case, and
+/// its only line is the surface id.
+Iterable<_Placement> _placements(String markdown) sync* {
+  ({int start, String run, String info, List<String> lines})? open;
+  var offset = 0;
+  for (final rawLine in markdown.split('\n')) {
+    final start = offset;
+    offset += rawLine.length + 1;
+    final line = rawLine.endsWith('\r')
+        ? rawLine.substring(0, rawLine.length - 1)
+        : rawLine;
+    final fence = _fenceLine.firstMatch(line);
+    if (open == null) {
+      if (fence == null) continue;
+      final run = fence[1]!;
+      final info = fence[2]!;
+      // A backtick run followed by a backtick is inline code, not a fence.
+      if (run.startsWith('`') && info.contains('`')) continue;
+      open = (start: start, run: run, info: info.trim(), lines: []);
+    } else if (fence != null &&
+        fence[1]![0] == open.run[0] &&
+        fence[1]!.length >= open.run.length &&
+        fence[2]!.trim().isEmpty) {
+      final id = open.lines.length == 1 ? open.lines.single.trim() : '';
+      if (open.info.toLowerCase() == a2uiFenceLanguage &&
+          _surfaceId.hasMatch(id)) {
+        yield (start: open.start, end: start + line.length, surfaceId: id);
+      }
+      open = null;
+    } else {
+      open.lines.add(line);
+    }
+  }
+}
 
 /// The ids of the surfaces [markdown] places, in its order. A fence still
 /// open, as one streaming in is, places nothing yet.
 List<String> a2uiPlacedSurfaceIds(String markdown) => [
-      for (final match in _placementFence.allMatches(markdown))
-        match.namedGroup('id')!,
+      for (final placement in _placements(markdown)) placement.surfaceId,
     ];
 
 /// [markdown] with each fence that places a surface replaced by what
@@ -64,8 +105,16 @@ List<String> a2uiPlacedSurfaceIds(String markdown) => [
 String replaceA2uiFences(
   String markdown,
   String? Function(String surfaceId) replace,
-) =>
-    markdown.replaceAllMapped(
-      _placementFence,
-      (match) => replace((match as RegExpMatch).namedGroup('id')!) ?? match[0]!,
-    );
+) {
+  final text = StringBuffer();
+  var copied = 0;
+  for (final placement in _placements(markdown)) {
+    final replacement = replace(placement.surfaceId);
+    if (replacement == null) continue;
+    text
+      ..write(markdown.substring(copied, placement.start))
+      ..write(replacement);
+    copied = placement.end;
+  }
+  return (text..write(markdown.substring(copied))).toString();
+}

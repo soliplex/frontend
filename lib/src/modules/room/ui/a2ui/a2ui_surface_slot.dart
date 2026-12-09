@@ -13,7 +13,8 @@ import 'a2ui_scope.dart';
 /// one, or below the run's progress while it has none yet, in the order of
 /// the band's timeline.
 ///
-/// A surface a reply places with an `a2ui` fence is drawn there instead.
+/// A surface a reply of the run places with an `a2ui` fence is drawn there
+/// instead, and one a later run's reply places says it moved.
 ///
 /// Feeds the scope's store every surface activity the band's [tracker]
 /// mirrors, live or replayed. The store keeps a surface it already holds as
@@ -77,34 +78,46 @@ class _A2uiSurfaceSlotState extends State<A2uiSurfaceSlot> {
   Widget build(BuildContext context) {
     final scope = A2uiScope.maybeOf(context);
     if (scope == null) return const SizedBox.shrink();
+    final placements = A2uiPlacedSurfaces.maybeOf(context);
     return Watch((context) {
-      final ids = a2uiSurfaceIds(
-        widget.tracker.timeline.value,
-        widget.tracker.activities.value,
-      ).where((id) {
-        final surfaceId = scope.store.surfaceIdOf(id);
-        return surfaceId == null || !scope.placedSurfaceIds.contains(surfaceId);
-      }).toList();
-      if (ids.isEmpty) return const SizedBox.shrink();
+      final placed = [
+        for (final id in a2uiSurfaceIds(
+          widget.tracker.timeline.value,
+          widget.tracker.activities.value,
+        ))
+          (
+            id: id,
+            placement: switch (scope.store.surfaceIdOf(id)) {
+              final surfaceId? when placements != null =>
+                placements.atSlot(widget.tracker, surfaceId),
+              _ => A2uiSlotPlacement.drawn,
+            },
+          ),
+      ]
+          .where((surface) => surface.placement != A2uiSlotPlacement.inReply)
+          .toList();
+      if (placed.isEmpty) return const SizedBox.shrink();
       final enabled = scope.enabled.value && !A2uiReadOnly.of(context);
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          for (final id in ids)
+          for (final (:id, :placement) in placed)
             Padding(
               key: ValueKey(id),
               padding: const EdgeInsets.only(top: SoliplexSpacing.s2),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  A2uiSurfaceView(
-                    store: scope.store,
-                    messageId: id,
-                    enabled: enabled,
-                  ),
-                  A2uiSurfaceNotes(store: scope.store, messageId: id),
-                ],
-              ),
+              child: placement == A2uiSlotPlacement.moved
+                  ? const A2uiSurfaceNote(a2uiMovedNote)
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        A2uiSurfaceView(
+                          store: scope.store,
+                          messageId: id,
+                          enabled: enabled,
+                        ),
+                        A2uiSurfaceNotes(store: scope.store, messageId: id),
+                      ],
+                    ),
             ),
         ],
       );
@@ -149,22 +162,25 @@ class A2uiSurfaceNotes extends StatelessWidget {
   Widget build(BuildContext context) => Watch((context) {
         if (store.isIncomplete(messageId).value) {
           return store.surface(messageId).value == null
-              ? const _SurfaceNote('Part of this answer could not be shown')
-              : const _SurfaceNote(
+              ? const A2uiSurfaceNote('Part of this answer could not be shown')
+              : const A2uiSurfaceNote(
                   'This could not be shown in full, so it takes no input',
                 );
         }
         if (store.isActionUnsent(messageId).value) {
-          return const _SurfaceNote('This button could not send its action');
+          return const A2uiSurfaceNote('This button could not send its action');
         }
         return const SizedBox.shrink();
       });
 }
 
-/// A line under a surface, or in its place when none was built, saying why
-/// it does not do what the user expects.
-class _SurfaceNote extends StatelessWidget {
-  const _SurfaceNote(this.text);
+/// What stands in the place of a surface a later run draws.
+const a2uiMovedNote = 'Moved to a later answer.';
+
+/// A line under a surface, or in its place when none is drawn, saying why it
+/// does not do what the user expects.
+class A2uiSurfaceNote extends StatelessWidget {
+  const A2uiSurfaceNote(this.text, {super.key});
 
   final String text;
 

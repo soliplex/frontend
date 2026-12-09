@@ -8,6 +8,7 @@ import 'package:soliplex_logging/soliplex_logging.dart';
 
 import '../../../../core/ui/confirm_dialog.dart';
 import '../../execution_tracker.dart';
+import '../../lay_out_timeline.dart';
 
 final Logger _logger = LogManager.instance.getLogger('soliplex.a2ui_scope');
 
@@ -32,7 +33,6 @@ class A2uiScope extends StatefulWidget {
     required this.openUrl,
     required this.child,
     this.bands = const {},
-    this.messages = const [],
     super.key,
   });
 
@@ -54,10 +54,6 @@ class A2uiScope extends StatefulWidget {
   /// The thread's bands, whose surface activities feed [store].
   final Map<String, ExecutionTracker> bands;
 
-  /// The thread's messages, whose replies may place surfaces with an `a2ui`
-  /// fence.
-  final List<ChatMessage> messages;
-
   final Widget child;
 
   /// The nearest scope's store and input state, or null outside a scope.
@@ -71,35 +67,19 @@ class A2uiScope extends StatefulWidget {
 /// What [A2uiScope.maybeOf] answers.
 @immutable
 class A2uiScopeData {
-  const A2uiScopeData({
-    required this.store,
-    required this.enabled,
-    this.placedSurfaceIds = const {},
-  });
+  const A2uiScopeData({required this.store, required this.enabled});
 
   final A2uiSurfaceStore store;
   final ReadonlySignal<bool> enabled;
-
-  /// The A2UI ids of the surfaces the thread's replies place with an `a2ui`
-  /// fence. A band's slot leaves them to the reply that places them.
-  final Set<String> placedSurfaceIds;
 
   @override
   bool operator ==(Object other) =>
       other is A2uiScopeData &&
       identical(other.store, store) &&
-      identical(other.enabled, enabled) &&
-      const SetEquality<String>().equals(
-        other.placedSurfaceIds,
-        placedSurfaceIds,
-      );
+      identical(other.enabled, enabled);
 
   @override
-  int get hashCode => Object.hash(
-        store,
-        enabled,
-        const SetEquality<String>().hash(placedSurfaceIds),
-      );
+  int get hashCode => Object.hash(store, enabled);
 }
 
 class _A2uiScopeState extends State<A2uiScope> {
@@ -206,26 +186,116 @@ class _A2uiScopeState extends State<A2uiScope> {
 
   @override
   Widget build(BuildContext context) => _A2uiScopeMarker(
-        data: A2uiScopeData(
-          store: widget.store,
-          enabled: widget.enabled,
-          placedSurfaceIds: {
-            for (final message in widget.messages)
-              if (message
-                  case TextMessage(user: ChatUser.assistant, :final text))
-                ...a2uiPlacedSurfaceIds(text),
-          },
-        ),
+        data: A2uiScopeData(store: widget.store, enabled: widget.enabled),
         child: widget.child,
       );
+}
+
+/// Where a slot leaves a surface its band shows.
+enum A2uiSlotPlacement {
+  /// The slot draws it: no reply of its run or a later one places it.
+  drawn,
+
+  /// A reply of the slot's own run draws it.
+  inReply,
+
+  /// A later run's reply places it, and draws it there.
+  moved,
+}
+
+/// Which surfaces each reply among the timeline's [tiles] places with an
+/// `a2ui` fence, and where each surface is drawn.
+///
+/// A surface is drawn once, in the last run whose reply places it, or in the
+/// slot of the run that showed it when no reply does. Each earlier placement
+/// says it moved. Within the run that draws it, a fence draws it and the
+/// band's slot leaves it to the fence. A reply placing an id before a later
+/// run creates it breaks the surface-id contract, and both draw it.
+///
+/// [tiles] are the ones a timeline shows, the reply still streaming
+/// included, so a placement changes as a fence closes.
+class A2uiPlacedSurfaces extends InheritedWidget {
+  A2uiPlacedSurfaces({
+    required List<RenderedTile> tiles,
+    required super.child,
+    super.key,
+  }) {
+    for (final (:message, :band, besideReply: _) in tiles) {
+      // A band only goes to a tile of its own run, so a tile with no run id
+      // holds no band, and a reply's fences count as a run of their own.
+      final run = message.runId ?? message.id;
+      _runOrder.putIfAbsent(run, () => _runOrder.length);
+      if (band != null) _runOfBand[band] = run;
+      if (message case TextMessage(user: ChatUser.assistant, :final text)) {
+        final surfaceIds = a2uiPlacedSurfaceIds(text).toSet();
+        _replies[message.id] = (run: run, surfaceIds: surfaceIds);
+        for (final surfaceId in surfaceIds) {
+          (_fencingRuns[surfaceId] ??= {}).add(run);
+        }
+      }
+    }
+  }
+
+  final Map<String, int> _runOrder = {};
+  final Map<ExecutionTracker, String> _runOfBand = {};
+  final Map<String, ({String run, Set<String> surfaceIds})> _replies = {};
+  final Map<String, Set<String>> _fencingRuns = {};
+
+  /// The nearest placements, or null when no [A2uiPlacedSurfaces] is above.
+  static A2uiPlacedSurfaces? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<A2uiPlacedSurfaces>();
+
+  /// The A2UI ids of the surfaces the reply [replyId] places. Only these
+  /// fences draw a surface: the rest, such as a fence holding more than an
+  /// id, stay code, as a band's slot reads them.
+  Set<String> placedBy(String replyId) =>
+      _replies[replyId]?.surfaceIds ?? const {};
+
+  /// Where the slot of [band] leaves the surface whose A2UI id is
+  /// [surfaceId].
+  A2uiSlotPlacement atSlot(ExecutionTracker band, String surfaceId) {
+    final run = _runOfBand[band];
+    if (run == null) return A2uiSlotPlacement.drawn;
+    if (_fencingRuns[surfaceId]?.contains(run) ?? false) {
+      return A2uiSlotPlacement.inReply;
+    }
+    return _placedAfter(run, surfaceId)
+        ? A2uiSlotPlacement.moved
+        : A2uiSlotPlacement.drawn;
+  }
+
+  /// Whether a fence of the reply [replyId] leaves the surface [surfaceId]
+  /// to a later run's reply.
+  bool movedFromFence(String replyId, String surfaceId) {
+    final run = _replies[replyId]?.run;
+    return run != null && _placedAfter(run, surfaceId);
+  }
+
+  /// Whether a reply of a run after [run] places [surfaceId].
+  bool _placedAfter(String run, String surfaceId) {
+    final order = _runOrder[run]!;
+    return _fencingRuns[surfaceId]
+            ?.any((placing) => _runOrder[placing]! > order) ??
+        false;
+  }
+
+  @override
+  bool updateShouldNotify(A2uiPlacedSurfaces oldWidget) {
+    const equality = DeepCollectionEquality();
+    return !equality.equals(_runOrder, oldWidget._runOrder) ||
+        !equality.equals(_runOfBand, oldWidget._runOfBand) ||
+        !equality.equals(_replies, oldWidget._replies) ||
+        !equality.equals(_fencingRuns, oldWidget._fencingRuns);
+  }
 }
 
 /// Whether the surfaces below belong to a turn the user has moved past: they
 /// stay on screen, but take no input.
 ///
 /// A form the agent offered is answered by the user's next message, whether
-/// they submitted it or typed a reply, so only the latest turn's surfaces
-/// take input.
+/// they submitted it or typed a reply, so only the surfaces drawn in the
+/// latest turn take input, an earlier turn's surface included when the
+/// latest turn's reply places it again.
 class A2uiReadOnly extends InheritedWidget {
   const A2uiReadOnly({required this.readOnly, required super.child, super.key});
 
@@ -241,17 +311,25 @@ class A2uiReadOnly extends InheritedWidget {
       readOnly != oldWidget.readOnly;
 }
 
-/// Marks markdown below as an agent's reply, whose `a2ui` fences place
-/// surfaces. Anywhere else, such as a quoted source, a fence is only code.
+/// Marks markdown below as the agent's reply [messageId], whose `a2ui`
+/// fences place the surfaces [A2uiPlacedSurfaces.placedBy] names. Anywhere
+/// else, such as a quoted source, a fence is only code.
 class A2uiInlineSurfaces extends InheritedWidget {
-  const A2uiInlineSurfaces({required super.child, super.key});
+  const A2uiInlineSurfaces({
+    required this.messageId,
+    required super.child,
+    super.key,
+  });
 
-  /// Whether an `a2ui` fence at [context] places a surface.
-  static bool allowed(BuildContext context) =>
-      context.getInheritedWidgetOfExactType<A2uiInlineSurfaces>() != null;
+  final String messageId;
+
+  /// The reply at [context], or null outside one.
+  static A2uiInlineSurfaces? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<A2uiInlineSurfaces>();
 
   @override
-  bool updateShouldNotify(A2uiInlineSurfaces oldWidget) => false;
+  bool updateShouldNotify(A2uiInlineSurfaces oldWidget) =>
+      messageId != oldWidget.messageId;
 }
 
 class _A2uiScopeMarker extends InheritedWidget {
