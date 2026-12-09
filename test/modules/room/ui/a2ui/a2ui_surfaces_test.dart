@@ -169,6 +169,41 @@ void main() {
         ),
       );
 
+  /// Draws the slot of [band] above the tile of [reply], the reply of the
+  /// band's run.
+  Future<void> pumpSlotAndReply(
+    WidgetTester tester,
+    ExecutionTracker band,
+    TextMessage reply,
+  ) async {
+    await tester.pumpWidget(
+      scoped(
+        Column(
+          children: [
+            A2uiSurfaceSlot(tracker: band),
+            TextMessageTile(isStreaming: false, roomId: 'r', message: reply),
+          ],
+        ),
+        bands: {reply.id: band},
+        messages: [reply],
+      ),
+    );
+    await tester.pump();
+  }
+
+  Finder inSlot(Finder finder) =>
+      find.descendant(of: find.byType(A2uiSurfaceSlot), matching: finder);
+
+  /// [finder] inside the [at]th placed surface, or inside any when [at] is
+  /// null.
+  Finder inFence(Finder finder, {int? at}) {
+    final fences = find.byType(A2uiInlineSurface);
+    return find.descendant(
+      of: at == null ? fences : fences.at(at),
+      matching: finder,
+    );
+  }
+
   group('A2uiSurfaceSlot', () {
     testWidgets("draws the band's surface under a scope", (tester) async {
       final band = bandShowing(nameFormContent());
@@ -184,9 +219,7 @@ void main() {
     testWidgets('notes a surface that could not be fully shown', (
       tester,
     ) async {
-      final sink = MemorySink();
-      LogManager.instance.addSink(sink);
-      addTearDown(() => LogManager.instance.removeSink(sink));
+      final sink = captureLogs();
       final band = bandShowing(partialNameFormContent());
       addTearDown(band.dispose);
       await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
@@ -209,9 +242,7 @@ void main() {
     testWidgets('notes content that could not be shown at all', (
       tester,
     ) async {
-      final sink = MemorySink();
-      LogManager.instance.addSink(sink);
-      addTearDown(() => LogManager.instance.removeSink(sink));
+      final sink = captureLogs();
       final band = bandShowing(_unbuildableContent());
       addTearDown(band.dispose);
 
@@ -229,9 +260,7 @@ void main() {
     testWidgets('notes a button that could not send, and stays usable', (
       tester,
     ) async {
-      final sink = MemorySink();
-      LogManager.instance.addSink(sink);
-      addTearDown(() => LogManager.instance.removeSink(sink));
+      final sink = captureLogs();
       final band = bandShowing(_unnamedActionContent());
       addTearDown(band.dispose);
       await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
@@ -254,9 +283,7 @@ void main() {
     testWidgets('takes input again once its activity arrives whole', (
       tester,
     ) async {
-      final sink = MemorySink();
-      LogManager.instance.addSink(sink);
-      addTearDown(() => LogManager.instance.removeSink(sink));
+      final sink = captureLogs();
       final activities = Signal<List<ActivityRecord>>([
         a2uiSurfaceRecord(partialNameFormContent()),
       ]);
@@ -299,9 +326,7 @@ void main() {
     });
 
     testWidgets("reports a submit with what the user typed", (tester) async {
-      final sink = MemorySink();
-      LogManager.instance.addSink(sink);
-      addTearDown(() => LogManager.instance.removeSink(sink));
+      final sink = captureLogs();
       final band = bandShowing(nameFormContent());
       addTearDown(band.dispose);
       await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
@@ -339,9 +364,7 @@ void main() {
     testWidgets('drops and logs an action that arrives once a run started', (
       tester,
     ) async {
-      final sink = MemorySink();
-      LogManager.instance.addSink(sink);
-      addTearDown(() => LogManager.instance.removeSink(sink));
+      final sink = captureLogs();
       final band = bandShowing(nameFormContent());
       addTearDown(band.dispose);
       await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
@@ -706,9 +729,7 @@ void main() {
     });
 
     testWidgets('feeds a band it is handed later', (tester) async {
-      final sink = MemorySink();
-      LogManager.instance.addSink(sink);
-      addTearDown(() => LogManager.instance.removeSink(sink));
+      final sink = captureLogs();
       final band = bandShowing(nameFormContent());
       addTearDown(band.dispose);
       await pumpReplyFedBy(tester, const {});
@@ -821,27 +842,12 @@ void main() {
       addTearDown(band.dispose);
       final reply = _replyPlacing(_a2uiId);
 
-      await tester.pumpWidget(
-        scoped(
-          Column(
-            children: [
-              A2uiSurfaceSlot(tracker: band),
-              TextMessageTile(isStreaming: false, roomId: 'r', message: reply),
-            ],
-          ),
-          bands: {'reply': band},
-          messages: [reply],
-        ),
-      );
-      await tester.pump();
+      await pumpSlotAndReply(tester, band, reply);
 
       // Drawn once, in the reply, and not again in the band's slot.
       expect(find.text(_prompt), findsOneWidget);
       expect(
-        find.descendant(
-          of: find.byType(A2uiInlineSurface),
-          matching: find.text(_prompt),
-        ),
+        inFence(find.text(_prompt)),
         findsOneWidget,
       );
       expect(find.textContaining('a2ui'), findsNothing);
@@ -850,33 +856,16 @@ void main() {
     testWidgets(
         'a placed surface that could not be built says so once, '
         'where it is placed', (tester) async {
-      final sink = MemorySink();
-      LogManager.instance.addSink(sink);
-      addTearDown(() => LogManager.instance.removeSink(sink));
+      final sink = captureLogs();
       final band = bandShowing(_unbuildableContent());
       addTearDown(band.dispose);
       final reply = _replyPlacing(_a2uiId);
 
-      await tester.pumpWidget(
-        scoped(
-          Column(
-            children: [
-              A2uiSurfaceSlot(tracker: band),
-              TextMessageTile(isStreaming: false, roomId: 'r', message: reply),
-            ],
-          ),
-          bands: {'reply': band},
-          messages: [reply],
-        ),
-      );
-      await tester.pump();
+      await pumpSlotAndReply(tester, band, reply);
 
       expect(find.text(_unbuiltNote), findsOneWidget);
       expect(
-        find.descendant(
-          of: find.byType(A2uiInlineSurface),
-          matching: find.text(_unbuiltNote),
-        ),
+        inFence(find.text(_unbuiltNote)),
         findsOneWidget,
       );
       expect(find.text(_missingNote), findsNothing);
@@ -889,9 +878,7 @@ void main() {
     testWidgets('a placed surface that could not be built whole says so', (
       tester,
     ) async {
-      final sink = MemorySink();
-      LogManager.instance.addSink(sink);
-      addTearDown(() => LogManager.instance.removeSink(sink));
+      final sink = captureLogs();
       final band = bandShowing(partialNameFormContent());
       addTearDown(band.dispose);
       final reply = _replyPlacing(_a2uiId);
@@ -906,10 +893,7 @@ void main() {
       await tester.pump();
 
       expect(
-        find.descendant(
-          of: find.byType(A2uiInlineSurface),
-          matching: find.text(_incompleteNote),
-        ),
+        inFence(find.text(_incompleteNote)),
         findsOneWidget,
       );
       expect(
@@ -946,25 +930,10 @@ void main() {
         text: 'Here it is.',
       );
 
-      await tester.pumpWidget(
-        scoped(
-          Column(
-            children: [
-              A2uiSurfaceSlot(tracker: band),
-              TextMessageTile(isStreaming: false, roomId: 'r', message: reply),
-            ],
-          ),
-          bands: {'reply': band},
-          messages: [reply],
-        ),
-      );
-      await tester.pump();
+      await pumpSlotAndReply(tester, band, reply);
 
       expect(
-        find.descendant(
-          of: find.byType(A2uiSurfaceSlot),
-          matching: find.text(_prompt),
-        ),
+        inSlot(find.text(_prompt)),
         findsOneWidget,
       );
     });
@@ -972,9 +941,7 @@ void main() {
     testWidgets('a fence naming no surface waits while the reply streams', (
       tester,
     ) async {
-      final sink = MemorySink();
-      LogManager.instance.addSink(sink);
-      addTearDown(() => LogManager.instance.removeSink(sink));
+      final sink = captureLogs();
       final reply = _replyPlacing('ui-9');
 
       await tester.pumpWidget(
@@ -986,10 +953,7 @@ void main() {
       await tester.pump();
 
       expect(
-        find.descendant(
-          of: find.byType(A2uiInlineSurface),
-          matching: find.byType(SoliplexShimmer),
-        ),
+        inFence(find.byType(SoliplexShimmer)),
         findsOneWidget,
       );
       expect(find.text(_missingNote), findsNothing);
@@ -1002,9 +966,7 @@ void main() {
     testWidgets('a finished reply says a surface it names is missing', (
       tester,
     ) async {
-      final sink = MemorySink();
-      LogManager.instance.addSink(sink);
-      addTearDown(() => LogManager.instance.removeSink(sink));
+      final sink = captureLogs();
       final reply = _replyPlacing('ui-9');
 
       await tester.pumpWidget(
@@ -1030,9 +992,7 @@ void main() {
     testWidgets(
         'a finished reply logs a surface it names and no activity created '
         'once', (tester) async {
-      final sink = MemorySink();
-      LogManager.instance.addSink(sink);
-      addTearDown(() => LogManager.instance.removeSink(sink));
+      final sink = captureLogs();
       final reply = TextMessage.create(
         id: 'reply',
         user: ChatUser.assistant,
@@ -1101,9 +1061,7 @@ void main() {
     testWidgets('copying a reply copies a surface that arrives later', (
       tester,
     ) async {
-      final sink = MemorySink();
-      LogManager.instance.addSink(sink);
-      addTearDown(() => LogManager.instance.removeSink(sink));
+      final sink = captureLogs();
       final activities = Signal<List<ActivityRecord>>(const []);
       final band = ExecutionTracker(
         activities: activities,
@@ -1153,10 +1111,7 @@ void main() {
       await tester.pump();
 
       expect(
-        find.descendant(
-          of: find.byType(A2uiInlineSurface),
-          matching: find.text(_prompt),
-        ),
+        inFence(find.text(_prompt)),
         findsOneWidget,
       );
       expect(find.textContaining(_a2uiId), findsNothing);
@@ -1254,14 +1209,6 @@ void main() {
       );
       await tester.pump();
     }
-
-    Finder inSlot(Finder finder) =>
-        find.descendant(of: find.byType(A2uiSurfaceSlot), matching: finder);
-
-    Finder inFence(Finder finder, {required int at}) => find.descendant(
-          of: find.byType(A2uiInlineSurface).at(at),
-          matching: finder,
-        );
 
     /// Expects [note] in the neutral color of secondary text, not the color
     /// of a failure.
@@ -1410,12 +1357,13 @@ void main() {
     testWidgets(
         'a later run creating a surface id again is refused, and its fence '
         'draws the first', (tester) async {
-      final sink = MemorySink();
-      LogManager.instance.addSink(sink);
-      addTearDown(() => LogManager.instance.removeSink(sink));
+      final sink = captureLogs();
       final first = bandShowing(nameFormContent(prompt: 'First?'));
       addTearDown(first.dispose);
-      final second = bandShowing(nameFormContent(prompt: 'Second?'), call: 2);
+      final second = bandShowingEach(
+        [nameFormContent(prompt: 'Second?')],
+        firstCall: 2,
+      );
       addTearDown(second.dispose);
 
       await pumpTimeline(
@@ -1450,19 +1398,7 @@ void main() {
         user: ChatUser.assistant,
         text: text,
       );
-      await tester.pumpWidget(
-        scoped(
-          Column(
-            children: [
-              A2uiSurfaceSlot(tracker: band),
-              TextMessageTile(isStreaming: false, roomId: 'r', message: reply),
-            ],
-          ),
-          bands: {'reply': band},
-          messages: [reply],
-        ),
-      );
-      await tester.pump();
+      await pumpSlotAndReply(tester, band, reply);
     }
 
     void expectDrawnOnlyUnderTheReply() {
@@ -1520,7 +1456,6 @@ void main() {
           ),
         ),
         bands: {'reply': band},
-        messages: [question],
       );
     }
 
@@ -1537,10 +1472,7 @@ void main() {
       expect(find.textContaining(_a2uiId), findsNothing);
       expect(find.text(_prompt), findsOneWidget);
       expect(
-        find.descendant(
-          of: find.byType(A2uiSurfaceSlot),
-          matching: find.text(_prompt),
-        ),
+        inSlot(find.text(_prompt)),
         findsOneWidget,
       );
 
@@ -1553,10 +1485,7 @@ void main() {
       await tester.pump();
       expect(find.text(_prompt), findsOneWidget);
       expect(
-        find.descendant(
-          of: find.byType(A2uiInlineSurface),
-          matching: find.text(_prompt),
-        ),
+        inFence(find.text(_prompt)),
         findsOneWidget,
       );
     });
@@ -1571,10 +1500,7 @@ void main() {
       );
       await tester.pump();
       await tester.enterText(
-        find.descendant(
-          of: find.byType(A2uiSurfaceSlot),
-          matching: find.byType(TextField),
-        ),
+        inSlot(find.byType(TextField)),
         'Ada',
       );
 
@@ -1587,10 +1513,7 @@ void main() {
       await tester.pump();
 
       expect(
-        find.descendant(
-          of: find.byType(A2uiInlineSurface),
-          matching: find.text('Ada'),
-        ),
+        inFence(find.text('Ada')),
         findsOneWidget,
       );
     });
@@ -1620,10 +1543,7 @@ void main() {
 
       expect(find.byType(SoliplexShimmer), findsNothing);
       expect(
-        find.descendant(
-          of: find.byType(A2uiInlineSurface),
-          matching: find.text(_prompt),
-        ),
+        inFence(find.text(_prompt)),
         findsOneWidget,
       );
     });
@@ -1651,9 +1571,7 @@ void main() {
 
     testWidgets('a fence still waiting when the reply ends says it is missing',
         (tester) async {
-      final sink = MemorySink();
-      LogManager.instance.addSink(sink);
-      addTearDown(() => LogManager.instance.removeSink(sink));
+      final sink = captureLogs();
       final reply = _replyPlacing('ui-9');
       Widget tile({required bool isStreaming}) => scoped(
             TextMessageTile(
@@ -1683,42 +1601,18 @@ void main() {
     ) async {
       final band = bandShowing(nameFormContent());
       addTearDown(band.dispose);
-      final question = TextMessage.create(
-        id: 'question',
-        user: ChatUser.user,
-        text: 'What should I fill in?',
-      );
 
       await tester.pumpWidget(
-        scoped(
-          SizedBox(
-            height: 800,
-            child: MessageTimeline(
-              roomId: 'r',
-              messages: [question],
-              messageStates: const {},
-              executionTrackers: {'reply': band},
-              activeRunId: 'run-1',
-              streamingState: const TextStreaming(
-                messageId: 'reply',
-                user: ChatUser.assistant,
-                text: 'Before the form.\n\n```a2ui\n$_a2uiId\n```\n\n'
-                    'After the form.',
-              ),
-            ),
-          ),
-          bands: {'reply': band},
-          messages: [question],
+        streamingTimeline(
+          'Before the form.\n\n```a2ui\n$_a2uiId\n```\n\nAfter the form.',
+          band,
         ),
       );
       await tester.pump();
 
       expect(find.text(_prompt), findsOneWidget);
       expect(
-        find.descendant(
-          of: find.byType(A2uiInlineSurface),
-          matching: find.text(_prompt),
-        ),
+        inFence(find.text(_prompt)),
         findsOneWidget,
       );
     });
@@ -1844,17 +1738,11 @@ void main() {
       await tester.pump();
 
       expect(
-        find.descendant(
-          of: find.byType(A2uiInlineSurface),
-          matching: find.text(_prompt),
-        ),
+        inFence(find.text(_prompt)),
         findsOneWidget,
       );
       expect(
-        find.descendant(
-          of: find.byType(A2uiSurfaceSlot),
-          matching: find.text(_movedNote),
-        ),
+        inSlot(find.text(_movedNote)),
         findsOneWidget,
       );
       expect(actions.single.userAction['context'], {'name': 'Ada'});
