@@ -14,8 +14,8 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   the paragraphs of its reply, where an `a2ui` fenced block names it, instead
   of under the reply. A surface no reply places stays under the reply of the
   run that showed it. A later answer can place an earlier surface again: it
-  is drawn there, keeping what you typed, and its earlier place says "Moved
-  to a later answer." A reply naming a surface the agent never showed says
+  is drawn there, keeping what you typed, and its earlier place says "Shown
+  in another part of this answer." A reply naming a surface the agent never showed says
   "Part of this answer is missing." A surface from a turn you have moved
   past, by submitting it or by typing an answer, stays on screen but takes
   no input. Copying a reply copies each surface it places as a JSON block of

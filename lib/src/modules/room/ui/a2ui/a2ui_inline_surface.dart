@@ -68,7 +68,7 @@ class A2uiInlineSurface extends StatelessWidget {
     return Watch((context) {
       final messageId = scope.store.messageIdOfSurface(surfaceId);
       if (messageId != null && moved) {
-        return const A2uiSurfaceNote(a2uiMovedNote);
+        return const A2uiMovedNote();
       }
       if (messageId != null) {
         return Column(

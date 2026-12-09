@@ -106,7 +106,7 @@ class _A2uiSurfaceSlotState extends State<A2uiSurfaceSlot> {
               key: ValueKey(id),
               padding: const EdgeInsets.only(top: SoliplexSpacing.s2),
               child: placement == A2uiSlotPlacement.moved
-                  ? const A2uiSurfaceNote(a2uiMovedNote)
+                  ? const A2uiMovedNote()
                   : Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -174,8 +174,24 @@ class A2uiSurfaceNotes extends StatelessWidget {
       });
 }
 
-/// What stands in the place of a surface a later run draws.
-const a2uiMovedNote = 'Moved to a later answer.';
+/// What stands in the place of a surface another placement draws. Nothing
+/// failed, so it reads as secondary text, not as an error.
+class A2uiMovedNote extends StatelessWidget {
+  const A2uiMovedNote({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: SoliplexSpacing.s1),
+      child: Text(
+        'Shown in another part of this answer.',
+        style: theme.textTheme.bodySmall
+            ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+      ),
+    );
+  }
+}
 
 /// A line under a surface, or in its place when none is drawn, saying why it
 /// does not do what the user expects.

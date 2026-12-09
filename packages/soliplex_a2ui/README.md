@@ -113,7 +113,7 @@ Pick the ones that apply.
 The room draws each surface once: at the first fence of the last run whose
 reply places it, or under the reply of the run that showed it when no reply
 does.
-Each earlier place says it moved to a later answer. A reply placing an id
+Every other place says the surface is shown elsewhere. A reply placing an id
 before any activity creates it breaks the contract above, and the surface is
 then drawn in both places.
 

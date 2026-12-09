@@ -56,7 +56,7 @@ TextMessage _plainReply(String id, {required String runId}) =>
       runId: runId,
     );
 
-const _movedNote = 'Moved to a later answer.';
+const _movedNote = 'Shown in another part of this answer.';
 
 const _unbuiltNote = 'Part of this answer could not be shown';
 
@@ -1263,6 +1263,13 @@ void main() {
           matching: finder,
         );
 
+    /// Expects [note] in the neutral color of secondary text, not the color
+    /// of a failure.
+    void expectNeutral(WidgetTester tester, Finder note) => expect(
+          tester.widget<Text>(note).style?.color,
+          Theme.of(tester.element(note)).colorScheme.onSurfaceVariant,
+        );
+
     testWidgets(
         "a later run's reply draws a surface, and the run that showed it "
         'says it moved', (tester) async {
@@ -1281,6 +1288,7 @@ void main() {
       expect(find.text(_prompt), findsOneWidget);
       expect(inFence(find.text(_prompt), at: 0), findsOneWidget);
       expect(inSlot(find.text(_movedNote)), findsOneWidget);
+      expectNeutral(tester, inSlot(find.text(_movedNote)));
     });
 
     testWidgets("what the user typed moves to a later run's fence", (
@@ -1318,6 +1326,7 @@ void main() {
 
       expect(find.text(_prompt), findsOneWidget);
       expect(inFence(find.text(_movedNote), at: 0), findsOneWidget);
+      expectNeutral(tester, inFence(find.text(_movedNote), at: 0));
       expect(inFence(find.text(_prompt), at: 1), findsOneWidget);
       expect(inSlot(find.text(_movedNote)), findsNothing);
     });
