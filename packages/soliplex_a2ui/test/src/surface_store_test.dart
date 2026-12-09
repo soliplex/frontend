@@ -711,6 +711,20 @@ void main() {
       expect(store.messageIdOfSurface('ui-9'), isNull);
     });
 
+    test('map an activity whose surface was refused to the id it creates', () {
+      store.apply(
+        'a2ui-surface-call_2',
+        contentOf([
+          ...nameFormOperations(surfaceId: 's2'),
+          operation('deleteSurface', {'surfaceId': 'name_form_call_1'}),
+        ]),
+      );
+
+      expect(store.surface('a2ui-surface-call_2').value, isNull);
+      expect(store.surfaceIdOf('a2ui-surface-call_2'), 's2');
+      expect(store.messageIdOfSurface('s2'), 'a2ui-surface-call_2');
+    });
+
     test('tell an effect when a surface arrives', () {
       final seen = <String?>[];
       final stop = effect(() {

@@ -43,6 +43,20 @@ TextMessage _replyPlacing(String surfaceId, {String id = 'reply'}) =>
 
 const _missingNote = 'Part of this answer could not be shown';
 
+/// Content naming the surface [_a2uiId] in a catalog no renderer has, so
+/// none of it can be built.
+Map<String, dynamic> _unbuildableContent() => {
+      a2uiOperationsField: [
+        {
+          'version': '1.0',
+          'createSurface': {
+            'surfaceId': _a2uiId,
+            'catalogId': 'https://example.com/unknown-catalog.json',
+          },
+        },
+      ],
+    };
+
 const _unsentNote = 'This button could not send its action';
 
 /// The name form, its Submit sending an action with no name.
@@ -166,17 +180,7 @@ void main() {
       final sink = MemorySink();
       LogManager.instance.addSink(sink);
       addTearDown(() => LogManager.instance.removeSink(sink));
-      final band = bandShowing({
-        a2uiOperationsField: [
-          {
-            'version': '1.0',
-            'createSurface': {
-              'surfaceId': 'name_form_call_1',
-              'catalogId': 'https://example.com/unknown-catalog.json',
-            },
-          },
-        ],
-      });
+      final band = bandShowing(_unbuildableContent());
       addTearDown(band.dispose);
 
       await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
@@ -732,6 +736,38 @@ void main() {
         findsOneWidget,
       );
       expect(find.textContaining('a2ui'), findsNothing);
+    });
+
+    testWidgets(
+        'a placed surface that could not be built says so once, '
+        'where it is placed', (tester) async {
+      final band = bandShowing(_unbuildableContent());
+      addTearDown(band.dispose);
+      final reply = _replyPlacing(_a2uiId);
+
+      await tester.pumpWidget(
+        scoped(
+          Column(
+            children: [
+              A2uiSurfaceSlot(tracker: band),
+              TextMessageTile(isStreaming: false, roomId: 'r', message: reply),
+            ],
+          ),
+          bands: {'reply': band},
+          messages: [reply],
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text(_missingNote), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(A2uiInlineSurface),
+          matching: find.text(_missingNote),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('This interface is not available.'), findsNothing);
     });
 
     testWidgets('a placed surface that could not be built whole says so', (

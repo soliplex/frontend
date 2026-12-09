@@ -73,9 +73,10 @@ class A2uiSurfaceStore {
   /// another's.
   final Map<String, MessageProcessor<ComponentImplementation>> _processors = {};
 
-  /// The surface id of each activity that holds a surface. Read with `peek`
-  /// inside the store: [apply] runs inside its callers' effects, which must
-  /// not come to depend on what they write.
+  /// The id of the surface each activity's content creates, whether or not
+  /// it could be built, so a fence placing a surface that failed finds the
+  /// activity that says why. [apply] reads it with `peek`: it runs inside
+  /// its callers' effects, which must not come to depend on what they write.
   final Signal<Map<String, String>> _surfaceIds = signal(const {});
 
   /// The A2UI messages each activity last gave, null when its content had no
@@ -125,8 +126,8 @@ class A2uiSurfaceStore {
   ReadonlySignal<bool> isActionUnsent(String messageId) =>
       _actionUnsentFor(messageId);
 
-  /// The id of the activity that showed the surface whose A2UI id is
-  /// [surfaceId], or null while none has. Assumes surface ids are unique
+  /// The id of the activity whose content creates the surface whose A2UI id
+  /// is [surfaceId], or null while none does. Assumes surface ids are unique
   /// per thread, as they are when the agent sees the tool calls the client
   /// sends in its history; an id shown by more than one activity is not
   /// handled. Read inside a signal effect or a `Watch`, it updates when
@@ -135,9 +136,9 @@ class A2uiSurfaceStore {
       .firstWhereOrNull((entry) => entry.value == surfaceId)
       ?.key;
 
-  /// The A2UI id of the surface the activity [messageId] showed, or null
-  /// while it has none. Read inside a signal effect or a `Watch`, it updates
-  /// when that changes.
+  /// The A2UI id of the surface the activity [messageId] creates, or null
+  /// while its content creates none. Read inside a signal effect or a
+  /// `Watch`, it updates when that changes.
   String? surfaceIdOf(String messageId) => _surfaceIds.value[messageId];
 
   /// [markdown], a reply, as a reader copies it: each surface it places
@@ -179,8 +180,10 @@ class A2uiSurfaceStore {
       _actionUnsentFor(messageId).value = false;
       _signalFor(messageId).value = surface;
       final surfaceIds = _surfaceIds.peek();
-      if (surface != null) {
-        _surfaceIds.value = {...surfaceIds, messageId: surface.id};
+      final surfaceId =
+          operations == null ? null : _createdSurfaceId(operations);
+      if (surfaceId != null) {
+        _surfaceIds.value = {...surfaceIds, messageId: surfaceId};
       } else if (surfaceIds.containsKey(messageId)) {
         _surfaceIds.value = {...surfaceIds}..remove(messageId);
       }
