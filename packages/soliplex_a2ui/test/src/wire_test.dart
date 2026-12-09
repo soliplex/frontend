@@ -78,6 +78,26 @@ void main() {
         isEmpty,
       );
     });
+
+    test('reads a backtick run followed by a backtick as text, not a fence',
+        () {
+      const text = '``` `x` ```\n\n```a2ui\nui-1\n```';
+
+      expect(a2uiPlacedSurfaceIds(text), ['ui-1']);
+    });
+
+    test('closes a fence only with a run of its own character', () {
+      expect(a2uiPlacedSurfaceIds('~~~a2ui\nui-1\n```\n'), isEmpty);
+    });
+
+    test('reads a fence indented up to three spaces, and not four', () {
+      expect(a2uiPlacedSurfaceIds('   ```a2ui\nui-1\n   ```'), ['ui-1']);
+      expect(a2uiPlacedSurfaceIds('    ```a2ui\nui-1\n    ```'), isEmpty);
+    });
+
+    test('does not close a fence on a run followed by text', () {
+      expect(a2uiPlacedSurfaceIds('```a2ui\nui-1\n``` x\n```'), isEmpty);
+    });
   });
 
   group('replaceA2uiFences', () {

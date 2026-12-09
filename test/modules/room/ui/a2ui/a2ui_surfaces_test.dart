@@ -841,6 +841,9 @@ void main() {
     testWidgets(
         'a placed surface that could not be built says so once, '
         'where it is placed', (tester) async {
+      final sink = MemorySink();
+      LogManager.instance.addSink(sink);
+      addTearDown(() => LogManager.instance.removeSink(sink));
       final band = bandShowing(_unbuildableContent());
       addTearDown(band.dispose);
       final reply = _replyPlacing(_a2uiId);
@@ -868,11 +871,18 @@ void main() {
         findsOneWidget,
       );
       expect(find.text(_missingNote), findsNothing);
+      expect(
+        sink.records.map((record) => record.message),
+        contains('A2UI surface activity could not be applied'),
+      );
     });
 
     testWidgets('a placed surface that could not be built whole says so', (
       tester,
     ) async {
+      final sink = MemorySink();
+      LogManager.instance.addSink(sink);
+      addTearDown(() => LogManager.instance.removeSink(sink));
       final band = bandShowing(partialNameFormContent());
       addTearDown(band.dispose);
       final reply = _replyPlacing(_a2uiId);
@@ -892,6 +902,10 @@ void main() {
           matching: find.text(_incompleteNote),
         ),
         findsOneWidget,
+      );
+      expect(
+        sink.records.map((record) => record.message),
+        contains('A2UI surface activity could not be applied'),
       );
     });
 
@@ -1030,6 +1044,62 @@ void main() {
       expect(copy, isNot(contains('```a2ui')));
     });
 
+    testWidgets('copying a reply copies a surface that arrives later', (
+      tester,
+    ) async {
+      final activities = Signal<List<ActivityRecord>>(const []);
+      final band = ExecutionTracker(
+        activities: activities,
+        logger: testLogger(),
+      );
+      addTearDown(band.dispose);
+      final reply = _replyPlacing(_a2uiId);
+      await tester.pumpWidget(
+        scoped(
+          TextMessageTile(isStreaming: false, roomId: 'r', message: reply),
+          bands: {'earlier': band},
+          messages: [reply],
+        ),
+      );
+      await tester.pump();
+      String copy() => tester.widget<CopyButton>(find.byType(CopyButton)).text;
+      expect(copy(), reply.text);
+
+      activities.value = [a2uiSurfaceRecord(nameFormContent())];
+      await tester.pump();
+
+      expect(copy(), contains('"surfaceId": "$_a2uiId"'));
+      expect(copy(), isNot(contains('```a2ui')));
+    });
+
+    testWidgets('a tilde fence in any case places a surface', (tester) async {
+      final band = bandShowing(nameFormContent());
+      addTearDown(band.dispose);
+      final reply = TextMessage.create(
+        id: 'reply',
+        user: ChatUser.assistant,
+        text: 'Before the form.\n\n~~~A2UI\n$_a2uiId\n~~~\n\nAfter the form.',
+      );
+
+      await tester.pumpWidget(
+        scoped(
+          TextMessageTile(isStreaming: false, roomId: 'r', message: reply),
+          bands: {'earlier': band},
+          messages: [reply],
+        ),
+      );
+      await tester.pump();
+
+      expect(
+        find.descendant(
+          of: find.byType(A2uiInlineSurface),
+          matching: find.text(_prompt),
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining(_a2uiId), findsNothing);
+    });
+
     testWidgets('copying outside a scope copies the reply as written', (
       tester,
     ) async {
@@ -1149,6 +1219,24 @@ void main() {
       expect(find.text(_prompt), findsOneWidget);
       expect(inFence(find.text(_prompt), at: 0), findsOneWidget);
       expect(inSlot(find.text(_movedNote)), findsOneWidget);
+    });
+
+    testWidgets("what the user typed moves to a later run's fence", (
+      tester,
+    ) async {
+      final band = bandShowing(nameFormContent());
+      addTearDown(band.dispose);
+      final first = _plainReply('reply-1', runId: 'run-1');
+      await pumpTimeline(tester, [first], bands: {'reply-1': band});
+      await tester.enterText(inSlot(find.byType(TextField)), 'Ada');
+
+      await pumpTimeline(
+        tester,
+        [first, _replyPlacing(_a2uiId, id: 'reply-2', runId: 'run-2')],
+        bands: {'reply-1': band},
+      );
+
+      expect(inFence(find.text('Ada'), at: 0), findsOneWidget);
     });
 
     testWidgets("an earlier run's fence says the surface moved", (
@@ -1402,6 +1490,40 @@ void main() {
       );
     });
 
+    testWidgets('what the user typed moves with the surface into the reply', (
+      tester,
+    ) async {
+      final band = bandShowing(nameFormContent());
+      addTearDown(band.dispose);
+      await tester.pumpWidget(
+        streamingTimeline('Before the form.\n\n```a2ui\n$_a2uiId', band),
+      );
+      await tester.pump();
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(A2uiSurfaceSlot),
+          matching: find.byType(TextField),
+        ),
+        'Ada',
+      );
+
+      await tester.pumpWidget(
+        streamingTimeline(
+          'Before the form.\n\n```a2ui\n$_a2uiId\n```\n\nAfter',
+          band,
+        ),
+      );
+      await tester.pump();
+
+      expect(
+        find.descendant(
+          of: find.byType(A2uiInlineSurface),
+          matching: find.text('Ada'),
+        ),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('a surface arriving after its fence fills the fence in', (
       tester,
     ) async {
@@ -1609,6 +1731,55 @@ void main() {
 
       expect(find.text(_prompt), findsOneWidget);
       expect(sent, isEmpty);
+    });
+
+    testWidgets(
+        "the latest reply placing an earlier turn's surface takes input "
+        'there, and the earlier slot holds only a note', (tester) async {
+      final band = bandShowing(nameFormContent());
+      addTearDown(band.dispose);
+      final messages = [
+        TextMessage.create(id: 'u1', user: ChatUser.user, text: 'Hi'),
+        _plainReply('a1', runId: 'run-1'),
+        TextMessage.create(id: 'u2', user: ChatUser.user, text: 'Show again'),
+        _replyPlacing(_a2uiId, id: 'a2', runId: 'run-2'),
+      ];
+      await tester.pumpWidget(
+        scoped(
+          SizedBox(
+            height: 800,
+            child: MessageTimeline(
+              roomId: 'r',
+              messages: messages,
+              messageStates: const {},
+              executionTrackers: {'a1': band},
+            ),
+          ),
+          bands: {'a1': band},
+        ),
+      );
+      await tester.pump();
+
+      await tester.enterText(find.byType(TextField), 'Ada');
+      await tester.ensureVisible(find.text('Submit'));
+      await tester.tap(find.text('Submit'));
+      await tester.pump();
+
+      expect(
+        find.descendant(
+          of: find.byType(A2uiInlineSurface),
+          matching: find.text(_prompt),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(A2uiSurfaceSlot),
+          matching: find.text(_movedNote),
+        ),
+        findsOneWidget,
+      );
+      expect(actions.single.userAction['context'], {'name': 'Ada'});
     });
 
     testWidgets('the timeline marks only turns before the last user message', (
