@@ -14,65 +14,15 @@ import 'a2ui_scope.dart';
 /// the band's timeline.
 ///
 /// A surface a reply of the run places with an `a2ui` fence is left to that
-/// fence, and one only a later run's reply places says it moved.
+/// fence. One only a later run's reply places is drawn there, and the slot
+/// holds a note in its place.
 ///
-/// Feeds the scope's store every surface activity the band's [tracker]
-/// mirrors, live or replayed. The store keeps a surface it already holds as
-/// it is, so a slot rebuilt for the same band, as when a streaming reply
-/// commits, keeps what the user typed.
-class A2uiSurfaceSlot extends StatefulWidget {
+/// The scope's store holds the surfaces, so what the user typed outlives a
+/// slot rebuilt for the same band, as when a streaming reply commits.
+class A2uiSurfaceSlot extends StatelessWidget {
   const A2uiSurfaceSlot({required this.tracker, super.key});
 
   final ExecutionTracker tracker;
-
-  @override
-  State<A2uiSurfaceSlot> createState() => _A2uiSurfaceSlotState();
-}
-
-class _A2uiSurfaceSlotState extends State<A2uiSurfaceSlot> {
-  A2uiSurfaceStore? _store;
-  ExecutionTracker? _tracker;
-  void Function()? _unsubscribe;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _feed(A2uiScope.maybeOf(context)?.store, widget.tracker);
-  }
-
-  @override
-  void didUpdateWidget(A2uiSurfaceSlot oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.tracker, widget.tracker)) {
-      _feed(_store, widget.tracker);
-    }
-  }
-
-  void _feed(A2uiSurfaceStore? store, ExecutionTracker tracker) {
-    if (identical(store, _store) &&
-        identical(tracker, _tracker) &&
-        _unsubscribe != null) {
-      return;
-    }
-    _unsubscribe?.call();
-    _unsubscribe = null;
-    _store = store;
-    _tracker = tracker;
-    if (store == null) return;
-    _unsubscribe = tracker.activities.subscribe((records) {
-      for (final record in records) {
-        if (record.activityType == a2uiSurfaceActivityType) {
-          store.apply(record.messageId, record.content);
-        }
-      }
-    });
-  }
-
-  @override
-  void dispose() {
-    _unsubscribe?.call();
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -82,14 +32,14 @@ class _A2uiSurfaceSlotState extends State<A2uiSurfaceSlot> {
     return Watch((context) {
       final placed = [
         for (final id in a2uiSurfaceIds(
-          widget.tracker.timeline.value,
-          widget.tracker.activities.value,
+          tracker.timeline.value,
+          tracker.activities.value,
         ))
           (
             id: id,
             placement: switch (scope.store.surfaceIdOf(id)) {
               final surfaceId? when placements != null =>
-                placements.atSlot(widget.tracker, surfaceId),
+                placements.atSlot(tracker, surfaceId),
               _ => A2uiSlotPlacement.drawn,
             },
           ),

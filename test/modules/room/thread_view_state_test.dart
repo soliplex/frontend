@@ -19,10 +19,12 @@ import 'package:soliplex_frontend/src/modules/room/human_approval_extension.dart
 import 'package:soliplex_frontend/src/modules/room/lay_out_timeline.dart';
 import 'package:soliplex_frontend/src/stores/run_registry.dart';
 import 'package:soliplex_frontend/src/modules/room/thread_view_state.dart';
+import 'package:soliplex_frontend/src/modules/room/ui/a2ui/a2ui_scope.dart';
 
 import '../../helpers/a2ui_fixtures.dart';
 import '../../helpers/fakes.dart';
 import '../../helpers/live_session.dart';
+import '../../helpers/test_logger.dart' show captureLogs;
 import '../../helpers/test_server_entry.dart';
 
 ServerConnection _fakeConnection(FakeSoliplexApi api) => ServerConnection(
@@ -425,6 +427,88 @@ void main() {
       await tapOpen(tester);
 
       expect(sink.records, isEmpty);
+    });
+  });
+
+  group('A2UI surfaces from history', () {
+    /// A stored turn whose call `call_[call]` shows [content] as a surface,
+    /// answered by the reply `asst-[call]`.
+    StoredRun turnShowing(int call, Map<String, dynamic> content) => (
+          runId: 'run-$call',
+          userMessageId: 'user-$call',
+          prompt: 'Q',
+          events: [
+            RunStartedEvent(threadId: 'thread-1', runId: 'run-$call'),
+            ActivitySnapshotEvent(
+              messageId: 'a2ui-surface-call_$call',
+              activityType: a2uiSurfaceActivityType,
+              content: content,
+            ),
+            TextMessageStartEvent(messageId: 'asst-$call'),
+            TextMessageContentEvent(messageId: 'asst-$call', delta: 'Here.'),
+            TextMessageEndEvent(messageId: 'asst-$call'),
+            RunFinishedEvent(threadId: 'thread-1', runId: 'run-$call'),
+          ],
+        );
+
+    testWidgets(
+        'a loaded thread leaves a surface id with the earlier of two turns '
+        'creating it', (tester) async {
+      final sink = captureLogs();
+      api.stored = [
+        turnShowing(1, nameFormContent(prompt: 'First?')),
+        turnShowing(2, nameFormContent(prompt: 'Second?')),
+      ];
+      final state = ThreadViewState(
+        connection: connection,
+        auth: auth,
+        roomId: 'room-1',
+        threadId: 'thread-1',
+        registry: registry,
+        followRun: neverFollowed,
+        contextWindow: Signal<int?>(null),
+      );
+      addTearDown(state.dispose);
+      await tester.runAsync(pumpEventQueue);
+
+      // The room screen hands the scope the view's bands as they load.
+      await tester.pumpWidget(
+        A2uiScope(
+          store: state.a2uiSurfaces,
+          enabled: Signal<bool>(true),
+          onAction: (_) {},
+          urlsToOpen: state.a2uiUrlsToOpen,
+          openUrl: state.openA2uiUrl,
+          bands: state.executionTrackers,
+          child: const SizedBox(),
+        ),
+      );
+
+      // Each band mirrors the thread's activities up to its own turn, in
+      // order, so whichever band the scope feeds first applies the earlier
+      // turn's activity first.
+      expect(
+        [
+          for (final record
+              in state.executionTrackers['asst-2']!.activities.value)
+            record.messageId,
+        ],
+        ['a2ui-surface-call_1', 'a2ui-surface-call_2'],
+      );
+      expect(
+        state.a2uiSurfaces.messageIdOfSurface('name_form_call_1'),
+        'a2ui-surface-call_1',
+      );
+      expect(
+        sink.records.map((record) => record.attributes),
+        contains(
+          equals({
+            'messageId': 'a2ui-surface-call_2',
+            'surfaceId': 'name_form_call_1',
+            'createdBy': 'a2ui-surface-call_1',
+          }),
+        ),
+      );
     });
   });
 

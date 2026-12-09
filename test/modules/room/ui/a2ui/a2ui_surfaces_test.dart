@@ -142,7 +142,7 @@ void main() {
 
   Widget scoped(
     Widget child, {
-    Map<String, ExecutionTracker> bands = const {},
+    required Map<String, ExecutionTracker> bands,
     List<ChatMessage> messages = const [],
   }) =>
       _wrap(
@@ -168,6 +168,10 @@ void main() {
           ),
         ),
       );
+
+  /// The slot of [band] under a scope fed from it.
+  Widget scopedSlot(ExecutionTracker band) =>
+      scoped(A2uiSurfaceSlot(tracker: band), bands: {'band': band});
 
   /// Draws the slot of [band] above the tile of [reply], the reply of the
   /// band's run.
@@ -209,7 +213,7 @@ void main() {
       final band = bandShowing(nameFormContent());
       addTearDown(band.dispose);
 
-      await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
+      await tester.pumpWidget(scopedSlot(band));
       await tester.pump();
 
       expect(find.text('What should I call you?'), findsOneWidget);
@@ -222,7 +226,7 @@ void main() {
       final sink = captureLogs();
       final band = bandShowing(partialNameFormContent());
       addTearDown(band.dispose);
-      await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
+      await tester.pumpWidget(scopedSlot(band));
       await tester.pump();
 
       expect(find.text('What should I call you?'), findsOneWidget);
@@ -246,7 +250,7 @@ void main() {
       final band = bandShowing(_unbuildableContent());
       addTearDown(band.dispose);
 
-      await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
+      await tester.pumpWidget(scopedSlot(band));
       await tester.pump();
 
       expect(find.text(_unbuiltNote), findsOneWidget);
@@ -263,7 +267,7 @@ void main() {
       final sink = captureLogs();
       final band = bandShowing(_unnamedActionContent());
       addTearDown(band.dispose);
-      await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
+      await tester.pumpWidget(scopedSlot(band));
       await tester.pump();
 
       await tester.tap(find.text('Submit'));
@@ -298,7 +302,7 @@ void main() {
           ),
         );
       addTearDown(band.dispose);
-      await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
+      await tester.pumpWidget(scopedSlot(band));
       await tester.pump();
       expect(find.text(_incompleteNote), findsOneWidget);
 
@@ -329,7 +333,7 @@ void main() {
       final sink = captureLogs();
       final band = bandShowing(nameFormContent());
       addTearDown(band.dispose);
-      await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
+      await tester.pumpWidget(scopedSlot(band));
       await tester.pump();
 
       await tester.enterText(find.byType(TextField), 'Ada');
@@ -351,7 +355,7 @@ void main() {
       final sent = <A2uiSurfaceAction>[];
       final subscription = store.actions.listen(sent.add);
       addTearDown(subscription.cancel);
-      await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
+      await tester.pumpWidget(scopedSlot(band));
       await tester.pump();
 
       await tester.tap(find.text('Submit'), warnIfMissed: false);
@@ -367,7 +371,7 @@ void main() {
       final sink = captureLogs();
       final band = bandShowing(nameFormContent());
       addTearDown(band.dispose);
-      await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
+      await tester.pumpWidget(scopedSlot(band));
       await tester.pump();
 
       // The press was already resolving when the run started.
@@ -396,14 +400,19 @@ void main() {
     ) async {
       final band = bandShowing(nameFormContent());
       addTearDown(band.dispose);
-      await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
+      await tester.pumpWidget(scopedSlot(band));
       await tester.pump();
       await tester.enterText(find.byType(TextField), 'Ada');
 
       // The band moves to the reply's tile: a new slot, the same store.
-      await tester.pumpWidget(scoped(const SizedBox()));
       await tester.pumpWidget(
-        scoped(Column(children: [A2uiSurfaceSlot(tracker: band)])),
+        scoped(const SizedBox(), bands: {'band': band}),
+      );
+      await tester.pumpWidget(
+        scoped(
+          Column(children: [A2uiSurfaceSlot(tracker: band)]),
+          bands: {'band': band},
+        ),
       );
       await tester.pump();
 
@@ -431,7 +440,7 @@ void main() {
           timestamp: 0,
         ),
       ];
-      await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
+      await tester.pumpWidget(scopedSlot(band));
       await tester.pump();
 
       activities.value = [
@@ -448,7 +457,7 @@ void main() {
       expect(find.text('Your name, please?'), findsOneWidget);
     });
 
-    testWidgets('feeds the store from a tracker handed to the same slot', (
+    testWidgets('draws a replayed band handed to the same slot', (
       tester,
     ) async {
       // A history load can replace a reply's band with a replayed one under
@@ -459,10 +468,10 @@ void main() {
           bandShowing(nameFormContent(prompt: 'Your name, please?'));
       addTearDown(shown.dispose);
       addTearDown(replayed.dispose);
-      await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: shown)));
+      await tester.pumpWidget(scopedSlot(shown));
       await tester.pump();
 
-      await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: replayed)));
+      await tester.pumpWidget(scopedSlot(replayed));
       await tester.pump();
 
       expect(find.text('Your name, please?'), findsOneWidget);
@@ -476,7 +485,7 @@ void main() {
         {String key = 'sk-secret'}) async {
       final band = bandShowing(openUrlFormContent());
       addTearDown(band.dispose);
-      await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
+      await tester.pumpWidget(scopedSlot(band));
       await tester.pump();
       await tester.enterText(find.byType(TextField), key);
       await tester.tap(find.text('Open'));
@@ -580,7 +589,7 @@ void main() {
     });
 
     testWidgets('is not asked about once the scope is gone', (tester) async {
-      await tester.pumpWidget(scoped(const SizedBox()));
+      await tester.pumpWidget(scoped(const SizedBox(), bands: const {}));
       await tester.pumpWidget(_wrap(const SizedBox()));
 
       urlsToOpen.add(Uri.parse(typedUrl));
@@ -613,7 +622,7 @@ void main() {
       final band = bandShowing(nameFormContent());
       addTearDown(band.dispose);
 
-      await tester.pumpWidget(scoped(loadingTile(band)));
+      await tester.pumpWidget(scoped(loadingTile(band), bands: {'band': band}));
       await tester.pump();
 
       expect(find.text('What should I call you?'), findsOneWidget);
@@ -623,7 +632,7 @@ void main() {
       final band = bandShowing(nameFormContent());
       addTearDown(band.dispose);
 
-      await tester.pumpWidget(scoped(replyTile(band)));
+      await tester.pumpWidget(scoped(replyTile(band), bands: {'band': band}));
       await tester.pump();
 
       expect(find.text('Here is a form.'), findsOneWidget);
@@ -635,11 +644,11 @@ void main() {
         'over the band', (tester) async {
       final band = bandShowing(nameFormContent());
       addTearDown(band.dispose);
-      await tester.pumpWidget(scoped(loadingTile(band)));
+      await tester.pumpWidget(scoped(loadingTile(band), bands: {'band': band}));
       await tester.pump();
       await tester.enterText(find.byType(TextField), 'Ada');
 
-      await tester.pumpWidget(scoped(replyTile(band)));
+      await tester.pumpWidget(scoped(replyTile(band), bands: {'band': band}));
       await tester.pump();
 
       expect(find.text('Here is a form.'), findsOneWidget);
@@ -651,7 +660,7 @@ void main() {
         'reply', (tester) async {
       final band = bandShowing(nameFormContent());
       addTearDown(band.dispose);
-      await tester.pumpWidget(scoped(loadingTile(band)));
+      await tester.pumpWidget(scoped(loadingTile(band), bands: {'band': band}));
       await tester.pump();
       await tester.enterText(find.byType(TextField), 'Ada');
 
@@ -667,6 +676,7 @@ void main() {
               thinkingText: '',
             ),
           ),
+          bands: {'band': band},
         ),
       );
       await tester.pump();
@@ -682,14 +692,14 @@ void main() {
     ) async {
       final band = bandShowing(nameFormContent());
       addTearDown(band.dispose);
-      await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
+      await tester.pumpWidget(scopedSlot(band));
       await tester.pump();
 
       // Another thread's view hands the scope its own store.
       final first = store;
       addTearDown(first.dispose);
       store = A2uiSurfaceStore();
-      await tester.pumpWidget(scoped(A2uiSurfaceSlot(tracker: band)));
+      await tester.pumpWidget(scopedSlot(band));
       await tester.pump();
       await tester.tap(find.text('Submit'));
       await tester.pump();
@@ -947,6 +957,7 @@ void main() {
       await tester.pumpWidget(
         scoped(
           TextMessageTile(isStreaming: true, roomId: 'r', message: reply),
+          bands: const {},
           messages: [reply],
         ),
       );
@@ -972,6 +983,7 @@ void main() {
       await tester.pumpWidget(
         scoped(
           TextMessageTile(isStreaming: false, roomId: 'r', message: reply),
+          bands: const {},
           messages: [reply],
         ),
       );
@@ -1001,6 +1013,7 @@ void main() {
       await tester.pumpWidget(
         scoped(
           TextMessageTile(isStreaming: false, roomId: 'r', message: reply),
+          bands: const {},
           messages: [reply],
         ),
       );
@@ -1560,6 +1573,7 @@ void main() {
       await tester.pumpWidget(
         scoped(
           TextMessageTile(isStreaming: true, roomId: 'r', message: reply),
+          bands: const {},
           messages: [reply],
         ),
       );
@@ -1579,6 +1593,7 @@ void main() {
               roomId: 'r',
               message: reply,
             ),
+            bands: const {},
             messages: [reply],
           );
       await tester.pumpWidget(tile(isStreaming: true));
@@ -1629,6 +1644,7 @@ void main() {
             readOnly: true,
             child: A2uiSurfaceSlot(tracker: band),
           ),
+          bands: {'band': band},
         ),
       );
       await tester.pump();
