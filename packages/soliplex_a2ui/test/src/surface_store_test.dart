@@ -779,6 +779,29 @@ void main() {
     });
   });
 
+  test('logs a surface a reply names and no activity created, once', () {
+    for (var i = 0; i < 2; i++) {
+      store
+        ..reportMissingSurface('reply-1', 'ui-9')
+        ..reportMissingSurface('reply-1', 'ui-8')
+        ..reportMissingSurface('reply-2', 'ui-9');
+    }
+
+    final records = sink.records.where(
+      (record) =>
+          record.message == 'A2UI reply places a surface no activity created',
+    );
+    expect(
+      records.map((record) => record.level),
+      everyElement(LogLevel.warning),
+    );
+    expect(records.map((record) => record.attributes), [
+      {'replyId': 'reply-1', 'surfaceId': 'ui-9'},
+      {'replyId': 'reply-1', 'surfaceId': 'ui-8'},
+      {'replyId': 'reply-2', 'surfaceId': 'ui-9'},
+    ]);
+  });
+
   group('copyableText', () {
     test('copies a placed surface as the JSON of its messages', () {
       store.apply(nameFormMessageId, nameFormContent());

@@ -62,6 +62,8 @@ const _unbuiltNote = 'Part of this answer could not be shown';
 
 const _missingNote = 'Part of this answer is missing.';
 
+const _missingLog = 'A2UI reply places a surface no activity created';
+
 /// Content naming the surface [_a2uiId] in a catalog no renderer has, so
 /// none of it can be built.
 Map<String, dynamic> _unbuildableContent() => {
@@ -704,6 +706,9 @@ void main() {
     });
 
     testWidgets('feeds a band it is handed later', (tester) async {
+      final sink = MemorySink();
+      LogManager.instance.addSink(sink);
+      addTearDown(() => LogManager.instance.removeSink(sink));
       final band = bandShowing(nameFormContent());
       addTearDown(band.dispose);
       await pumpReplyFedBy(tester, const {});
@@ -713,6 +718,10 @@ void main() {
 
       expect(find.text(_prompt), findsOneWidget);
       expect(find.text(_missingNote), findsNothing);
+      expect(
+        sink.records.map((record) => record.message),
+        contains(_missingLog),
+      );
     });
 
     testWidgets('stops feeding a band taken from it', (tester) async {
@@ -963,6 +972,9 @@ void main() {
     testWidgets('a fence naming no surface waits while the reply streams', (
       tester,
     ) async {
+      final sink = MemorySink();
+      LogManager.instance.addSink(sink);
+      addTearDown(() => LogManager.instance.removeSink(sink));
       final reply = _replyPlacing('ui-9');
 
       await tester.pumpWidget(
@@ -981,11 +993,18 @@ void main() {
         findsOneWidget,
       );
       expect(find.text(_missingNote), findsNothing);
+      expect(
+        sink.records.map((record) => record.message),
+        isNot(contains(_missingLog)),
+      );
     });
 
     testWidgets('a finished reply says a surface it names is missing', (
       tester,
     ) async {
+      final sink = MemorySink();
+      LogManager.instance.addSink(sink);
+      addTearDown(() => LogManager.instance.removeSink(sink));
       final reply = _replyPlacing('ui-9');
 
       await tester.pumpWidget(
@@ -1002,6 +1021,41 @@ void main() {
         tester.widget<Text>(note).style?.color,
         tester.element(note).danger,
       );
+      expect(
+        sink.records.map((record) => record.message),
+        contains(_missingLog),
+      );
+    });
+
+    testWidgets(
+        'a finished reply logs a surface it names and no activity created '
+        'once', (tester) async {
+      final sink = MemorySink();
+      LogManager.instance.addSink(sink);
+      addTearDown(() => LogManager.instance.removeSink(sink));
+      final reply = TextMessage.create(
+        id: 'reply',
+        user: ChatUser.assistant,
+        text: '```a2ui\nui-9\n```\n\nAgain:\n\n```a2ui\nui-9\n```',
+      );
+      await tester.pumpWidget(
+        scoped(
+          TextMessageTile(isStreaming: false, roomId: 'r', message: reply),
+          messages: [reply],
+        ),
+      );
+      await tester.pump();
+
+      // Another surface arriving rebuilds both notes.
+      store.apply(a2uiSurfaceId, nameFormContent());
+      await tester.pump();
+
+      expect(find.text(_missingNote), findsNWidgets(2));
+      final records =
+          sink.records.where((record) => record.message == _missingLog);
+      expect(records.map((record) => record.attributes), [
+        {'replyId': 'reply', 'surfaceId': 'ui-9'},
+      ]);
     });
 
     testWidgets('a fence outside a reply stays code', (tester) async {
@@ -1047,6 +1101,9 @@ void main() {
     testWidgets('copying a reply copies a surface that arrives later', (
       tester,
     ) async {
+      final sink = MemorySink();
+      LogManager.instance.addSink(sink);
+      addTearDown(() => LogManager.instance.removeSink(sink));
       final activities = Signal<List<ActivityRecord>>(const []);
       final band = ExecutionTracker(
         activities: activities,
@@ -1070,6 +1127,11 @@ void main() {
 
       expect(copy(), contains('"surfaceId": "$_a2uiId"'));
       expect(copy(), isNot(contains('```a2ui')));
+      // The finished reply named the surface before it arrived.
+      expect(
+        sink.records.map((record) => record.message),
+        contains(_missingLog),
+      );
     });
 
     testWidgets('a tilde fence in any case places a surface', (tester) async {
@@ -1580,6 +1642,9 @@ void main() {
 
     testWidgets('a fence still waiting when the reply ends says it is missing',
         (tester) async {
+      final sink = MemorySink();
+      LogManager.instance.addSink(sink);
+      addTearDown(() => LogManager.instance.removeSink(sink));
       final reply = _replyPlacing('ui-9');
       Widget tile({required bool isStreaming}) => scoped(
             TextMessageTile(
@@ -1598,6 +1663,10 @@ void main() {
 
       expect(find.byType(SoliplexShimmer), findsNothing);
       expect(find.text(_missingNote), findsOneWidget);
+      expect(
+        sink.records.map((record) => record.message),
+        contains(_missingLog),
+      );
     });
 
     testWidgets('a streaming reply draws the surface it places only once', (

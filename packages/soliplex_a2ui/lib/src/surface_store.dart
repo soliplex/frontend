@@ -94,6 +94,9 @@ class A2uiSurfaceStore {
   final StreamController<A2uiSurfaceAction> _actions =
       StreamController.broadcast();
 
+  /// The surfaces [reportMissingSurface] logged, by reply and A2UI id.
+  final Set<(String, String)> _reportedMissing = {};
+
   bool _disposed = false;
 
   /// The actions users take on this store's surfaces.
@@ -155,6 +158,17 @@ class A2uiSurfaceStore {
         final json = const JsonEncoder.withIndent('  ').convert(operations);
         return '```json\n$json\n```';
       });
+
+  /// Logs that the finished reply [replyId] places the surface whose A2UI id
+  /// is [surfaceId], and no activity created it. Each pair is logged once,
+  /// so a widget rebuilding the note for it can call this on every build.
+  void reportMissingSurface(String replyId, String surfaceId) {
+    if (!_reportedMissing.add((replyId, surfaceId))) return;
+    _logger.warning(
+      'A2UI reply places a surface no activity created',
+      attributes: {'replyId': replyId, 'surfaceId': surfaceId},
+    );
+  }
 
   /// Builds the surface of the activity [messageId] from its [content].
   ///

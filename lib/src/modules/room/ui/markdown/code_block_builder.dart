@@ -102,6 +102,7 @@ class _Fence extends StatelessWidget {
               ? const A2uiPendingSurface()
               : A2uiInlineSurface(
                   scope: scope,
+                  replyId: reply.messageId,
                   surfaceId: surfaceId,
                   moved: placements.movedFromFence(reply.messageId, index),
                   isStreaming: FenceStreaming.of(context),
