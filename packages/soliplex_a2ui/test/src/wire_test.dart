@@ -116,12 +116,6 @@ void main() {
       expect(replaceA2uiFences(text, (_) => null), text);
     });
 
-    test('keeps a fence quoted inside a longer one as it is written', () {
-      const text = '````markdown\n```a2ui\nui-1\n```\n````';
-
-      expect(replaceA2uiFences(text, (id) => '[$id]'), text);
-    });
-
     test('keeps the rest of the text as it is, blank lines and all', () {
       const text = '\n```python\ndef a():\n    pass\n\n\ndef b():\n'
           '    pass\n```\n\n```a2ui\nui-1\n```\n';

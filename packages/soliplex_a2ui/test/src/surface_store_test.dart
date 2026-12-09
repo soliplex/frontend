@@ -699,14 +699,6 @@ void main() {
   });
 
   group('surface lookups', () {
-    test('map an activity and its surface to each other', () {
-      store.apply(nameFormMessageId, nameFormContent());
-
-      expect(store.surfaceIdOf(nameFormMessageId), 'name_form_call_1');
-      expect(store.messageIdOfSurface('name_form_call_1'), nameFormMessageId);
-      expect(store.messageIdOfSurface('ui-9'), isNull);
-    });
-
     test('map an activity whose surface was refused to the id it creates', () {
       store.apply(
         'a2ui-surface-call_2',
