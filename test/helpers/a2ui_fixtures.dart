@@ -56,13 +56,16 @@ ExecutionTracker bandShowingEach(
 }
 
 /// The whole name form, then a message that fails on a Text with no text.
-Map<String, dynamic> partialNameFormContent() => {
+Map<String, dynamic> partialNameFormContent({
+  String surfaceId = 'name_form_call_1',
+}) =>
+    {
       a2uiOperationsField: [
-        ...operationsOf(nameFormContent())!,
+        ...operationsOf(nameFormContent(surfaceId: surfaceId))!,
         {
           'version': '1.0',
           'updateComponents': {
-            'surfaceId': 'name_form_call_1',
+            'surfaceId': surfaceId,
             'components': [
               {'id': 'extra', 'component': 'Text'},
             ],

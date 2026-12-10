@@ -461,8 +461,10 @@ void main() {
     testWidgets('a whole surface does not answer for a broken sibling', (
       tester,
     ) async {
-      final band =
-          bandShowingEach([nameFormContent(), partialNameFormContent()]);
+      final band = bandShowingEach([
+        nameFormContent(),
+        partialNameFormContent(surfaceId: 'name_form_call_2'),
+      ]);
       addTearDown(band.dispose);
 
       await tester.pumpWidget(scopedTile(TerminalReason.finished, band));
