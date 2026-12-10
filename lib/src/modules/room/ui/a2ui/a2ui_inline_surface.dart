@@ -11,7 +11,7 @@ import 'a2ui_surface_slot.dart';
 /// The fence language [a2uiMarkedReply] marks a placement with. It ends in a
 /// number drawn once per run of the app, so no reply can write it.
 final String a2uiPlacementLanguage =
-    'a2ui-${Random.secure().nextInt(1 << 32).toRadixString(16)}';
+    'a2ui-${Random.secure().nextInt(0xFFFFFFFF).toRadixString(16)}';
 
 /// [text], an agent's reply, as its tile renders it: the fence placing the
 /// `n`th surface [a2uiPlacedSurfaceIds] reads becomes a fence in
