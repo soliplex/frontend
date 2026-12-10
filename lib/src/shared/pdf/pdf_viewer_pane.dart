@@ -485,10 +485,11 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
     StackTrace stackTrace,
   ) {
     // Its Exceptions are pdfrx's: fixed text, plus, on the web, the PDFium
-    // worker's error text, which holds HTTP statuses, byte counts and page
-    // numbers, nothing from the file. Anything else, an Error above all, may hold
-    // text written by whoever threw it, so describeFailure reduces it to
-    // what can't be a secret.
+    // worker's error and its stack: HTTP statuses and reason phrases, byte
+    // counts, page indexes, handles, PDFium error names and the worker
+    // script's URL, nothing from the file. Anything else, an Error above
+    // all, may hold text written by whoever threw it, so describeFailure
+    // reduces it to what can't be a secret.
     final isException = error is Exception;
     _logger.warning(
       message,

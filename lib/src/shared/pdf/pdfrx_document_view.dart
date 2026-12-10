@@ -116,8 +116,9 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
   void _onViewChanged() => _readPosition(settled: false);
 
   /// pdfrx calls this once the view comes to rest, also after an animation
-  /// another move cancelled, whose jump then never lands: so a paging key's
-  /// target ([_pagedTo]) is dropped here rather than when its jump returns.
+  /// another move cancelled. A paging key's target ([_pagedTo]) is dropped
+  /// here, not when its jump returns: a cancelled jump returns after the
+  /// press that cancelled it, and would drop that press's target.
   void _onViewSettled() {
     _pagedTo = null;
     _readPosition(settled: true);
@@ -739,8 +740,9 @@ List<PdfTocEntry> tocEntriesFromOutline(List<PdfOutlineNode> nodes) => [
 ///
 /// All or nothing: throws when a page's tags can't be read, since Contents
 /// with holes could mislead. None for an untagged document. None once
-/// [stop] completes, or if pdfrx closes the document, unless the last page
-/// was already being read.
+/// [stop] completes, unless the last page was already being read. If pdfrx
+/// closes the document, none when the next page hasn't loaded yet;
+/// otherwise it throws.
 @visibleForTesting
 Future<List<PdfLeveledHeading>> taggedHeadings(
   PdfDocument document, {

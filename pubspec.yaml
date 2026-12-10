@@ -68,7 +68,7 @@ dependencies:
   vector_graphics_compiler: ^1.3.0
   xml: ^7.0.1
   # Exact: the release device-tested with the tagged-structure API. 3.6.0
-  # and engine 0.10.6 change page layout and rendering.
+  # changes progressive page layout.
   pdfrx: 3.5.0
   pdfrx_engine: 0.10.5
 
