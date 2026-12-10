@@ -104,7 +104,6 @@ class _Fence extends StatelessWidget {
                   replyId: reply.messageId,
                   surfaceId: surfaceId,
                   moved: placements.movedFromFence(reply.messageId, index),
-                  isStreaming: FenceStreaming.of(context),
                 ),
         );
       }

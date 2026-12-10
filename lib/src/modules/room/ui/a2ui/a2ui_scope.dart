@@ -79,6 +79,13 @@ class A2uiScopeData {
   bool takesInput(BuildContext context) =>
       enabled.value && !A2uiReadOnly.of(context);
 
+  /// Whether a surface placed at [context] can still arrive: the thread is
+  /// running a reply ([enabled] is false) and [context] is in that reply's
+  /// turn, the only turn a run in progress writes to. Read inside a `Watch`,
+  /// it updates when the run ends.
+  bool awaitsSurfaces(BuildContext context) =>
+      !enabled.value && !A2uiReadOnly.of(context);
+
   @override
   bool operator ==(Object other) =>
       other is A2uiScopeData &&

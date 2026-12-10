@@ -41,16 +41,15 @@ String a2uiMarkedReply(
 /// or a note that it [moved] when another placement draws it.
 ///
 /// The fence names the surface by its A2UI id. Until a surface with that id
-/// reaches the store, a reply still streaming shows a placeholder, and a
-/// finished one says the surface is missing and logs it: the agent named one
-/// it never showed.
+/// reaches the store, a reply whose run is in progress shows a placeholder,
+/// and one whose run has ended says the surface is missing and logs it: the
+/// agent named one it never showed.
 class A2uiInlineSurface extends StatelessWidget {
   const A2uiInlineSurface({
     required this.scope,
     required this.replyId,
     required this.surfaceId,
     required this.moved,
-    required this.isStreaming,
     super.key,
   });
 
@@ -61,7 +60,6 @@ class A2uiInlineSurface extends StatelessWidget {
 
   final String surfaceId;
   final bool moved;
-  final bool isStreaming;
 
   @override
   Widget build(BuildContext context) {
@@ -76,7 +74,7 @@ class A2uiInlineSurface extends StatelessWidget {
                 enabled: scope.takesInput(context),
               );
       }
-      if (isStreaming) return const A2uiPendingSurface();
+      if (scope.awaitsSurfaces(context)) return const A2uiPendingSurface();
       scope.store.reportMissingSurface(replyId, surfaceId);
       return const A2uiSurfaceNote('Part of this answer is missing.');
     });

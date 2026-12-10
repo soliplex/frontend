@@ -160,9 +160,10 @@ class A2uiSurfaceStore {
         return '```json\n$json\n```';
       });
 
-  /// Logs that the finished reply [replyId] places the surface whose A2UI id
-  /// is [surfaceId], and no activity created it. Each pair is logged once,
-  /// so a widget rebuilding the note for it can call this on every build.
+  /// Logs that the reply [replyId], whose run has ended, places the surface
+  /// whose A2UI id is [surfaceId], and no activity created it. Each pair is
+  /// logged once, so a widget rebuilding the note for it can call this on
+  /// every build.
   void reportMissingSurface(String replyId, String surfaceId) {
     if (!_reportedMissing.add((replyId, surfaceId))) return;
     _logger.warning(

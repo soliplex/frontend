@@ -952,6 +952,7 @@ void main() {
       tester,
     ) async {
       final sink = captureLogs();
+      enabled.value = false;
       final reply = _replyPlacing('ui-9');
 
       await tester.pumpWidget(
@@ -1446,6 +1447,7 @@ void main() {
         logger: testLogger(),
       );
       addTearDown(band.dispose);
+      enabled.value = false;
       final reply = _replyPlacing(_a2uiId);
       await tester.pumpWidget(
         scoped(
@@ -1489,9 +1491,11 @@ void main() {
       expect(find.textContaining('"not"'), findsOneWidget);
     });
 
-    testWidgets('a fence still waiting when the reply ends says it is missing',
-        (tester) async {
+    testWidgets('a fence waits until its run ends, then says it is missing', (
+      tester,
+    ) async {
       final sink = captureLogs();
+      enabled.value = false;
       final reply = _replyPlacing('ui-9');
       Widget tile({required bool isStreaming}) => scoped(
             TextMessageTile(
@@ -1506,7 +1510,84 @@ void main() {
       await tester.pump();
       expect(find.byType(SoliplexShimmer), findsOneWidget);
 
+      // The reply's text ends while its run goes on.
       await tester.pumpWidget(tile(isStreaming: false));
+      await tester.pump();
+      expect(find.byType(SoliplexShimmer), findsOneWidget);
+      expect(find.text(_missingNote), findsNothing);
+      expect(
+        sink.records.map((record) => record.message),
+        isNot(contains(_missingLog)),
+      );
+
+      enabled.value = true;
+      await tester.pump();
+
+      expect(find.byType(SoliplexShimmer), findsNothing);
+      expect(find.text(_missingNote), findsOneWidget);
+      expect(
+        sink.records.where((record) => record.message == _missingLog),
+        hasLength(1),
+      );
+    });
+
+    testWidgets(
+        'a surface arriving after the reply text ends, in the same run, fills '
+        'the fence in', (tester) async {
+      final sink = captureLogs();
+      enabled.value = false;
+      final activities = Signal<List<ActivityRecord>>(const []);
+      final band = ExecutionTracker(
+        activities: activities,
+        logger: testLogger(),
+      );
+      addTearDown(band.dispose);
+      final reply = _replyPlacing(_a2uiId);
+      await tester.pumpWidget(
+        scoped(
+          TextMessageTile(isStreaming: false, roomId: 'r', message: reply),
+          bands: {'reply': band},
+          messages: [reply],
+        ),
+      );
+      await tester.pump();
+      expect(find.byType(SoliplexShimmer), findsOneWidget);
+      expect(find.text(_missingNote), findsNothing);
+
+      activities.value = [a2uiSurfaceRecord(nameFormContent())];
+      await tester.pump();
+
+      expect(
+        inFence(find.text(_prompt)),
+        findsOneWidget,
+      );
+      expect(find.text(_missingNote), findsNothing);
+      expect(
+        sink.records.map((record) => record.message),
+        isNot(contains(_missingLog)),
+      );
+    });
+
+    testWidgets(
+        "an earlier turn's fence says it is missing while a later run is in "
+        'progress', (tester) async {
+      final sink = captureLogs();
+      enabled.value = false;
+      final reply = _replyPlacing('ui-9');
+      await tester.pumpWidget(
+        scoped(
+          A2uiReadOnly(
+            readOnly: true,
+            child: TextMessageTile(
+              isStreaming: false,
+              roomId: 'r',
+              message: reply,
+            ),
+          ),
+          bands: const {},
+          messages: [reply],
+        ),
+      );
       await tester.pump();
 
       expect(find.byType(SoliplexShimmer), findsNothing);
