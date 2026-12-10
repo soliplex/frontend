@@ -407,7 +407,7 @@ void main() {
       expect(headings, isEmpty);
     });
 
-    test('gives none once stopped', () async {
+    test('gives none, and reads no further page, once stopped', () async {
       final document = _TaggedDocument()
         ..add([
           PdfStructElement('H1', [_text('Report')]),
@@ -416,11 +416,16 @@ void main() {
           PdfStructElement('H2', [_text('Findings')]),
         ]);
       final stop = Completer<void>();
-      document.onRead = stop.complete;
+      var reads = 0;
+      document.onRead = () {
+        reads++;
+        if (!stop.isCompleted) stop.complete();
+      };
 
       final headings = await taggedHeadings(document, stop: stop.future);
 
       expect(headings, isEmpty);
+      expect(reads, 1);
     });
 
     test('stops waiting for a page that will not load once stopped', () async {
