@@ -46,6 +46,9 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
   late final PdfTextSearcher _searcher;
   late final VoidCallback _stopListening;
   final _status = signal(const PdfViewStatus());
+
+  /// Completes as the view goes, ending its walk of the document's tags.
+  final _disposed = Completer<void>();
   PdfPassage? _passage;
   List<PdfTextBlock>? _textBlocks;
   PdfTextBlock? _selectedBlock;
@@ -84,6 +87,7 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
 
   @override
   void dispose() {
+    _disposed.complete();
     _viewer.removeListener(_onViewChanged);
     _stopListening();
     _searcher.dispose();
@@ -112,9 +116,9 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
   void _onViewChanged() => _readPosition(settled: false);
 
   /// pdfrx calls this once the view comes to rest, also after an animation
-  /// another move cancelled, whose jump then never lands, and whose future
-  /// never completes: so a paging key's target ([_pagedTo]) is dropped
-  /// here rather than when its jump returns.
+  /// another move cancelled. A paging key's target ([_pagedTo]) is dropped
+  /// here, not when its jump returns: a cancelled jump returns after the
+  /// press that cancelled it, and would drop that press's target.
   void _onViewSettled() {
     _pagedTo = null;
     _readPosition(settled: true);
@@ -252,6 +256,15 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     // Through useDocument, which keeps the document open while it reads.
     final outline = await _viewer.useDocument((d) => d.loadOutline());
     return tocEntriesFromOutline(outline ?? const []);
+  }
+
+  @override
+  Future<List<PdfTocEntry>> loadTaggedHeadings() async {
+    if (!_viewer.isReady) return const [];
+    final headings = await _viewer.useDocument(
+      (document) => taggedHeadings(document, stop: _disposed.future),
+    );
+    return nestHeadings(headings ?? const []);
   }
 
   @override
@@ -718,6 +731,63 @@ List<PdfTocEntry> tocEntriesFromOutline(List<PdfOutlineNode> nodes) => [
           _ => tocEntriesFromOutline(node.children),
         },
     ];
+
+/// The headings [document]'s pages tag H1–H6, in logical order, page by
+/// page. A heading whose text can't be told for certain is left out. One
+/// whose text is known but whose place on its page isn't is kept, and goes
+/// to its page. PDFium lists only elements that own content on the page, so
+/// a heading none of whose content is there never appears.
+///
+/// All or nothing: throws when a page's tags can't be read, since Contents
+/// with holes could mislead. None for an untagged document. None once
+/// [stop] completes, unless the last page was already being read. If pdfrx
+/// closes the document, none when the next page hasn't loaded yet;
+/// otherwise it throws.
+@visibleForTesting
+Future<List<PdfLeveledHeading>> taggedHeadings(
+  PdfDocument document, {
+  required Future<void> stop,
+}) async {
+  var stopped = false;
+  unawaited(stop.then((_) => stopped = true));
+  final found = <PdfLeveledHeading>[];
+  for (final listed in document.pages) {
+    // pdfrx loads pages only while its view is open, and the document stays
+    // open while this reads it: without [stop], a page left unloaded would
+    // be waited for, and the document held, for good.
+    final page = await listed.waitForLoaded(cancelLoading: stop);
+    if (stopped || page == null) return const [];
+    final tree = await page.loadStructTree();
+    // PDFium's implementation, not its documented contract, gives no tree
+    // only for a document not marked as tagged (`CPDF_StructTree::LoadPage`
+    // checks `/MarkInfo /Marked`), so the first page answers for the rest.
+    if (tree == null) return const [];
+    found.addAll(taggedHeadingsOn(tree));
+  }
+  return found;
+}
+
+/// The headings [tree]'s page tags H1–H6, each titled by its ActualText,
+/// else its text, run onto one line; one with neither is left out.
+@visibleForTesting
+List<PdfLeveledHeading> taggedHeadingsOn(PdfPageStructTree tree) {
+  final found = <PdfLeveledHeading>[];
+  for (final heading in tree.headings) {
+    final title =
+        switch (heading.actualText?.replaceAll(RegExp(r'\s+'), ' ').trim()) {
+      final text? when text.isNotEmpty => text,
+      _ => heading.displayText,
+    };
+    if (title == null || title.isEmpty) continue;
+    found.add((
+      level: heading.headingLevel!,
+      title: title,
+      page: tree.pageNumber,
+      top: heading.firstContentRect?.top,
+    ));
+  }
+  return found;
+}
 
 /// The height on its page [dest] points at, where its command names one.
 double? _destTop(PdfDest dest) {

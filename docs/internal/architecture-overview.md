@@ -376,6 +376,7 @@ Versions from `pubspec.lock`.
 | `flutter_appauth` | 12.1.0 | High | Native OIDC; per-platform redirect config; iOS/macOS error text can include the end-session URL. |
 | `flutter_secure_storage` | 10.3.1 | High | Token storage; keychain entitlements on macOS; app wrapper tested against a mock only. |
 | `flutter_markdown_plus_latex` (+ `flutter_math_fork` 0.7.4) | 1.0.5 | High | Fork chain parsing untrusted content; untested; local replacement syntax depends on its element contract. |
+| `pdfrx` (+ `pdfrx_engine` 0.10.5) | 3.5.0 | Medium | PDF viewer and tagged-PDF Contents. Pinned exactly: minor releases change viewer layout and rendering. Tag reading rests on PDFium's implementation, not its documented contract. |
 | `flutter_markdown_plus` | 1.0.12 | Medium | Community fork of a discontinued package. |
 | `signals_flutter` / `signals_core` | 6.3.1 | Medium-high | Carries all app state; small ecosystem; one direct test file. |
 | `go_router` | 17.5.0 | Medium | Frequent breaking majors; whole shell and guard model depends on it. |
@@ -391,7 +392,7 @@ No `dependency_overrides` or git dependencies are declared.
 
 ## Build, CI and platform seams
 
-- Toolchain: Flutter 3.47.9 pinned in `.fvmrc` (read by CI and the Dockerfile); SDK `^3.6.0`; pub workspace with `resolution: workspace`. App version `0.107.0+93`, managed by `tool/bump_version.dart` and `tool/update_version.dart`.
+- Toolchain: Flutter 3.50.2 pinned in `.fvmrc` (read by CI and the Dockerfile); SDK `^3.6.0`; pub workspace with `resolution: workspace`. App version in `pubspec.yaml`, managed by `tool/bump_version.dart` and `tool/update_version.dart`.
 - `.github/workflows/flutter.yaml` triggers on push to main and PRs to main and `feat/**`, `fix/**`, `refactor/**`, `chore/**` (docs and md ignored).
   - Lint: `dart format --set-exit-if-changed`, `flutter analyze --fatal-infos`, `dart doc --dry-run`, markdownlint-cli2.
   - Test: app tests with a random seed and coverage, then per-package tests. agent, client and logging run `dart test --exclude-tags integration`; client_native and design run `flutter test` (goldens use a Linux baseline).

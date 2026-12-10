@@ -266,7 +266,7 @@ void main() {
           r.level == LogLevel.error);
       expect(record.error, isNull);
       expect(
-          record.attributes['failure'], 'RangeError: millisecondsSinceEpoch');
+          record.attributes['failure'], 'RangeError: microsecondsSinceEpoch');
       expect(record.stackTrace, isNotNull);
     });
 

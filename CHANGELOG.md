@@ -26,6 +26,10 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   `A2uiSurfaceStore` finds the activity that created a surface id
   (`messageIdOfSurface`), the surface id an activity creates
   (`surfaceIdOf`), and a reply as a reader copies it (`copyableText`).
+- **Contents** for a tagged PDF without a readable outline, from the headings its
+  structure tags mark (H1 to H6), nested by their level. Tried after the
+  outline and before headings detected in the indexed text, so it also
+  serves a PDF that isn't indexed.
 
 ### Changed
 
@@ -35,6 +39,25 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   shows "Part of this answer could not be shown.", and a warning names both
   activities. Two
   activities could share a surface id before.
+- **Breaking:** **Library consumers:** the `pubspec.yaml` Flutter floor
+  rises to 3.50.0 (Dart 3.14), which pdfrx needs from 3.0.1 on; the app
+  moves to pdfrx 3.5.0 for its tagged-structure API. `pdfrx` 3.5.0 and
+  `pdfrx_engine` 0.10.5 are pinned exactly; an app that pins either
+  package itself must follow. Flutter 3.50 deprecates
+  `package:flutter/material.dart`; the analyzer's `deprecated_member_use`
+  is off until #789 moves to `material_ui`.
+- CI builds and tests with Flutter 3.50.2. The Android build uses Gradle
+  9.5.0, the Android Gradle Plugin 9.3.1 and Kotlin 2.4.20, as Flutter 3.50
+  requires.
+
+### Fixed
+
+- The PDF viewer reads an encrypted PDF's copy permission from its copy
+  bit, not its print bit (pdfrx #908), on iOS, macOS, Android, Windows and
+  Linux. A PDF that allows printing but forbids copying is no longer
+  selectable, copyable or askable about; one that forbids printing but
+  allows copying now is. On the web pdfrx still drops an encrypted PDF's
+  permissions, so every one stays selectable.
 
 ## [0.122.0+113] - 2026-12-07
 

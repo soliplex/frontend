@@ -2475,6 +2475,116 @@ void main() {
       expect(find.text('Headings detected automatically'), findsNothing);
     });
 
+    testWidgets('prefers tagged headings to inferring headings',
+        (tester) async {
+      var loads = 0;
+      views.document.tagged = const [
+        PdfTocEntry(
+          title: 'Report',
+          page: 1,
+          top: 760,
+          children: [PdfTocEntry(title: 'Findings', page: 2, top: 700)],
+        ),
+      ];
+      await pump(
+        tester,
+        bytesSource(),
+        loadIndexedText: () async {
+          loads++;
+          return [heading('1 Scope'), heading('2 Method')];
+        },
+      );
+      await tester.pump();
+      views.ready();
+      await tester.pump();
+      await tester.pump();
+
+      expect(loads, 0);
+      await tester.tap(find.byTooltip('Contents'));
+      await tester.pump();
+      expect(find.text('Findings'), findsOneWidget);
+      expect(find.text('Headings detected automatically'), findsNothing);
+    });
+
+    testWidgets('offers tagged headings when the outline cannot be read',
+        (tester) async {
+      views.document.outlineError = StateError('unreadable outline');
+      views.document.tagged = const [
+        PdfTocEntry(title: 'Findings', page: 2, top: 700),
+      ];
+      await pump(tester, bytesSource());
+      await tester.pump();
+      views.ready();
+      await tester.pump();
+
+      await tester.tap(find.byTooltip('Contents'));
+      await tester.pump();
+      expect(find.text('Findings'), findsOneWidget);
+    });
+
+    testWidgets('prefers the outline to tagged headings', (tester) async {
+      views.document.tagged = const [
+        PdfTocEntry(title: 'Findings', page: 2, top: 700),
+      ];
+      await open(tester);
+
+      await tester.tap(find.byTooltip('Contents'));
+      await tester.pump();
+      expect(find.text('1 Introduction'), findsOneWidget);
+      expect(find.text('Findings'), findsNothing);
+    });
+
+    testWidgets('drops tagged headings read for a document since replaced',
+        (tester) async {
+      final pending = Completer<List<PdfTocEntry>>();
+      views.document.taggedLater = pending.future;
+      await pump(tester, bytesSource());
+      await tester.pump();
+      views.ready();
+      await tester.pump();
+
+      views.document = FakePdfDocument();
+      await pump(tester, bytesSource(key: 'thread-upload:r/t/other.pdf'));
+      await tester.pump();
+      views.ready();
+      await tester.pump();
+      pending.complete(const [PdfTocEntry(title: 'Findings', page: 2)]);
+      await tester.pump();
+
+      expect(find.byTooltip('Contents'), findsNothing);
+    });
+
+    testWidgets(
+        'an Error reading the tags is logged by type, and headings are '
+        'inferred', (tester) async {
+      final sink = MemorySink();
+      LogManager.instance.addSink(sink);
+      addTearDown(LogManager.instance.reset);
+      views.document.taggedError = StateError('text its thrower wrote');
+      await pump(
+        tester,
+        bytesSource(),
+        loadIndexedText: () async => [heading('1 Scope'), heading('2 Method')],
+      );
+      await tester.pump();
+      views.ready();
+      await tester.pump();
+      await tester.pump();
+
+      final record = sink.records
+          .where((r) => r.message == 'Reading the PDF structure tags failed')
+          .single;
+      expect(record.error, isNull);
+      expect(record.stackTrace, isNotNull);
+      expect(record.attributes, {
+        'source': 'thread-upload:r/t/report.pdf',
+        'failure': 'StateError',
+      });
+      await tester.tap(find.byTooltip('Contents'));
+      await tester.pump();
+      expect(find.text('Headings detected automatically'), findsOneWidget);
+    });
+
     testWidgets('offers no Contents when the indexed text has no headings',
         (tester) async {
       await pump(

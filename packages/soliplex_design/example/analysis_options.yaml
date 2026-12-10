@@ -1,4 +1,8 @@
 analyzer:
+  errors:
+    # Flutter 3.50 deprecates package:flutter/material.dart for material_ui.
+    # Silenced until #789 migrates; it hides other deprecations meanwhile.
+    deprecated_member_use: ignore
   exclude:
     - build/**
 include: package:very_good_analysis/analysis_options.yaml

@@ -435,35 +435,37 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
     unawaited(_loadContents(document));
   }
 
-  /// Reads the document's table of contents: its outline, or, for an
-  /// indexed document whose outline is empty or can't be read, the headings
-  /// its indexed text shows.
+  /// Reads the document's table of contents: its outline; else the
+  /// headings it tags; else, for an indexed document, the headings its
+  /// indexed text shows. An outline or tags that can't be read count as
+  /// none.
   Future<void> _loadContents(PdfDocumentController document) async {
     var entries = const <PdfTocEntry>[];
     try {
       entries = await document.loadOutline();
     } on Object catch (error, stackTrace) {
-      // Its Exceptions are PDFium's, through pdfrx, which name a stage and
-      // an error code, nothing from the file. Anything else, an Error above
-      // all, may hold text written by whoever threw it: describeFailure
-      // keeps only its type — a TypeError whole, since the runtime builds it
-      // from type names.
-      final isException = error is Exception;
-      _logger.warning(
-        'Reading the PDF outline failed',
-        error: isException ? error : null,
-        stackTrace: stackTrace,
-        attributes: {
-          'source': widget.source.cacheKey,
-          if (!isException) 'failure': describeFailure(error),
-        },
-      );
+      _logContentsFailure('Reading the PDF outline failed', error, stackTrace);
     }
     if (!mounted || !identical(_document, document)) return;
     if (entries.isNotEmpty) {
       setState(
         () => _toc = PdfToc(source: PdfTocSource.outline, entries: entries),
       );
+      return;
+    }
+    var tagged = const <PdfTocEntry>[];
+    try {
+      tagged = await document.loadTaggedHeadings();
+    } on Object catch (error, stackTrace) {
+      _logContentsFailure(
+        'Reading the PDF structure tags failed',
+        error,
+        stackTrace,
+      );
+    }
+    if (!mounted || !identical(_document, document)) return;
+    if (tagged.isNotEmpty) {
+      setState(() => _toc = PdfToc(source: PdfTocSource.tags, entries: tagged));
       return;
     }
     if (widget.loadIndexedText == null || _blocksFailed) return;
@@ -474,6 +476,29 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
     if (inferred.isEmpty) return;
     setState(
       () => _toc = PdfToc(source: PdfTocSource.inferred, entries: inferred),
+    );
+  }
+
+  void _logContentsFailure(
+    String message,
+    Object error,
+    StackTrace stackTrace,
+  ) {
+    // Its Exceptions are pdfrx's: fixed text, plus, on the web, the PDFium
+    // worker's error and its stack: HTTP statuses and reason phrases, byte
+    // counts, page indexes, handles, PDFium error names and the worker
+    // script's URL, nothing from the file. Anything else, an Error above
+    // all, may hold text written by whoever threw it, so describeFailure
+    // reduces it to what can't be a secret.
+    final isException = error is Exception;
+    _logger.warning(
+      message,
+      error: isException ? error : null,
+      stackTrace: stackTrace,
+      attributes: {
+        'source': widget.source.cacheKey,
+        if (!isException) 'failure': describeFailure(error),
+      },
     );
   }
 

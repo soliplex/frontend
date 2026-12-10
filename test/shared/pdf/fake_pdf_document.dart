@@ -89,6 +89,21 @@ class FakePdfDocument implements PdfDocumentController {
     return outline;
   }
 
+  /// What [loadTaggedHeadings] gives.
+  List<PdfTocEntry> tagged = const [];
+
+  /// Thrown by [loadTaggedHeadings] in place of [tagged], when set.
+  Object? taggedError;
+
+  /// Waited for by [loadTaggedHeadings] in place of [tagged], when set.
+  Future<List<PdfTocEntry>>? taggedLater;
+
+  @override
+  Future<List<PdfTocEntry>> loadTaggedHeadings() async {
+    if (taggedError case final error?) throw error;
+    return taggedLater ?? tagged;
+  }
+
   @override
   Future<void> goToEntry(PdfTocEntry entry) async => entries.add(entry);
 
@@ -112,7 +127,9 @@ class FakePdfDocumentViews {
 
   final bool readyOnBuild;
   final requests = <PdfDocumentViewRequest>[];
-  final document = FakePdfDocument();
+
+  /// What each view opens; a test replaces it to open another document.
+  FakePdfDocument document = FakePdfDocument();
 
   PdfDocumentViewRequest get last => requests.last;
 
