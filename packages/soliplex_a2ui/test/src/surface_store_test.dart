@@ -801,10 +801,41 @@ void main() {
       everyElement(LogLevel.warning),
     );
     expect(records.map((record) => record.attributes), [
-      {'replyId': 'reply-1', 'surfaceId': 'ui-9'},
-      {'replyId': 'reply-1', 'surfaceId': 'ui-8'},
-      {'replyId': 'reply-2', 'surfaceId': 'ui-9'},
+      {
+        'replyId': 'reply-1',
+        'surfaceId': 'ui-9',
+        'activitiesWithoutSurface': <String>[],
+      },
+      {
+        'replyId': 'reply-1',
+        'surfaceId': 'ui-8',
+        'activitiesWithoutSurface': <String>[],
+      },
+      {
+        'replyId': 'reply-2',
+        'surfaceId': 'ui-9',
+        'activitiesWithoutSurface': <String>[],
+      },
     ]);
+  });
+
+  test(
+      'name the activities holding no surface when a reply places a missing '
+      'one', () {
+    store
+      ..apply('a2ui-surface-call_1', contentOf(nameFormOperations()))
+      ..apply('a2ui-surface-call_2', {a2uiOperationsField: 'not a list'})
+      ..reportMissingSurface('reply-1', 'ui-9');
+
+    expect(warnings(), [
+      'A2UI surface activity has no a2ui_operations list',
+      'A2UI reply places a surface no activity created',
+    ]);
+    expect(
+      recordOf('A2UI reply places a surface no activity created')
+          .attributes['activitiesWithoutSurface'],
+      ['a2ui-surface-call_2'],
+    );
   });
 
   group('copyableText', () {

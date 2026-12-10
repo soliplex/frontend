@@ -161,14 +161,24 @@ class A2uiSurfaceStore {
       });
 
   /// Logs that the reply [replyId], whose run has ended, places the surface
-  /// whose A2UI id is [surfaceId], and no activity created it. Each pair is
+  /// whose A2UI id is [surfaceId], and no activity created it. The record
+  /// names each activity that arrived holding no surface, whose own warning
+  /// says why, as one of them may be the one the reply meant. Each pair is
   /// logged once, so a widget rebuilding the note for it can call this on
   /// every build.
   void reportMissingSurface(String replyId, String surfaceId) {
     if (!_reportedMissing.add((replyId, surfaceId))) return;
+    final surfaceIds = _surfaceIds.peek();
     _logger.warning(
       'A2UI reply places a surface no activity created',
-      attributes: {'replyId': replyId, 'surfaceId': surfaceId},
+      attributes: {
+        'replyId': replyId,
+        'surfaceId': surfaceId,
+        'activitiesWithoutSurface': [
+          for (final messageId in _applied.keys)
+            if (!surfaceIds.containsKey(messageId)) messageId,
+        ],
+      },
     );
   }
 

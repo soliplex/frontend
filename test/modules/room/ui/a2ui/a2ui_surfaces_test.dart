@@ -962,7 +962,11 @@ void main() {
       final records =
           sink.records.where((record) => record.message == _missingLog);
       expect(records.map((record) => record.attributes), [
-        {'replyId': 'reply', 'surfaceId': 'ui-9'},
+        {
+          'replyId': 'reply',
+          'surfaceId': 'ui-9',
+          'activitiesWithoutSurface': <String>[],
+        },
       ]);
     });
 
