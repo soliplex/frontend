@@ -166,6 +166,21 @@ void main() {
       );
     });
 
+    test('indents each line of a mark as its fence is, to stay in a list', () {
+      const text = '1. Pick:\n\n   ```a2ui\n   ui-1\n   ```\n2. Next\n\n'
+          '- Fill in:\n\n  ```a2ui\n  ui-';
+
+      expect(
+        markA2uiPlacements(
+          text,
+          placed: (index) => '```m\n$index\n```',
+          open: '```m\n```',
+        ),
+        '1. Pick:\n\n   ```m\n   0\n   ```\n2. Next\n\n'
+        '- Fill in:\n\n  ```m\n  ```',
+      );
+    });
+
     test('leaves a fence of another language open at the end', () {
       const text = 'A\n\n```dart\nvoid';
 

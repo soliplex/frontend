@@ -43,17 +43,18 @@ const String a2uiFenceLanguage = 'a2ui';
 
 /// A line that opens or closes a fenced block: up to three spaces of
 /// indent, a run of three or more backticks or tildes, and the rest.
-final RegExp _fenceLine = RegExp(r'^ {0,3}(`{3,}|~{3,})(.*)$');
+final RegExp _fenceLine = RegExp(r'^( {0,3})(`{3,}|~{3,})(.*)$');
 
 /// A surface id: one word, with no backtick or tilde to end a fence.
 final RegExp _surfaceId = RegExp(r'^[^\s`~]+$');
 
-/// A fence in a text that places a surface: where it starts and ends, and the
-/// id of the surface.
-typedef _Placement = ({int start, int end, String surfaceId});
+/// A fence in a text that places a surface: where it starts and ends, the
+/// indent of its opening line, and the id of the surface.
+typedef _Placement = ({int start, int end, String indent, String surfaceId});
 
 /// The fences in [markdown] that place a surface, in its order, and where an
-/// `a2ui` fence still open at its end starts, if one is.
+/// `a2ui` fence still open at its end starts and how far it is indented, if
+/// one is.
 ///
 /// Fenced blocks are read as CommonMark reads them outside a list or a
 /// quote: a block runs to the first line that closes it with a run of its
@@ -61,9 +62,17 @@ typedef _Placement = ({int start, int end, String surfaceId});
 /// `a2ui` fence quoted inside a longer block places nothing. A fence places
 /// a surface when it is closed, its info string is `a2ui` in any case, and
 /// its only line is the surface id.
-({List<_Placement> placements, int? openStart}) _scan(String markdown) {
+({List<_Placement> placements, ({int start, String indent})? open}) _scan(
+  String markdown,
+) {
   final placements = <_Placement>[];
-  ({int start, String run, String info, List<String> lines})? open;
+  ({
+    int start,
+    String indent,
+    String run,
+    String info,
+    List<String> lines
+  })? open;
   var offset = 0;
   for (final rawLine in markdown.split('\n')) {
     final start = offset;
@@ -74,19 +83,30 @@ typedef _Placement = ({int start, int end, String surfaceId});
     final fence = _fenceLine.firstMatch(line);
     if (open == null) {
       if (fence == null) continue;
-      final run = fence[1]!;
-      final info = fence[2]!;
+      final run = fence[2]!;
+      final info = fence[3]!;
       // A backtick run followed by a backtick is inline code, not a fence.
       if (run.startsWith('`') && info.contains('`')) continue;
-      open = (start: start, run: run, info: info.trim(), lines: []);
+      open = (
+        start: start,
+        indent: fence[1]!,
+        run: run,
+        info: info.trim(),
+        lines: [],
+      );
     } else if (fence != null &&
-        fence[1]![0] == open.run[0] &&
-        fence[1]!.length >= open.run.length &&
-        fence[2]!.trim().isEmpty) {
+        fence[2]![0] == open.run[0] &&
+        fence[2]!.length >= open.run.length &&
+        fence[3]!.trim().isEmpty) {
       final id = open.lines.length == 1 ? open.lines.single.trim() : '';
       if (_isA2uiInfo(open.info) && _surfaceId.hasMatch(id)) {
         placements.add(
-          (start: open.start, end: start + line.length, surfaceId: id),
+          (
+            start: open.start,
+            end: start + line.length,
+            indent: open.indent,
+            surfaceId: id,
+          ),
         );
       }
       open = null;
@@ -96,9 +116,16 @@ typedef _Placement = ({int start, int end, String surfaceId});
   }
   return (
     placements: placements,
-    openStart: open != null && _isA2uiInfo(open.info) ? open.start : null,
+    open: open != null && _isA2uiInfo(open.info)
+        ? (start: open.start, indent: open.indent)
+        : null,
   );
 }
+
+/// [text] with [indent] before each of its lines, so it stays in the list
+/// item a fence indented by [indent] belongs to.
+String _indented(String text, String indent) =>
+    '$indent${text.replaceAll('\n', '\n$indent')}';
 
 bool _isA2uiInfo(String info) => info.toLowerCase() == a2uiFenceLanguage;
 
@@ -109,8 +136,8 @@ List<String> a2uiPlacedSurfaceIds(String markdown) => [
     ];
 
 /// [markdown] with each fence that places a surface replaced by what
-/// [replace] gives for the surface's id. A fence it gives null for stays as
-/// it is written.
+/// [replace] gives for the surface's id, indented as the fence is. A fence
+/// it gives null for stays as it is written.
 String replaceA2uiFences(
   String markdown,
   String? Function(String surfaceId) replace,
@@ -125,20 +152,21 @@ String replaceA2uiFences(
 /// [a2uiPlacedSurfaceIds] replaced by what [placed] gives for `n`, so a
 /// renderer can tell each placement from every other fence. When [open] is
 /// given, an `a2ui` fence still open at the end, as one streaming in is,
-/// runs to the end of the text and is replaced by [open].
+/// runs to the end of the text and is replaced by [open]. Each replacement
+/// is indented as its fence is.
 String markA2uiPlacements(
   String markdown, {
   required String Function(int index) placed,
   String? open,
 }) {
-  final (:placements, :openStart) = _scan(markdown);
-  final cut = open == null ? null : openStart;
+  final scan = _scan(markdown);
+  final cut = open == null ? null : scan.open;
   final marked = _rewrite(
-    markdown.substring(0, cut),
-    placements,
+    markdown.substring(0, cut?.start),
+    scan.placements,
     (index, _) => placed(index),
   );
-  return cut == null ? marked : '$marked$open';
+  return cut == null ? marked : '$marked${_indented(open!, cut.indent)}';
 }
 
 String _rewrite(
@@ -153,7 +181,7 @@ String _rewrite(
     if (replacement == null) continue;
     text
       ..write(markdown.substring(copied, placement.start))
-      ..write(replacement);
+      ..write(_indented(replacement, placement.indent));
     copied = placement.end;
   }
   return (text..write(markdown.substring(copied))).toString();
