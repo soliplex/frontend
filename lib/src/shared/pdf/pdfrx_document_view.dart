@@ -759,13 +759,14 @@ Future<List<PdfLeveledHeading>> taggedHeadings(
   return found;
 }
 
-/// The headings [tree]'s page tags H1–H6, each titled by its ActualText, else
-/// its text; one with neither is left out.
+/// The headings [tree]'s page tags H1–H6, each titled by its ActualText,
+/// else its text, run onto one line; one with neither is left out.
 @visibleForTesting
 List<PdfLeveledHeading> taggedHeadingsOn(PdfPageStructTree tree) {
   final found = <PdfLeveledHeading>[];
   for (final heading in tree.headings) {
-    final title = switch (heading.actualText?.trim()) {
+    final title =
+        switch (heading.actualText?.replaceAll(RegExp(r'\s+'), ' ').trim()) {
       final text? when text.isNotEmpty => text,
       _ => heading.displayText,
     };

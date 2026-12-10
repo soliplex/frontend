@@ -476,6 +476,20 @@ void main() {
       expect(headings.map((h) => h.title), ['Summary', 'Scope']);
     });
 
+    test("runs a heading's ActualText onto one line", () {
+      final headings = taggedHeadingsOn(
+        PdfPageStructTree(1, [
+          PdfStructElement(
+            'H1',
+            [_text('Chapter 1')],
+            actualText: 'Chapter 1\n\tIntroduction',
+          ),
+        ]),
+      );
+
+      expect(headings.single.title, 'Chapter 1 Introduction');
+    });
+
     test('leaves out a heading whose text is empty or unknown', () {
       final headings = taggedHeadingsOn(
         PdfPageStructTree(1, [
