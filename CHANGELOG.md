@@ -78,13 +78,13 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 
 ### Changed
 
-- Flutter 3.50 is required (`flutter: ">=3.50.0"`, Dart 3.14), for pdfrx's
-  tagged-structure API. Until pdfrx releases it, `pdfrx` comes from a commit
-  in the soliplex fork (`soliplex/pdfrx`, tag `soliplex-911-1`), which also
-  supplies `pdfrx_engine`; an app that pins either package itself must
-  follow. Flutter 3.50 deprecates `package:flutter/material.dart`; the
-  analyzer's `deprecated_member_use` is off until #789 moves to
-  `material_ui`.
+- **Breaking:** **Library consumers:** the `pubspec.yaml` Flutter floor
+  rises to 3.50.0 (Dart 3.14), which pdfrx needs from 3.0.1 on; the app
+  moves to pdfrx 3.5.0 for its tagged-structure API. `pdfrx` 3.5.0 and
+  `pdfrx_engine` 0.10.5 are pinned exactly; an app that pins either
+  package itself must follow. Flutter 3.50 deprecates
+  `package:flutter/material.dart`; the analyzer's `deprecated_member_use`
+  is off until #789 moves to `material_ui`.
 
 ### Fixed
 

@@ -7,7 +7,7 @@ version: 0.122.0+113
 
 environment:
   sdk: ^3.6.0
-  # pdfrx's tagged-structure API, below, needs Dart 3.14 (Flutter 3.50).
+  # pdfrx, below, needs Dart 3.14 (Flutter 3.50) from 3.0.1 on.
   flutter: ">=3.50.0"
 
 workspace:
@@ -67,16 +67,10 @@ dependencies:
   # failing the whole picture.
   vector_graphics_compiler: ^1.3.0
   xml: ^7.0.1
-  # 3.0.1 and later need Flutter 3.50; the solver settles on 3.0.0 until the
-  # pin moves.
-  # pdfrx's tagged-structure API (espresso3389/pdfrx#911), unreleased: a
-  # commit of it in the soliplex fork, which also takes pdfrx_engine from
-  # there. Back to a pub.dev version once it is released.
-  pdfrx:
-    git:
-      url: https://github.com/soliplex/pdfrx.git
-      ref: soliplex-911-1
-      path: packages/pdfrx
+  # Exact: the release device-tested with the tagged-structure API. 3.6.0
+  # and engine 0.10.6 change page layout and rendering.
+  pdfrx: 3.5.0
+  pdfrx_engine: 0.10.5
 
 dev_dependencies:
   flutter_test:

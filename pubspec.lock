@@ -921,21 +921,19 @@ packages:
   pdfrx:
     dependency: "direct main"
     description:
-      path: "packages/pdfrx"
-      ref: soliplex-911-1
-      resolved-ref: d832b55c6d4f14e80f8880c4b3618e318173db70
-      url: "https://github.com/soliplex/pdfrx.git"
-    source: git
-    version: "3.4.2"
+      name: pdfrx
+      sha256: "41ecd6d8a8d165bc2ca08ce0ea25191d11db91178f384b28d70ed0dbbb7a8dec"
+      url: "https://pub.dev"
+    source: hosted
+    version: "3.5.0"
   pdfrx_engine:
-    dependency: transitive
+    dependency: "direct main"
     description:
-      path: "packages/pdfrx_engine"
-      ref: pr911-36e9a158
-      resolved-ref: "36e9a1586e17ba79bb8e3d91a8926f1ad75dda47"
-      url: "https://github.com/soliplex/pdfrx.git"
-    source: git
-    version: "0.10.4"
+      name: pdfrx_engine
+      sha256: "990a40ad1df89a565d06a9d5f1dd6e5559edcccb1145283182ff8e76fe9f8c2f"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.10.5"
   petitparser:
     dependency: transitive
     description:
