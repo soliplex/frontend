@@ -820,8 +820,8 @@ void main() {
   });
 
   test(
-      'name the activities holding no surface when a reply places a missing '
-      'one', () {
+      'name the activities holding no surface id when a reply places a '
+      'missing one', () {
     store
       ..apply('a2ui-surface-call_1', contentOf(nameFormOperations()))
       ..apply('a2ui-surface-call_2', {a2uiOperationsField: 'not a list'})
