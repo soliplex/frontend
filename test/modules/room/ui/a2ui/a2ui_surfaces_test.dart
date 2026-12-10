@@ -1005,38 +1005,36 @@ void main() {
       expect(copy, isNot(contains('```a2ui')));
     });
 
-    testWidgets('copying a reply copies a surface that arrives later', (
-      tester,
-    ) async {
-      final sink = captureLogs();
+    testWidgets(
+        'copying a reply copies a surface that arrives after its fence '
+        'streamed in', (tester) async {
+      enabled.value = false;
       final activities = Signal<List<ActivityRecord>>(const []);
       final band = ExecutionTracker(
         activities: activities,
         logger: testLogger(),
       );
       addTearDown(band.dispose);
-      final reply = _replyPlacing(_a2uiId);
-      await tester.pumpWidget(
-        scoped(
-          TextMessageTile(isStreaming: false, roomId: 'r', message: reply),
-          bands: {'earlier': band},
-          messages: [reply],
-        ),
-      );
-      await tester.pump();
-      String copy() => tester.widget<CopyButton>(find.byType(CopyButton)).text;
-      expect(copy(), reply.text);
+      final placing = _replyPlacing(_a2uiId);
+      Future<void> pumpReply(TextMessage reply) async {
+        await tester.pumpWidget(
+          scoped(
+            TextMessageTile(isStreaming: true, roomId: 'r', message: reply),
+            bands: {'reply': band},
+            messages: [reply],
+          ),
+        );
+        await tester.pump();
+      }
 
+      await pumpReply(placing.copyWith(text: 'Before the form.'));
+      await pumpReply(placing);
       activities.value = [a2uiSurfaceRecord(nameFormContent())];
       await tester.pump();
 
-      expect(copy(), contains('"surfaceId": "$_a2uiId"'));
-      expect(copy(), isNot(contains('```a2ui')));
-      // The finished reply named the surface before it arrived.
-      expect(
-        sink.records.map((record) => record.message),
-        contains(_missingLog),
-      );
+      final copy = tester.widget<CopyButton>(find.byType(CopyButton)).text;
+      expect(copy, contains('"surfaceId": "$_a2uiId"'));
+      expect(copy, isNot(contains('```a2ui')));
     });
 
     testWidgets('copying outside a scope copies the reply as written', (

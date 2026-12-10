@@ -751,6 +751,12 @@ class _ReplyCopyButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final store = A2uiScope.maybeOf(context)?.store;
     if (store == null) return CopyButton(text: text);
-    return Watch((context) => CopyButton(text: store.copyableText(text)));
+    // Keyed so each text gets a tracked subscription: `Watch` re-runs a
+    // changed builder without tracking what it reads, and a reply's first
+    // text may hold no fence to read the store through.
+    return Watch(
+      key: ValueKey(text),
+      (context) => CopyButton(text: store.copyableText(text)),
+    );
   }
 }
