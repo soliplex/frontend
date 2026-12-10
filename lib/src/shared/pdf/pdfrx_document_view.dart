@@ -47,7 +47,7 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
   late final VoidCallback _stopListening;
   final _status = signal(const PdfViewStatus());
 
-  /// Completes as the view goes, ending reads of its document.
+  /// Completes as the view goes, ending its walk of the document's tags.
   final _disposed = Completer<void>();
   PdfPassage? _passage;
   List<PdfTextBlock>? _textBlocks;
@@ -116,9 +116,8 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
   void _onViewChanged() => _readPosition(settled: false);
 
   /// pdfrx calls this once the view comes to rest, also after an animation
-  /// another move cancelled, whose jump then never lands, and whose future
-  /// never completes: so a paging key's target ([_pagedTo]) is dropped
-  /// here rather than when its jump returns.
+  /// another move cancelled, whose jump then never lands: so a paging key's
+  /// target ([_pagedTo]) is dropped here rather than when its jump returns.
   void _onViewSettled() {
     _pagedTo = null;
     _readPosition(settled: true);
@@ -732,10 +731,16 @@ List<PdfTocEntry> tocEntriesFromOutline(List<PdfOutlineNode> nodes) => [
         },
     ];
 
-/// The headings [document]'s pages tag H1–H6, in reading order; a heading
-/// whose text can't be told for certain is left out, and one whose place on
-/// its page can't be is kept, to go to its page. None once [stop]
-/// completes.
+/// The headings [document]'s pages tag H1–H6, in logical order, page by
+/// page. A heading whose text can't be told for certain is left out. One
+/// whose text is known but whose place on its page isn't is kept, and goes
+/// to its page. PDFium lists only elements that own content on the page, so
+/// a heading none of whose content is there never appears.
+///
+/// All or nothing: throws when a page's tags can't be read, since Contents
+/// with holes could mislead. None for an untagged document. None once
+/// [stop] completes, or if pdfrx closes the document, unless the last page
+/// was already being read.
 @visibleForTesting
 Future<List<PdfLeveledHeading>> taggedHeadings(
   PdfDocument document, {
@@ -751,8 +756,9 @@ Future<List<PdfLeveledHeading>> taggedHeadings(
     final page = await listed.waitForLoaded(cancelLoading: stop);
     if (stopped || page == null) return const [];
     final tree = await page.loadStructTree();
-    // PDFium gives no tree only for a document not marked as tagged, so
-    // its first page answers for the rest.
+    // PDFium's implementation, not its documented contract, gives no tree
+    // only for a document not marked as tagged (`CPDF_StructTree::LoadPage`
+    // checks `/MarkInfo /Marked`), so the first page answers for the rest.
     if (tree == null) return const [];
     found.addAll(taggedHeadingsOn(tree));
   }
