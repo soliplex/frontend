@@ -26,7 +26,8 @@ import 'package:soliplex_frontend/src/modules/room/ui/text_message_tile.dart';
 import '../../../../helpers/a2ui_fixtures.dart';
 import '../../../../helpers/test_logger.dart';
 
-const _incompleteNote = 'This could not be shown in full, so it takes no input';
+const _incompleteNote =
+    'This could not be shown in full, so it takes no input.';
 
 /// The A2UI id [nameFormContent]'s surface has, which a reply's fence names.
 const _a2uiId = 'name_form_call_1';
@@ -56,9 +57,9 @@ TextMessage _plainReply(String id, {required String runId}) =>
       runId: runId,
     );
 
-const _movedNote = 'Shown in another part of this answer.';
+const _movedNote = 'Shown elsewhere in this conversation.';
 
-const _unbuiltNote = 'Part of this answer could not be shown';
+const _unbuiltNote = 'Part of this answer could not be shown.';
 
 const _missingNote = 'Part of this answer is missing.';
 
@@ -78,7 +79,7 @@ Map<String, dynamic> _unbuildableContent() => {
       ],
     };
 
-const _unsentNote = 'This button could not send its action';
+const _unsentNote = 'This button could not send its action.';
 
 /// The name form, its Submit sending an action with no name.
 Map<String, dynamic> _unnamedActionContent() => {

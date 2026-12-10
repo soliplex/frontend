@@ -126,13 +126,14 @@ class _A2uiSurfaceNotes extends StatelessWidget {
   Widget build(BuildContext context) => Watch((context) {
         if (store.isIncomplete(messageId).value) {
           return store.surface(messageId).value == null
-              ? const A2uiSurfaceNote('Part of this answer could not be shown')
+              ? const A2uiSurfaceNote('Part of this answer could not be shown.')
               : const A2uiSurfaceNote(
-                  'This could not be shown in full, so it takes no input',
+                  'This could not be shown in full, so it takes no input.',
                 );
         }
         if (store.isActionUnsent(messageId).value) {
-          return const A2uiSurfaceNote('This button could not send its action');
+          return const A2uiSurfaceNote(
+              'This button could not send its action.');
         }
         return const SizedBox.shrink();
       });
@@ -149,7 +150,7 @@ class A2uiMovedNote extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(top: SoliplexSpacing.s1),
       child: Text(
-        'Shown in another part of this answer.',
+        'Shown elsewhere in this conversation.',
         style: theme.textTheme.bodySmall
             ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
       ),
