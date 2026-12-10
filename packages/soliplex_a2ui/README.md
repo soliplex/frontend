@@ -96,12 +96,15 @@ Pick the ones that apply.
 
 - `a2uiPlacedSurfaceIds(text)` lists the ids a reply places. A fence still
   streaming in places nothing yet, and nor does any other fence: one whose
-  info string says more than `a2ui`, one holding more than the id, or one
-  quoted inside a longer fenced block or in a quote. Those stay code.
+  info string says more than `a2ui`, one holding more than the id, one
+  quoted inside a longer fenced block or in a quote, or one indented four
+  spaces or more, as under a nested list item or a list item numbered 10 or
+  higher. Those stay code.
 - `markA2uiPlacements(text, placed:, open:)` rewrites each fence that places
   a surface into what `placed` gives for its index in that list, and an
   `a2ui` fence still open at the end into `open`, so a renderer tells each
-  placement apart from every other fence.
+  placement apart from every other fence. Each line of a replacement takes
+  the indent of its fence, so a placement in a list item stays in it.
 - `store.messageIdOfSurface(id)` finds the activity that created a surface,
   and `store.surfaceIdOf(messageId)` goes the other way. Read in a `Watch`,
   both update when a surface arrives, so a fence drawn first fills in.
@@ -115,8 +118,9 @@ reply places it, or under the reply of the run that showed it when no reply
 does.
 Every other fence placing it says the surface is shown elsewhere, and so
 does the slot of the run that showed it when a later run's reply draws it. A
-reply placing an id before a later run creates it breaks the contract above,
-and the surface is then drawn in both places.
+reply placing an id before a later run creates it breaks the contract above:
+when no reply of the creating run or a later one places it too, the surface
+is drawn in both places.
 
 ## Rendering
 

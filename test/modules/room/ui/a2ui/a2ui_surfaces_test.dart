@@ -1119,8 +1119,8 @@ void main() {
 
   group('placement across runs', () {
     test(
-        'tell what is below to rebuild only when the tiles place '
-        'differently', () {
+        'tell what is below to rebuild when the tiles place another surface, '
+        'and not when they place the same', () {
       final band = bandShowing(nameFormContent());
       addTearDown(band.dispose);
       A2uiPlacedSurfaces placements(String surfaceId) => A2uiPlacedSurfaces(

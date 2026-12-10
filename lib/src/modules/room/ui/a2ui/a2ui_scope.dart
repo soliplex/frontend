@@ -226,8 +226,8 @@ enum A2uiSlotPlacement {
 /// reply places it, or in the slot of the run that showed it when no reply
 /// does. Every other placement says it moved, and a band's slot leaves to
 /// the fences a surface a reply of its own run places. A reply placing an id
-/// before a later run creates it breaks the surface-id contract, and both
-/// draw it.
+/// before a later run creates it breaks the surface-id contract: when no
+/// reply of the creating run or a later one places it too, both draw it.
 ///
 /// [tiles] are the ones a timeline shows, the reply still streaming
 /// included, so a placement changes as a fence closes.

@@ -61,7 +61,9 @@ typedef _Placement = ({int start, int end, String indent, String surfaceId});
 /// own character at least as long, or else to the end of the text, so an
 /// `a2ui` fence quoted inside a longer block places nothing. A fence places
 /// a surface when it is closed, its info string is `a2ui` in any case, and
-/// its only line is the surface id.
+/// its only line is the surface id. A fence indented up to three spaces, as
+/// in a list item, is read with its indent; one indented four or more, as
+/// under a nested item, or behind a quote marker, is not read.
 ({List<_Placement> placements, ({int start, String indent})? open}) _scan(
   String markdown,
 ) {
