@@ -220,6 +220,26 @@ void main() {
       expect(find.text(_incompleteNote), findsNothing);
     });
 
+    testWidgets("draws each of the band's surfaces, in its order", (
+      tester,
+    ) async {
+      final band = bandShowingEach([
+        nameFormContent(surfaceId: 'first', prompt: 'First?'),
+        nameFormContent(surfaceId: 'second', prompt: 'Second?'),
+      ]);
+      addTearDown(band.dispose);
+
+      await tester.pumpWidget(scopedSlot(band));
+      await tester.pump();
+
+      expect(find.text('First?'), findsOneWidget);
+      expect(find.text('Second?'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('First?')).dy,
+        lessThan(tester.getTopLeft(find.text('Second?')).dy),
+      );
+    });
+
     testWidgets('notes a surface that could not be fully shown', (
       tester,
     ) async {

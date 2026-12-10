@@ -74,10 +74,11 @@ Map<String, dynamic> partialNameFormContent() => {
 /// The backend's `a2ui_name_form`: a name field and a Submit button that
 /// sends it back as `context.name`.
 Map<String, dynamic> nameFormContent({
+  String surfaceId = 'name_form_call_1',
   String prompt = 'What should I call you?',
 }) {
   Map<String, dynamic> op(String kind, Map<String, dynamic> body) =>
-      _operation('name_form_call_1', kind, body);
+      _operation(surfaceId, kind, body);
   return {
     'a2ui_operations': [
       op('createSurface', _basicCatalog),
