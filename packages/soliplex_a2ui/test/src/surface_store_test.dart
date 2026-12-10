@@ -699,7 +699,9 @@ void main() {
   });
 
   group('surface lookups', () {
-    test('map an activity whose surface was refused to the id it creates', () {
+    test(
+        'map an activity whose surface could not be built to the id it '
+        'creates', () {
       store.apply(
         'a2ui-surface-call_2',
         contentOf([
@@ -711,6 +713,17 @@ void main() {
       expect(store.surface('a2ui-surface-call_2').value, isNull);
       expect(store.surfaceIdOf('a2ui-surface-call_2'), 's2');
       expect(store.messageIdOfSurface('s2'), 'a2ui-surface-call_2');
+    });
+
+    test('forget the id of an activity replaced by one creating no surface',
+        () {
+      store
+        ..apply('a2ui-surface-call_1', contentOf(nameFormOperations()))
+        ..apply('a2ui-surface-call_1', contentOf([]));
+
+      expect(store.surfaceIdOf('a2ui-surface-call_1'), isNull);
+      expect(store.messageIdOfSurface('name_form_call_1'), isNull);
+      expect(warnings(), ['A2UI surface activity creates no surface']);
     });
 
     test('tell an effect when a surface arrives', () {

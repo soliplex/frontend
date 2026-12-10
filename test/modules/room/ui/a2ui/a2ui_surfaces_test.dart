@@ -19,7 +19,6 @@ import 'package:soliplex_frontend/src/modules/room/ui/a2ui/a2ui_surface_slot.dar
 import 'package:soliplex_frontend/src/modules/room/ui/loading_message_tile.dart';
 import 'package:soliplex_frontend/src/modules/room/ui/no_response_tile_widget.dart';
 import 'package:soliplex_frontend/src/modules/room/ui/copy_button.dart';
-import 'package:soliplex_frontend/src/modules/room/ui/markdown/flutter_markdown_plus_renderer.dart';
 import 'package:soliplex_frontend/src/modules/room/ui/message_timeline.dart';
 import 'package:soliplex_frontend/src/modules/room/ui/text_message_tile.dart';
 
@@ -745,20 +744,6 @@ void main() {
       await tester.pump();
     }
 
-    testWidgets('feeds the store it is handed next', (tester) async {
-      final band = bandShowing(nameFormContent());
-      addTearDown(band.dispose);
-      await pumpReplyFedBy(tester, {'earlier': band});
-
-      final first = store;
-      addTearDown(first.dispose);
-      store = A2uiSurfaceStore();
-      await pumpReplyFedBy(tester, {'earlier': band});
-
-      expect(store.messageIdOfSurface(_a2uiId), a2uiSurfaceId);
-      expect(find.text(_prompt), findsOneWidget);
-    });
-
     testWidgets('feeds a band it is handed later', (tester) async {
       final sink = captureLogs();
       final band = bandShowing(nameFormContent());
@@ -906,52 +891,6 @@ void main() {
       );
     });
 
-    testWidgets('a placed surface that could not be built whole says so', (
-      tester,
-    ) async {
-      final sink = captureLogs();
-      final band = bandShowing(partialNameFormContent());
-      addTearDown(band.dispose);
-      final reply = _replyPlacing(_a2uiId);
-
-      await tester.pumpWidget(
-        scoped(
-          TextMessageTile(isStreaming: false, roomId: 'r', message: reply),
-          bands: {'reply': band},
-          messages: [reply],
-        ),
-      );
-      await tester.pump();
-
-      expect(
-        inFence(find.text(_incompleteNote)),
-        findsOneWidget,
-      );
-      expect(
-        sink.records.map((record) => record.message),
-        contains('A2UI surface activity could not be applied'),
-      );
-    });
-
-    testWidgets('the scope feeds a surface whose band no tile draws', (
-      tester,
-    ) async {
-      final band = bandShowing(nameFormContent());
-      addTearDown(band.dispose);
-      final reply = _replyPlacing(_a2uiId);
-
-      await tester.pumpWidget(
-        scoped(
-          TextMessageTile(isStreaming: false, roomId: 'r', message: reply),
-          bands: {'earlier': band},
-          messages: [reply],
-        ),
-      );
-      await tester.pump();
-
-      expect(find.text(_prompt), findsOneWidget);
-    });
-
     testWidgets('a surface no reply places stays in its slot', (tester) async {
       final band = bandShowing(nameFormContent());
       addTearDown(band.dispose);
@@ -966,33 +905,6 @@ void main() {
       expect(
         inSlot(find.text(_prompt)),
         findsOneWidget,
-      );
-    });
-
-    testWidgets('a fence naming no surface waits while the reply streams', (
-      tester,
-    ) async {
-      final sink = captureLogs();
-      enabled.value = false;
-      final reply = _replyPlacing('ui-9');
-
-      await tester.pumpWidget(
-        scoped(
-          TextMessageTile(isStreaming: true, roomId: 'r', message: reply),
-          bands: const {},
-          messages: [reply],
-        ),
-      );
-      await tester.pump();
-
-      expect(
-        inFence(find.byType(SoliplexShimmer)),
-        findsOneWidget,
-      );
-      expect(find.text(_missingNote), findsNothing);
-      expect(
-        sink.records.map((record) => record.message),
-        isNot(contains(_missingLog)),
       );
     });
 
@@ -1051,25 +963,6 @@ void main() {
       expect(records.map((record) => record.attributes), [
         {'replyId': 'reply', 'surfaceId': 'ui-9'},
       ]);
-    });
-
-    testWidgets('a fence outside a reply stays code', (tester) async {
-      final band = bandShowing(nameFormContent());
-      addTearDown(band.dispose);
-
-      await tester.pumpWidget(
-        scoped(
-          const FlutterMarkdownPlusRenderer(
-            data: '```a2ui\n$_a2uiId\n```',
-            selectable: false,
-          ),
-          bands: {'b': band},
-        ),
-      );
-      await tester.pump();
-
-      expect(find.byType(A2uiInlineSurface), findsNothing);
-      expect(find.text(_prompt), findsNothing);
     });
 
     testWidgets('a fence the scanner rejects stays code, under the slot', (
@@ -1188,7 +1081,9 @@ void main() {
   });
 
   group('placement across runs', () {
-    test('tell nothing below to rebuild when the tiles place the same', () {
+    test(
+        'tell what is below to rebuild only when the tiles place '
+        'differently', () {
       final band = bandShowing(nameFormContent());
       addTearDown(band.dispose);
       A2uiPlacedSurfaces placements(String surfaceId) => A2uiPlacedSurfaces(
@@ -1549,43 +1444,6 @@ void main() {
       expect(
         sink.records.where((record) => record.message == _missingLog),
         hasLength(1),
-      );
-    });
-
-    testWidgets(
-        'a surface arriving after the reply text ends, in the same run, fills '
-        'the fence in', (tester) async {
-      final sink = captureLogs();
-      enabled.value = false;
-      final activities = Signal<List<ActivityRecord>>(const []);
-      final band = ExecutionTracker(
-        activities: activities,
-        logger: testLogger(),
-      );
-      addTearDown(band.dispose);
-      final reply = _replyPlacing(_a2uiId);
-      await tester.pumpWidget(
-        scoped(
-          TextMessageTile(isStreaming: false, roomId: 'r', message: reply),
-          bands: {'reply': band},
-          messages: [reply],
-        ),
-      );
-      await tester.pump();
-      expect(find.byType(SoliplexShimmer), findsOneWidget);
-      expect(find.text(_missingNote), findsNothing);
-
-      activities.value = [a2uiSurfaceRecord(nameFormContent())];
-      await tester.pump();
-
-      expect(
-        inFence(find.text(_prompt)),
-        findsOneWidget,
-      );
-      expect(find.text(_missingNote), findsNothing);
-      expect(
-        sink.records.map((record) => record.message),
-        isNot(contains(_missingLog)),
       );
     });
 

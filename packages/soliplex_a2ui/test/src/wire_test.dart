@@ -47,6 +47,13 @@ void main() {
       expect(a2uiPlacedSurfaceIds('~~~A2UI\nui-3\n~~~'), ['ui-3']);
     });
 
+    test('reads a text whose lines end in CRLF', () {
+      expect(
+        a2uiPlacedSurfaceIds('Intro\r\n\r\n```a2ui\r\nui-1\r\n```\r\n'),
+        ['ui-1'],
+      );
+    });
+
     test('ignores a fence still open and fences in other languages', () {
       const text = '```json\nui-1\n```\n\n```a2ui\nui-2\n';
 
