@@ -9,7 +9,7 @@ import 'a2ui_scope.dart';
 import 'a2ui_surface_slot.dart';
 
 /// The fence language [a2uiMarkedReply] marks a placement with. It ends in a
-/// number drawn once per run of the app, so no reply can write it.
+/// number drawn once per run of the app, so no reply can predict it.
 final String a2uiPlacementLanguage =
     'a2ui-${Random.secure().nextInt(0xFFFFFFFF).toRadixString(16)}';
 

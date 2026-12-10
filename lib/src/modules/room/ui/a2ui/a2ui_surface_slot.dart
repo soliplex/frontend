@@ -14,8 +14,8 @@ import 'a2ui_scope.dart';
 /// the band's timeline.
 ///
 /// A surface a reply of the run places with an `a2ui` fence is left to that
-/// fence. One only a later run's reply places is drawn there, and the slot
-/// holds a note in its place.
+/// fence. One that no reply of the run places, and a later run's reply does,
+/// is drawn there, and the slot holds a note in its place.
 ///
 /// The scope's store holds the surfaces, so what the user typed outlives a
 /// slot rebuilt for the same band, as when a streaming reply commits.

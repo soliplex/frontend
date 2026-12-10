@@ -89,8 +89,10 @@ class _Fence extends StatelessWidget {
       final placements = A2uiPlacedSurfaces.maybeOf(context);
       final scope = A2uiScope.maybeOf(context);
       if (reply != null && placements != null && scope != null) {
-        // An empty marker is a fence still open: its id may be partial, and
-        // the band's slot still draws the surface.
+        // An empty marker is a fence still open, whose id may be partial:
+        // until it closes, the surface stays where the timeline puts it. A
+        // marker of a reply the tiles leave out names no placement, and
+        // shows the same placeholder.
         final index = int.tryParse(content.trim());
         final surfaceId = index == null
             ? null

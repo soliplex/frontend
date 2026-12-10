@@ -214,7 +214,8 @@ enum A2uiSlotPlacement {
   /// reply's fence.
   inReply,
 
-  /// Only a later run's reply places it, and draws it there.
+  /// No reply of the slot's own run places it, and a later run's reply draws
+  /// it.
   moved,
 }
 
