@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -13,18 +14,25 @@ PdfOutlineNode _node(
 ]) =>
     PdfOutlineNode(title: title, dest: dest, children: children);
 
-/// Stands in for pdfrx's document: [pages] is filled by [_TaggedPage].
+/// Stands in for pdfrx's document: [pages] is filled by [_TaggedPage], and
+/// a page that loads is announced on [events], as pdfrx does.
 class _TaggedDocument extends Fake implements PdfDocument {
+  final _events = StreamController<PdfDocumentEvent>.broadcast();
+
   @override
   final List<PdfPage> pages = [];
+
+  @override
+  Stream<PdfDocumentEvent> get events => _events.stream;
 
   /// Called on each page's read, before it answers.
   void Function()? onRead;
 }
 
-/// A loaded page tagging [roots].
+/// A page tagging [roots], or, with null, of a document not tagged. With
+/// [isLoaded] false it waits for pdfrx to load it.
 class _TaggedPage extends Fake implements PdfPage, PdfPageStructTreeSource {
-  _TaggedPage(this.document, this.roots)
+  _TaggedPage(this.document, this.roots, {this.isLoaded = true})
       : pageNumber = document.pages.length + 1 {
     document.pages.add(this);
   }
@@ -33,17 +41,17 @@ class _TaggedPage extends Fake implements PdfPage, PdfPageStructTreeSource {
   final _TaggedDocument document;
   @override
   final int pageNumber;
-  final List<PdfStructElement> roots;
-
+  final List<PdfStructElement>? roots;
   @override
-  bool get isLoaded => true;
+  final bool isLoaded;
 
   @override
   Future<PdfPageStructTree?> loadStructTree({
     PdfStructDetail detail = PdfStructDetail.textAndRects,
   }) async {
     document.onRead?.call();
-    return PdfPageStructTree(pageNumber, roots);
+    final roots = this.roots;
+    return roots == null ? null : PdfPageStructTree(pageNumber, roots);
   }
 }
 
@@ -335,12 +343,26 @@ void main() {
         PdfStructElement('H2', [_text('Findings')]),
       ]);
 
-      final headings = await taggedHeadings(document, stopped: () => false);
+      final headings =
+          await taggedHeadings(document, stop: Completer<void>().future);
 
       expect(headings, const [
         (level: 1, title: 'Report', page: 1, top: null),
         (level: 2, title: 'Findings', page: 3, top: null),
       ]);
+    });
+
+    test('gives none for a document whose first page is not tagged', () async {
+      final document = _TaggedDocument();
+      _TaggedPage(document, null);
+      _TaggedPage(document, [
+        PdfStructElement('H1', [_text('Report')]),
+      ]);
+
+      final headings =
+          await taggedHeadings(document, stop: Completer<void>().future);
+
+      expect(headings, isEmpty);
     });
 
     test('gives none once stopped', () async {
@@ -351,12 +373,28 @@ void main() {
       _TaggedPage(document, [
         PdfStructElement('H2', [_text('Findings')]),
       ]);
-      var stopped = false;
-      document.onRead = () => stopped = true;
+      final stop = Completer<void>();
+      document.onRead = stop.complete;
 
-      final headings = await taggedHeadings(document, stopped: () => stopped);
+      final headings = await taggedHeadings(document, stop: stop.future);
 
       expect(headings, isEmpty);
+    });
+
+    test('stops waiting for a page that will not load once stopped', () async {
+      final document = _TaggedDocument();
+      _TaggedPage(
+          document,
+          [
+            PdfStructElement('H1', [_text('Report')]),
+          ],
+          isLoaded: false);
+      final stop = Completer<void>();
+
+      final walk = taggedHeadings(document, stop: stop.future);
+      stop.complete();
+
+      expect(await walk.timeout(const Duration(seconds: 1)), isEmpty);
     });
   });
 
@@ -383,7 +421,15 @@ void main() {
     test("prefers a heading's ActualText, trimmed, to its text", () {
       final headings = taggedHeadingsOn(
         PdfPageStructTree(1, [
-          PdfStructElement('H1', [_text('S u m')], actualText: '  Summary  '),
+          PdfStructElement(
+            'H1',
+            const [
+              PdfStructContent(
+                PdfStructUnresolved(PdfStructUnresolvedReason.unavailable),
+              ),
+            ],
+            actualText: '  Summary  ',
+          ),
           PdfStructElement('H2', [_text('Scope')], actualText: '   '),
         ]),
       );

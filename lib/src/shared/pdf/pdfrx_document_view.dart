@@ -46,6 +46,9 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
   late final PdfTextSearcher _searcher;
   late final VoidCallback _stopListening;
   final _status = signal(const PdfViewStatus());
+
+  /// Completes as the view goes, ending reads of its document.
+  final _disposed = Completer<void>();
   PdfPassage? _passage;
   List<PdfTextBlock>? _textBlocks;
   PdfTextBlock? _selectedBlock;
@@ -84,6 +87,7 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
 
   @override
   void dispose() {
+    _disposed.complete();
     _viewer.removeListener(_onViewChanged);
     _stopListening();
     _searcher.dispose();
@@ -258,7 +262,7 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
   Future<List<PdfTocEntry>> loadTaggedHeadings() async {
     if (!_viewer.isReady) return const [];
     final headings = await _viewer.useDocument(
-      (document) => taggedHeadings(document, stopped: () => !mounted),
+      (document) => taggedHeadings(document, stop: _disposed.future),
     );
     return nestHeadings(headings ?? const []);
   }
@@ -730,17 +734,23 @@ List<PdfTocEntry> tocEntriesFromOutline(List<PdfOutlineNode> nodes) => [
 
 /// The headings [document]'s pages tag H1–H6, in reading order; a heading
 /// whose text can't be told for certain is left out, and one whose place on
-/// its page can't be is kept, to go to its page. None once [stopped] says
-/// so, checked before each page.
+/// its page can't be is kept, to go to its page. None once [stop]
+/// completes.
 @visibleForTesting
 Future<List<PdfLeveledHeading>> taggedHeadings(
   PdfDocument document, {
-  required bool Function() stopped,
+  required Future<void> stop,
 }) async {
+  var stopped = false;
+  unawaited(stop.then((_) => stopped = true));
   final found = <PdfLeveledHeading>[];
-  for (final page in document.pages) {
-    if (stopped()) return const [];
-    final tree = await (await page.ensureLoaded()).loadStructTree();
+  for (final listed in document.pages) {
+    // pdfrx loads pages only while its view is open, and the document stays
+    // open while this reads it: without [stop], a page left unloaded would
+    // be waited for, and the document held, for good.
+    final page = await listed.waitForLoaded(cancelLoading: stop);
+    if (stopped || page == null) return const [];
+    final tree = await page.loadStructTree();
     // PDFium gives no tree only for a document not marked as tagged, so
     // its first page answers for the rest.
     if (tree == null) return const [];

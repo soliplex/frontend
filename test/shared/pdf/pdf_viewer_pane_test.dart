@@ -2506,6 +2506,22 @@ void main() {
       expect(find.text('Headings detected automatically'), findsNothing);
     });
 
+    testWidgets('offers tagged headings when the outline cannot be read',
+        (tester) async {
+      views.document.outlineError = StateError('unreadable outline');
+      views.document.tagged = const [
+        PdfTocEntry(title: 'Findings', page: 2, top: 700),
+      ];
+      await pump(tester, bytesSource());
+      await tester.pump();
+      views.ready();
+      await tester.pump();
+
+      await tester.tap(find.byTooltip('Contents'));
+      await tester.pump();
+      expect(find.text('Findings'), findsOneWidget);
+    });
+
     testWidgets('prefers the outline to tagged headings', (tester) async {
       views.document.tagged = const [
         PdfTocEntry(title: 'Findings', page: 2, top: 700),
