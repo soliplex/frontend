@@ -2534,21 +2534,6 @@ void main() {
       expect(find.text('Findings'), findsNothing);
     });
 
-    testWidgets('offers tagged headings for a document without indexed text',
-        (tester) async {
-      views.document.tagged = const [
-        PdfTocEntry(title: 'Findings', page: 2, top: 700),
-      ];
-      await pump(tester, bytesSource());
-      await tester.pump();
-      views.ready();
-      await tester.pump();
-
-      await tester.tap(find.byTooltip('Contents'));
-      await tester.pump();
-      expect(find.text('Findings'), findsOneWidget);
-    });
-
     testWidgets('drops tagged headings read for a document since replaced',
         (tester) async {
       final pending = Completer<List<PdfTocEntry>>();

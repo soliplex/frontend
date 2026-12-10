@@ -14,8 +14,9 @@ PdfOutlineNode _node(
 ]) =>
     PdfOutlineNode(title: title, dest: dest, children: children);
 
-/// Stands in for pdfrx's document: [pages] is filled by [_TaggedPage], and
-/// a page that loads is announced on [events], as pdfrx does.
+/// Stands in for pdfrx's document: its [pages] list is replaced page by page
+/// as pages load, each load announced on [events], as pdfrx's progressive
+/// loading does.
 class _TaggedDocument extends Fake implements PdfDocument {
   final _events = StreamController<PdfDocumentEvent>.broadcast();
 
@@ -27,15 +28,34 @@ class _TaggedDocument extends Fake implements PdfDocument {
 
   /// Called on each page's read, before it answers.
   void Function()? onRead;
+
+  /// Adds a page tagging [roots], or, with null, of a document not tagged;
+  /// with [loaded] false, a placeholder for pdfrx to load.
+  void add(List<PdfStructElement>? roots, {bool loaded = true}) =>
+      pages.add(_TaggedPage(this, pages.length + 1, roots, isLoaded: loaded));
+
+  /// Replaces placeholder [pageNumber] with its loaded page.
+  void load(int pageNumber) {
+    final placeholder = pages[pageNumber - 1] as _TaggedPage;
+    final page =
+        _TaggedPage(this, pageNumber, placeholder.roots, isLoaded: true);
+    pages[pageNumber - 1] = page;
+    _events.add(
+      PdfDocumentPageStatusChangedEvent(
+        this,
+        changes: {pageNumber: PdfPageStatusChange.modified(page: page)},
+      ),
+    );
+  }
 }
 
-/// A page tagging [roots], or, with null, of a document not tagged. With
-/// [isLoaded] false it waits for pdfrx to load it.
 class _TaggedPage extends Fake implements PdfPage, PdfPageStructTreeSource {
-  _TaggedPage(this.document, this.roots, {this.isLoaded = true})
-      : pageNumber = document.pages.length + 1 {
-    document.pages.add(this);
-  }
+  _TaggedPage(
+    this.document,
+    this.pageNumber,
+    this.roots, {
+    required this.isLoaded,
+  });
 
   @override
   final _TaggedDocument document;
@@ -45,10 +65,12 @@ class _TaggedPage extends Fake implements PdfPage, PdfPageStructTreeSource {
   @override
   final bool isLoaded;
 
+  /// As pdfrx's own pages: a placeholder can't be read.
   @override
   Future<PdfPageStructTree?> loadStructTree({
     PdfStructDetail detail = PdfStructDetail.textAndRects,
   }) async {
+    if (!isLoaded) throw StateError('Page is not available');
     document.onRead?.call();
     final roots = this.roots;
     return roots == null ? null : PdfPageStructTree(pageNumber, roots);
@@ -332,16 +354,16 @@ void main() {
 
   group('taggedHeadings', () {
     test("gives every page's headings, in page order", () async {
-      final document = _TaggedDocument();
-      _TaggedPage(document, [
-        PdfStructElement('H1', [_text('Report')]),
-      ]);
-      _TaggedPage(document, [
-        PdfStructElement('P', [_text('Body')]),
-      ]);
-      _TaggedPage(document, [
-        PdfStructElement('H2', [_text('Findings')]),
-      ]);
+      final document = _TaggedDocument()
+        ..add([
+          PdfStructElement('H1', [_text('Report')]),
+        ])
+        ..add([
+          PdfStructElement('P', [_text('Body')]),
+        ])
+        ..add([
+          PdfStructElement('H2', [_text('Findings')]),
+        ]);
 
       final headings =
           await taggedHeadings(document, stop: Completer<void>().future);
@@ -352,27 +374,47 @@ void main() {
       ]);
     });
 
-    test('gives none for a document whose first page is not tagged', () async {
-      final document = _TaggedDocument();
-      _TaggedPage(document, null);
-      _TaggedPage(document, [
-        PdfStructElement('H1', [_text('Report')]),
-      ]);
+    test('reads a page pdfrx loads later once it has loaded', () async {
+      final document = _TaggedDocument()
+        ..add([
+          PdfStructElement('H1', [_text('Report')]),
+        ])
+        ..add([
+          PdfStructElement('H2', [_text('Findings')]),
+        ], loaded: false);
 
-      final headings =
-          await taggedHeadings(document, stop: Completer<void>().future);
+      final walk = taggedHeadings(document, stop: Completer<void>().future);
+      await pumpEventQueue();
+      document.load(2);
+
+      expect(
+        (await walk.timeout(const Duration(seconds: 1))).map((h) => h.title),
+        ['Report', 'Findings'],
+      );
+    });
+
+    test('gives none for an untagged document without waiting on its pages',
+        () async {
+      final document = _TaggedDocument()
+        ..add(null)
+        ..add(null, loaded: false);
+
+      final headings = await taggedHeadings(
+        document,
+        stop: Completer<void>().future,
+      ).timeout(const Duration(seconds: 1));
 
       expect(headings, isEmpty);
     });
 
     test('gives none once stopped', () async {
-      final document = _TaggedDocument();
-      _TaggedPage(document, [
-        PdfStructElement('H1', [_text('Report')]),
-      ]);
-      _TaggedPage(document, [
-        PdfStructElement('H2', [_text('Findings')]),
-      ]);
+      final document = _TaggedDocument()
+        ..add([
+          PdfStructElement('H1', [_text('Report')]),
+        ])
+        ..add([
+          PdfStructElement('H2', [_text('Findings')]),
+        ]);
       final stop = Completer<void>();
       document.onRead = stop.complete;
 
@@ -382,13 +424,10 @@ void main() {
     });
 
     test('stops waiting for a page that will not load once stopped', () async {
-      final document = _TaggedDocument();
-      _TaggedPage(
-          document,
-          [
-            PdfStructElement('H1', [_text('Report')]),
-          ],
-          isLoaded: false);
+      final document = _TaggedDocument()
+        ..add([
+          PdfStructElement('H1', [_text('Report')]),
+        ], loaded: false);
       final stop = Completer<void>();
 
       final walk = taggedHeadings(document, stop: stop.future);
