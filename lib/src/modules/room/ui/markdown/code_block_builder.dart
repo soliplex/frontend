@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
+import 'package:soliplex_design/soliplex_design.dart' show SoliplexSpacing;
 
+import '../a2ui/a2ui_inline_surface.dart';
+import '../a2ui/a2ui_scope.dart';
 import '../content_viewer/content_kind.dart';
 import '../content_viewer/content_viewer.dart';
 
@@ -81,6 +84,32 @@ class _Fence extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (language == a2uiPlacementLanguage) {
+      final reply = A2uiInlineSurfaces.maybeOf(context);
+      final placements = A2uiPlacedSurfaces.maybeOf(context);
+      final scope = A2uiScope.maybeOf(context);
+      if (reply != null && placements != null && scope != null) {
+        // An empty marker is a fence still open, whose id may be partial:
+        // until it closes, the surface stays where the timeline puts it. A
+        // marker of a reply the tiles leave out names no placement, and
+        // shows the same placeholder.
+        final index = int.tryParse(content.trim());
+        final surfaceId = index == null
+            ? null
+            : placements.surfaceIdAt(reply.messageId, index);
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: SoliplexSpacing.s2),
+          child: index == null || surfaceId == null
+              ? const A2uiPendingSurface()
+              : A2uiInlineSurface(
+                  scope: scope,
+                  replyId: reply.messageId,
+                  surfaceId: surfaceId,
+                  moved: placements.movedFromFence(reply.messageId, index),
+                ),
+        );
+      }
+    }
     return ContentViewer(
       language: language,
       content: content,

@@ -11,6 +11,8 @@ export 'src/surface_view.dart' show A2uiSurfaceView;
 export 'src/wire.dart'
     show
         a2uiOperationsField,
+        a2uiPlacedSurfaceIds,
         a2uiSurfaceActivityType,
+        markA2uiPlacements,
         operationsOf,
         toolCallIdOf;

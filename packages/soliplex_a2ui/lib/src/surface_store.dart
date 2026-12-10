@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 // `a2ui_core` re-exports `preact_signals`, whose `Signal` and `signal` would
 // clash with the app's `signals_flutter`.
@@ -68,9 +69,16 @@ class A2uiSurfaceStore {
   final Logger _logger;
 
   /// The processor each activity's last content was built with. Each
-  /// activity has its own, so one activity's surface ids never meet
-  /// another's.
+  /// activity has its own, so one activity's messages never touch another's
+  /// surface.
   final Map<String, MessageProcessor<ComponentImplementation>> _processors = {};
+
+  /// The id of the surface each activity's content creates, whether or not
+  /// it could be built, so a fence placing a surface that failed finds the
+  /// activity that says why. An activity refused for creating an id another
+  /// created first has none here. [apply] reads it with `peek`: it runs inside
+  /// its callers' effects, which must not come to depend on what they write.
+  final Signal<Map<String, String>> _surfaceIds = signal(const {});
 
   /// The A2UI messages each activity last gave, null when its content had no
   /// list of them.
@@ -85,6 +93,9 @@ class A2uiSurfaceStore {
 
   final StreamController<A2uiSurfaceAction> _actions =
       StreamController.broadcast();
+
+  /// The surfaces [reportMissingSurface] logged, by reply and A2UI id.
+  final Set<(String, String)> _reportedMissing = {};
 
   bool _disposed = false;
 
@@ -119,7 +130,62 @@ class A2uiSurfaceStore {
   ReadonlySignal<bool> isActionUnsent(String messageId) =>
       _actionUnsentFor(messageId);
 
+  /// The id of the activity whose content creates the surface whose A2UI id
+  /// is [surfaceId], or null while none does. The first activity [apply] is
+  /// given that creates an id keeps it: a later one is refused, as A2UI
+  /// refuses a second `createSurface` for a surface that exists. Read inside
+  /// a signal effect or a `Watch`, it updates when that changes.
+  String? messageIdOfSurface(String surfaceId) =>
+      _creatorIn(_surfaceIds.value, surfaceId);
+
+  /// The A2UI id of the surface the activity [messageId] creates, or null
+  /// while its content creates none or was refused for creating an id
+  /// another activity created first. Read inside a signal effect or a
+  /// `Watch`, it updates when that changes.
+  String? surfaceIdOf(String messageId) => _surfaceIds.value[messageId];
+
+  /// [markdown], a reply, as a reader copies it: each fence placing a surface
+  /// an activity created becomes a JSON code block of that activity's A2UI
+  /// messages, so a copy keeps the surface in a form another A2UI renderer
+  /// can draw. A fence naming a surface id no activity created stays as it
+  /// is written.
+  ///
+  /// Read inside a signal effect or a `Watch`, it updates as surfaces
+  /// arrive.
+  String copyableText(String markdown) => replaceA2uiFences(markdown, (id) {
+        final messageId = messageIdOfSurface(id);
+        final operations = messageId == null ? null : _applied[messageId];
+        if (operations == null) return null;
+        final json = const JsonEncoder.withIndent('  ').convert(operations);
+        return '```json\n$json\n```';
+      });
+
+  /// Logs that the reply [replyId], whose run has ended, places the surface
+  /// whose A2UI id is [surfaceId], and no activity created it. The record
+  /// names each activity that arrived holding no surface id, whose own
+  /// warning says why, as one of them may be the one the reply meant. Each
+  /// pair is logged once, so a widget rebuilding the note for it can call
+  /// this on every build.
+  void reportMissingSurface(String replyId, String surfaceId) {
+    if (!_reportedMissing.add((replyId, surfaceId))) return;
+    final surfaceIds = _surfaceIds.peek();
+    _logger.warning(
+      'A2UI reply places a surface no activity created',
+      attributes: {
+        'replyId': replyId,
+        'surfaceId': surfaceId,
+        'activitiesWithoutSurface': [
+          for (final messageId in _applied.keys)
+            if (!surfaceIds.containsKey(messageId)) messageId,
+        ],
+      },
+    );
+  }
+
   /// Builds the surface of the activity [messageId] from its [content].
+  ///
+  /// Content creating a surface id another activity created is refused, as
+  /// [messageIdOfSurface] says.
   ///
   /// An activity snapshot carries a surface whole, so content whose A2UI
   /// messages differ from the last ones given replaces the surface, and the
@@ -138,11 +204,33 @@ class A2uiSurfaceStore {
     }
     _applied[messageId] = operations;
     _processors.remove(messageId)?.dispose();
-    final (surface, complete) = _build(messageId, content, operations);
+    final createdId = operations == null ? null : _createdSurfaceId(operations);
+    final createdBy =
+        createdId == null ? null : _creatorIn(_surfaceIds.peek(), createdId);
+    final duplicate = createdBy != null && createdBy != messageId;
+    final keptId = duplicate ? null : createdId;
+    if (duplicate) {
+      _logger.warning(
+        'A2UI surface activity creates a surface another activity created',
+        attributes: {
+          'messageId': messageId,
+          'surfaceId': createdId,
+          'createdBy': createdBy,
+        },
+      );
+    }
+    final (surface, complete) =
+        duplicate ? (null, false) : _build(messageId, content, operations);
     batch(() {
       _incompleteFor(messageId).value = !complete;
       _actionUnsentFor(messageId).value = false;
       _signalFor(messageId).value = surface;
+      final surfaceIds = _surfaceIds.peek();
+      if (keptId != null) {
+        _surfaceIds.value = {...surfaceIds, messageId: keptId};
+      } else if (surfaceIds.containsKey(messageId)) {
+        _surfaceIds.value = {...surfaceIds}..remove(messageId);
+      }
     });
   }
 
@@ -287,6 +375,12 @@ class A2uiSurfaceStore {
 
   Signal<bool> _actionUnsentFor(String messageId) =>
       _actionUnsent.putIfAbsent(messageId, () => signal(false));
+
+  /// The activity among [surfaceIds] whose content creates [surfaceId].
+  static String? _creatorIn(Map<String, String> surfaceIds, String surfaceId) =>
+      surfaceIds.entries
+          .firstWhereOrNull((entry) => entry.value == surfaceId)
+          ?.key;
 
   static String? _createdSurfaceId(List<Object?> operations) {
     for (final operation in operations) {

@@ -54,7 +54,6 @@ class NoResponseTileWidget extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (!besideReply) ..._standingIn(Theme.of(context)),
-        // Built after the surface slot, which feeds the store this reads.
         Watch((context) {
           final answered = besideReply || _showsSurface(context);
           if (!_reportsOutcome(reason: message.reason, answered: answered)) {

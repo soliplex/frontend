@@ -1,7 +1,10 @@
+import 'dart:convert';
+
 import 'package:a2ui_core/a2ui_core.dart' show A2uiRendererError, NodeResolver;
 import 'package:a2ui_flutter/a2ui_flutter.dart' show ComponentImplementation;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:signals_flutter/signals_flutter.dart';
 import 'package:soliplex_a2ui/soliplex_a2ui.dart';
 import 'package:soliplex_a2ui/src/catalog.dart' show actionNotSentCode;
 import 'package:soliplex_logging/soliplex_logging.dart';
@@ -70,14 +73,17 @@ void main() {
       ]);
 
   /// A surface 'f' holding [components].
-  Map<String, dynamic> formContent(List<Map<String, dynamic>> components) =>
+  Map<String, dynamic> formContent(
+    List<Map<String, dynamic>> components, {
+    String surfaceId = 'f',
+  }) =>
       contentOf([
         operation('createSurface', {
-          'surfaceId': 'f',
+          'surfaceId': surfaceId,
           'catalogId': basicCatalogId,
         }),
         operation('updateComponents', {
-          'surfaceId': 'f',
+          'surfaceId': surfaceId,
           'components': components,
         }),
       ]);
@@ -140,23 +146,10 @@ void main() {
     });
   });
 
-  test('builds each activity its own surface, whatever ids they share', () {
-    store
-      ..apply(nameFormMessageId, nameFormContent())
-      ..apply('a2ui-surface-call_2', nameFormContent());
-    final first = store.surface(nameFormMessageId).value!;
-    final second = store.surface('a2ui-surface-call_2').value!;
-
-    expect(second, isNot(same(first)));
-    expect(first.isDisposed, isFalse);
-    expect(store.isIncomplete(nameFormMessageId).value, isFalse);
-    expect(store.isIncomplete('a2ui-surface-call_2').value, isFalse);
-  });
-
   test('sends each action under the activity whose surface took it', () async {
     store
       ..apply(nameFormMessageId, nameFormContent())
-      ..apply('a2ui-surface-call_2', nameFormContent());
+      ..apply('a2ui-surface-call_2', nameFormContent(surfaceId: 's2'));
     final received = <A2uiSurfaceAction>[];
     final subscription = store.actions.listen(received.add);
     addTearDown(subscription.cancel);
@@ -180,7 +173,7 @@ void main() {
       () async {
     store
       ..apply(nameFormMessageId, nameFormContent())
-      ..apply('a2ui-surface-call_2', nameFormContent());
+      ..apply('a2ui-surface-call_2', nameFormContent(surfaceId: 's2'));
 
     await reportUnsentPress(nameFormMessageId);
 
@@ -313,9 +306,10 @@ void main() {
   });
 
   test('marks a form strict validation rejects incomplete', () async {
-    for (final (messageId, components, failure) in [
+    for (final (messageId, surfaceId, components, failure) in [
       (
         nameFormMessageId,
+        'f',
         [
           {'id': 'root', 'component': 'Card', 'child': 'missing'},
         ],
@@ -323,16 +317,21 @@ void main() {
       ),
       (
         'a2ui-surface-call_2',
+        'g',
         [
           {'id': 'root', 'component': 'Mystery'},
         ],
         'A2uiValidationError',
       ),
     ]) {
-      store.apply(messageId, formContent(components));
+      store.apply(messageId, formContent(components, surfaceId: surfaceId));
       await pumpEventQueue();
 
-      expect(store.surface(messageId).value?.id, 'f', reason: messageId);
+      expect(
+        store.surface(messageId).value?.id,
+        surfaceId,
+        reason: messageId,
+      );
       expect(store.isIncomplete(messageId).value, isTrue, reason: messageId);
       expect(
         sink.records
@@ -697,5 +696,169 @@ void main() {
     expect(store.surface('a2ui-surface-call_2').value, isNull);
     expect(surface.isDisposed, isTrue);
     await done;
+  });
+
+  group('surface lookups', () {
+    test(
+        'map an activity whose surface could not be built to the id it '
+        'creates', () {
+      store.apply(
+        'a2ui-surface-call_2',
+        contentOf([
+          ...nameFormOperations(surfaceId: 's2'),
+          operation('deleteSurface', {'surfaceId': 'name_form_call_1'}),
+        ]),
+      );
+
+      expect(store.surface('a2ui-surface-call_2').value, isNull);
+      expect(store.surfaceIdOf('a2ui-surface-call_2'), 's2');
+      expect(store.messageIdOfSurface('s2'), 'a2ui-surface-call_2');
+    });
+
+    test('forget the id of an activity replaced by one creating no surface',
+        () {
+      store
+        ..apply('a2ui-surface-call_1', contentOf(nameFormOperations()))
+        ..apply('a2ui-surface-call_1', contentOf([]));
+
+      expect(store.surfaceIdOf('a2ui-surface-call_1'), isNull);
+      expect(store.messageIdOfSurface('name_form_call_1'), isNull);
+      expect(warnings(), ['A2UI surface activity creates no surface']);
+    });
+
+    test('tell an effect when a surface arrives', () {
+      final seen = <String?>[];
+      final stop = effect(() {
+        seen.add(store.messageIdOfSurface('name_form_call_1'));
+      });
+      addTearDown(stop);
+
+      store.apply(nameFormMessageId, nameFormContent());
+
+      expect(seen, [null, nameFormMessageId]);
+    });
+
+    test('forget a surface its activity replaced with a new one', () {
+      store
+        ..apply(nameFormMessageId, nameFormContent())
+        ..apply(nameFormMessageId, nameFormContent(surfaceId: 'ui-2'));
+
+      expect(store.messageIdOfSurface('name_form_call_1'), isNull);
+      expect(store.surfaceIdOf(nameFormMessageId), 'ui-2');
+    });
+
+    test('refuse a second activity creating a surface id already created', () {
+      store
+        ..apply(nameFormMessageId, nameFormContent())
+        ..apply('a2ui-surface-call_2', nameFormContent());
+
+      expect(store.messageIdOfSurface('name_form_call_1'), nameFormMessageId);
+      expect(store.surface(nameFormMessageId).value, isNotNull);
+      expect(store.isIncomplete(nameFormMessageId).value, isFalse);
+      expect(store.surface('a2ui-surface-call_2').value, isNull);
+      expect(store.isIncomplete('a2ui-surface-call_2').value, isTrue);
+      expect(store.surfaceIdOf('a2ui-surface-call_2'), isNull);
+      final record = recordOf(
+        'A2UI surface activity creates a surface another activity created',
+      );
+      expect(record.level, LogLevel.warning);
+      expect(record.attributes, {
+        'messageId': 'a2ui-surface-call_2',
+        'surfaceId': 'name_form_call_1',
+        'createdBy': nameFormMessageId,
+      });
+    });
+
+    test('can be fed from inside an effect that reads them', () {
+      final source = signal(nameFormContent());
+      final stop = effect(() {
+        store
+          ..surfaceIdOf(nameFormMessageId)
+          ..apply(nameFormMessageId, source.value);
+      });
+      addTearDown(stop);
+
+      source.value = nameFormContent(surfaceId: 'ui-2');
+
+      expect(store.surfaceIdOf(nameFormMessageId), 'ui-2');
+    });
+  });
+
+  test('logs a surface a reply names and no activity created, once', () {
+    for (var i = 0; i < 2; i++) {
+      store
+        ..reportMissingSurface('reply-1', 'ui-9')
+        ..reportMissingSurface('reply-1', 'ui-8')
+        ..reportMissingSurface('reply-2', 'ui-9');
+    }
+
+    final records = sink.records.where(
+      (record) =>
+          record.message == 'A2UI reply places a surface no activity created',
+    );
+    expect(
+      records.map((record) => record.level),
+      everyElement(LogLevel.warning),
+    );
+    expect(records.map((record) => record.attributes), [
+      {
+        'replyId': 'reply-1',
+        'surfaceId': 'ui-9',
+        'activitiesWithoutSurface': <String>[],
+      },
+      {
+        'replyId': 'reply-1',
+        'surfaceId': 'ui-8',
+        'activitiesWithoutSurface': <String>[],
+      },
+      {
+        'replyId': 'reply-2',
+        'surfaceId': 'ui-9',
+        'activitiesWithoutSurface': <String>[],
+      },
+    ]);
+  });
+
+  test(
+      'name the activities holding no surface id when a reply places a '
+      'missing one', () {
+    store
+      ..apply('a2ui-surface-call_1', contentOf(nameFormOperations()))
+      ..apply('a2ui-surface-call_2', {a2uiOperationsField: 'not a list'})
+      ..reportMissingSurface('reply-1', 'ui-9');
+
+    expect(warnings(), [
+      'A2UI surface activity has no a2ui_operations list',
+      'A2UI reply places a surface no activity created',
+    ]);
+    expect(
+      recordOf('A2UI reply places a surface no activity created')
+          .attributes['activitiesWithoutSurface'],
+      ['a2ui-surface-call_2'],
+    );
+  });
+
+  group('copyableText', () {
+    test('copies a placed surface as the JSON of its messages', () {
+      store.apply(nameFormMessageId, nameFormContent());
+
+      final text = store.copyableText(
+        'Before\n\n```a2ui\nname_form_call_1\n```\n\nAfter',
+      );
+
+      final match = RegExp(r'^Before\n\n```json\n([\s\S]*)\n```\n\nAfter$')
+          .firstMatch(text);
+      expect(match, isNotNull);
+      expect(
+        jsonDecode(match!.group(1)!),
+        nameFormContent()[a2uiOperationsField],
+      );
+    });
+
+    test('keeps the fence of a surface it does not hold as written', () {
+      const text = 'Before\n\n```a2ui\nui-9\n```\n\nAfter';
+
+      expect(store.copyableText(text), text);
+    });
   });
 }

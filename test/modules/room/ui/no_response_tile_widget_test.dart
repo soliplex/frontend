@@ -319,17 +319,6 @@ void main() {
     setUp(() => store = A2uiSurfaceStore());
     tearDown(() => store.dispose());
 
-    Widget scoped(Widget child) => _wrap(
-          A2uiScope(
-            store: store,
-            enabled: Signal<bool>(true),
-            onAction: (_) {},
-            urlsToOpen: const Stream.empty(),
-            openUrl: (_) async {},
-            child: SingleChildScrollView(child: child),
-          ),
-        );
-
     NoResponseTileWidget tile(TerminalReason reason, ExecutionTracker band) =>
         NoResponseTileWidget(
           roomId: 'r',
@@ -340,13 +329,27 @@ void main() {
           onReportRun: (_) {},
         );
 
+    /// The tile of a run that ended for [reason] over [band], under a scope
+    /// that feeds the store from [band].
+    Widget scopedTile(TerminalReason reason, ExecutionTracker band) => _wrap(
+          A2uiScope(
+            store: store,
+            enabled: Signal<bool>(true),
+            onAction: (_) {},
+            urlsToOpen: const Stream.empty(),
+            openUrl: (_) async {},
+            bands: {'run-1': band},
+            child: SingleChildScrollView(child: tile(reason, band)),
+          ),
+        );
+
     testWidgets('finished shows the form as its answer, under its author', (
       tester,
     ) async {
       final band = bandShowing(nameFormContent());
       addTearDown(band.dispose);
 
-      await tester.pumpWidget(scoped(tile(TerminalReason.finished, band)));
+      await tester.pumpWidget(scopedTile(TerminalReason.finished, band));
       await tester.pump();
 
       expect(find.text('What should I call you?'), findsOneWidget);
@@ -364,7 +367,7 @@ void main() {
       final band = bandShowing(nameFormContent());
       addTearDown(band.dispose);
 
-      await tester.pumpWidget(scoped(tile(TerminalReason.cancelled, band)));
+      await tester.pumpWidget(scopedTile(TerminalReason.cancelled, band));
       await tester.pump();
 
       expect(find.text('What should I call you?'), findsOneWidget);
@@ -378,7 +381,7 @@ void main() {
       final band = bandShowing(nameFormContent());
       addTearDown(band.dispose);
 
-      await tester.pumpWidget(scoped(tile(TerminalReason.failed, band)));
+      await tester.pumpWidget(scopedTile(TerminalReason.failed, band));
       await tester.pump();
 
       expect(find.text('What should I call you?'), findsOneWidget);
@@ -412,7 +415,7 @@ void main() {
         );
       addTearDown(band.dispose);
 
-      await tester.pumpWidget(scoped(tile(TerminalReason.finished, band)));
+      await tester.pumpWidget(scopedTile(TerminalReason.finished, band));
       await tester.pump();
 
       expect(find.text('Run finished without a response'), findsOneWidget);
@@ -432,7 +435,7 @@ void main() {
       });
       addTearDown(band.dispose);
 
-      await tester.pumpWidget(scoped(tile(TerminalReason.finished, band)));
+      await tester.pumpWidget(scopedTile(TerminalReason.finished, band));
       await tester.pump();
 
       expect(store.surface(a2uiSurfaceId).value, isNull);
@@ -446,7 +449,7 @@ void main() {
       final band = bandShowing(partialNameFormContent());
       addTearDown(band.dispose);
 
-      await tester.pumpWidget(scoped(tile(TerminalReason.finished, band)));
+      await tester.pumpWidget(scopedTile(TerminalReason.finished, band));
       await tester.pump();
 
       expect(store.surface(a2uiSurfaceId).value, isNotNull);
@@ -458,11 +461,13 @@ void main() {
     testWidgets('a whole surface does not answer for a broken sibling', (
       tester,
     ) async {
-      final band =
-          bandShowingEach([nameFormContent(), partialNameFormContent()]);
+      final band = bandShowingEach([
+        nameFormContent(),
+        partialNameFormContent(surfaceId: 'name_form_call_2'),
+      ]);
       addTearDown(band.dispose);
 
-      await tester.pumpWidget(scoped(tile(TerminalReason.finished, band)));
+      await tester.pumpWidget(scopedTile(TerminalReason.finished, band));
       await tester.pump();
 
       expect(store.isIncomplete('a2ui-surface-call_1').value, isFalse);
@@ -485,7 +490,7 @@ void main() {
             );
       addTearDown(band.dispose);
 
-      await tester.pumpWidget(scoped(tile(TerminalReason.finished, band)));
+      await tester.pumpWidget(scopedTile(TerminalReason.finished, band));
       await tester.pump();
       expect(find.text('Run finished without a response'), findsOneWidget);
 

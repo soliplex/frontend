@@ -25,11 +25,14 @@ ExecutionTracker bandShowing(Map<String, dynamic> content) =>
     bandShowingEach([content]);
 
 /// A band that called `generate_a2ui` once for each of [contents], the call
-/// `call_N` showing the Nth as its surface.
-ExecutionTracker bandShowingEach(List<Map<String, dynamic>> contents) {
+/// `call_N` showing the Nth as its surface, N counting from [firstCall].
+ExecutionTracker bandShowingEach(
+  List<Map<String, dynamic>> contents, {
+  int firstCall = 1,
+}) {
   final surfaces = [
     for (final (i, content) in contents.indexed)
-      (callId: 'call_${i + 1}', content: content),
+      (callId: 'call_${i + firstCall}', content: content),
   ];
   final activities = Signal<List<ActivityRecord>>([
     for (final (:callId, :content) in surfaces)
@@ -53,13 +56,16 @@ ExecutionTracker bandShowingEach(List<Map<String, dynamic>> contents) {
 }
 
 /// The whole name form, then a message that fails on a Text with no text.
-Map<String, dynamic> partialNameFormContent() => {
+Map<String, dynamic> partialNameFormContent({
+  String surfaceId = 'name_form_call_1',
+}) =>
+    {
       a2uiOperationsField: [
-        ...operationsOf(nameFormContent())!,
+        ...operationsOf(nameFormContent(surfaceId: surfaceId))!,
         {
           'version': '1.0',
           'updateComponents': {
-            'surfaceId': 'name_form_call_1',
+            'surfaceId': surfaceId,
             'components': [
               {'id': 'extra', 'component': 'Text'},
             ],
@@ -71,10 +77,11 @@ Map<String, dynamic> partialNameFormContent() => {
 /// The backend's `a2ui_name_form`: a name field and a Submit button that
 /// sends it back as `context.name`.
 Map<String, dynamic> nameFormContent({
+  String surfaceId = 'name_form_call_1',
   String prompt = 'What should I call you?',
 }) {
   Map<String, dynamic> op(String kind, Map<String, dynamic> body) =>
-      _operation('name_form_call_1', kind, body);
+      _operation(surfaceId, kind, body);
   return {
     'a2ui_operations': [
       op('createSurface', _basicCatalog),

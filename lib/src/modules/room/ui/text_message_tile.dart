@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:signals_flutter/signals_flutter.dart' show Watch;
+import 'package:soliplex_a2ui/soliplex_a2ui.dart' show a2uiPlacedSurfaceIds;
 import 'package:soliplex_agent/soliplex_agent.dart';
 import 'package:soliplex_logging/soliplex_logging.dart';
 
@@ -8,6 +10,8 @@ import '../../../shared/zoomable_view.dart';
 import '../citation_markers.dart';
 import '../execution_tracker.dart';
 import 'a2ui/a2ui_action_chip.dart';
+import 'a2ui/a2ui_inline_surface.dart';
+import 'a2ui/a2ui_scope.dart';
 import 'a2ui/a2ui_surface_slot.dart';
 import 'attachment_pill.dart';
 import 'citations_section.dart';
@@ -161,7 +165,10 @@ class TextMessageTile extends StatelessWidget {
           key: const ValueKey('message-actions'),
           mainAxisSize: MainAxisSize.min,
           children: [
-            CopyButton(text: message.text),
+            if (isUser)
+              CopyButton(text: message.text)
+            else
+              _ReplyCopyButton(text: message.text),
             if (isUser && onInspect != null) ...[
               const SizedBox(width: SoliplexSpacing.s1),
               Tooltip(
@@ -253,11 +260,18 @@ class _MessageBubble extends StatelessWidget {
           ? _userContent(context, theme)
           : message.text.isEmpty
               ? const SoliplexShimmer(lineFractions: [1, 1, 0.55])
-              : FlutterMarkdownPlusRenderer(
-                  data: message.text,
-                  selectable: false,
-                  citationNumbers: citationNumbers,
-                  isStreaming: isStreaming,
+              : A2uiInlineSurfaces(
+                  messageId: message.id,
+                  child: FlutterMarkdownPlusRenderer(
+                    data: a2uiMarkedReply(
+                      context,
+                      message.text,
+                      isStreaming: isStreaming,
+                    ),
+                    selectable: false,
+                    citationNumbers: citationNumbers,
+                    isStreaming: isStreaming,
+                  ),
                 ),
     );
   }
@@ -723,6 +737,28 @@ class _AttachmentTile extends StatelessWidget {
           },
         ),
       ),
+    );
+  }
+}
+
+/// Copies a reply with each surface it places as the JSON of its A2UI
+/// messages. Outside an A2UI scope, it copies the reply as written.
+class _ReplyCopyButton extends StatelessWidget {
+  const _ReplyCopyButton({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final store = A2uiScope.maybeOf(context)?.store;
+    if (store == null) return CopyButton(text: text);
+    // Keyed so each set of placed surfaces gets a tracked subscription:
+    // `Watch` re-runs a changed builder without tracking what it reads, and a
+    // reply's first text may hold no fence to read the store through. Keying
+    // on the whole text would reset the button's feedback on every delta.
+    return Watch(
+      key: ValueKey(a2uiPlacedSurfaceIds(text).join(' ')),
+      (context) => CopyButton(text: store.copyableText(text)),
     );
   }
 }

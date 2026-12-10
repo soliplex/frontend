@@ -12,6 +12,7 @@ import '../message_timestamp_format.dart';
 import '../run_id_resolver.dart';
 import '../source_references_resolver.dart';
 import '../unread_boundary.dart';
+import 'a2ui/a2ui_scope.dart';
 import 'day_divider.dart';
 import 'message_tile.dart';
 import 'scroll/anchored_scroll_controller.dart';
@@ -511,7 +512,11 @@ class _MessageTimelineState extends State<MessageTimeline> {
           }
         : null;
 
-    return LayoutBuilder(
+    final lastUserIndex = tiles.lastIndexWhere(
+      (tile) => tile.message.user == ChatUser.user,
+    );
+
+    final timeline = LayoutBuilder(
       builder: (context, constraints) {
         // The viewport height drops when the keyboard opens (the Scaffold
         // reflows the body shorter); keep the latest message pinned above the
@@ -538,6 +543,9 @@ class _MessageTimelineState extends State<MessageTimeline> {
                       },
                       itemBuilder: (context, index) {
                         final entry = tiles[index];
+                        // A turn the user has moved past keeps its surfaces
+                        // on screen but takes no input on them.
+                        final readOnly = index < lastUserIndex;
                         final message = entry.message;
                         final isLastItem = index == displayMessages.length - 1;
                         // The loading tile and the reply's tile carry different
@@ -545,21 +553,24 @@ class _MessageTimelineState extends State<MessageTimeline> {
                         // fresh widgets except its ExecutionTimeline, which its
                         // global key moves; what the reader opened on the band
                         // crosses over through MessageExpansions.forBand.
-                        final tile = MessageTile(
-                          roomId: widget.roomId,
-                          message: message,
-                          runId: resolveRunId(message, widget.messageStates),
-                          sourceReferences: _sourceReferencesMap[message.id],
-                          threadCitationNumbers: _threadCitationNumbers,
-                          onFeedbackSubmit: widget.onFeedbackSubmit,
-                          onReportRun: widget.onReportRun,
-                          besideReply: entry.besideReply,
-                          onInspect: widget.onInspect,
-                          onShowChunkVisualization:
-                              widget.onShowChunkVisualization,
-                          executionTracker: entry.band,
-                          streamingPhase: isLastItem ? streamingPhase : null,
-                          isStreaming: message.id == streamingMessageId,
+                        final tile = A2uiReadOnly(
+                          readOnly: readOnly,
+                          child: MessageTile(
+                            roomId: widget.roomId,
+                            message: message,
+                            runId: resolveRunId(message, widget.messageStates),
+                            sourceReferences: _sourceReferencesMap[message.id],
+                            threadCitationNumbers: _threadCitationNumbers,
+                            onFeedbackSubmit: widget.onFeedbackSubmit,
+                            onReportRun: widget.onReportRun,
+                            besideReply: entry.besideReply,
+                            onInspect: widget.onInspect,
+                            onShowChunkVisualization:
+                                widget.onShowChunkVisualization,
+                            executionTracker: entry.band,
+                            streamingPhase: isLastItem ? streamingPhase : null,
+                            isStreaming: message.id == streamingMessageId,
+                          ),
                         );
                         final startsNewDay = index == 0 ||
                             !isSameCalendarDay(
@@ -608,5 +619,6 @@ class _MessageTimelineState extends State<MessageTimeline> {
         );
       },
     );
+    return A2uiPlacedSurfaces(tiles: tiles, child: timeline);
   }
 }
