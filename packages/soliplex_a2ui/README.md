@@ -82,7 +82,7 @@ Placement relies on a contract with the backend (soliplex-a2ui), not on the
 A2UI spec: each surface id is created once in a thread (`ui-1`, `ui-2`, ...,
 numbered from the full history AG-UI sends), and any later reply may place
 it again. The agent places a surface in its reply with a fenced block in the
-`a2ui` language (`a2uiFenceLanguage`) whose only line is that id:
+`a2ui` language whose only line is that id:
 
 ````markdown
 Here are the options:
