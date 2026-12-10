@@ -257,7 +257,9 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
   @override
   Future<List<PdfTocEntry>> loadTaggedHeadings() async {
     if (!_viewer.isReady) return const [];
-    final headings = await _viewer.useDocument(_taggedHeadings);
+    final headings = await _viewer.useDocument(
+      (document) => taggedHeadings(document, stopped: () => !mounted),
+    );
     return nestHeadings(headings ?? const []);
   }
 
@@ -728,32 +730,42 @@ List<PdfTocEntry> tocEntriesFromOutline(List<PdfOutlineNode> nodes) => [
 
 /// The headings [document]'s pages tag H1–H6, in reading order; a heading
 /// whose text can't be told for certain is left out, and one whose place on
-/// its page can't be is kept, to go to its page.
-Future<List<PdfLeveledHeading>> _taggedHeadings(PdfDocument document) async {
+/// its page can't be is kept, to go to its page. None once [stopped] says
+/// so, checked before each page.
+@visibleForTesting
+Future<List<PdfLeveledHeading>> taggedHeadings(
+  PdfDocument document, {
+  required bool Function() stopped,
+}) async {
   final found = <PdfLeveledHeading>[];
   for (final page in document.pages) {
-    final PdfPageStructTree? tree;
-    try {
-      tree = await (await page.ensureLoaded()).loadStructTree();
-    } on UnsupportedError {
-      return const [];
-    }
+    if (stopped()) return const [];
+    final tree = await (await page.ensureLoaded()).loadStructTree();
     // PDFium gives no tree only for a document not marked as tagged, so
     // its first page answers for the rest.
     if (tree == null) return const [];
-    for (final heading in tree.headings) {
-      final title = switch (heading.actualText?.trim()) {
-        final text? when text.isNotEmpty => text,
-        _ => heading.displayText,
-      };
-      if (title == null || title.isEmpty) continue;
-      found.add((
-        level: heading.headingLevel!,
-        title: title,
-        page: tree.pageNumber,
-        top: heading.firstContentRect?.top,
-      ));
-    }
+    found.addAll(taggedHeadingsOn(tree));
+  }
+  return found;
+}
+
+/// The headings [tree]'s page tags H1–H6, each titled by its ActualText, else
+/// its text; one with neither is left out.
+@visibleForTesting
+List<PdfLeveledHeading> taggedHeadingsOn(PdfPageStructTree tree) {
+  final found = <PdfLeveledHeading>[];
+  for (final heading in tree.headings) {
+    final title = switch (heading.actualText?.trim()) {
+      final text? when text.isNotEmpty => text,
+      _ => heading.displayText,
+    };
+    if (title == null || title.isEmpty) continue;
+    found.add((
+      level: heading.headingLevel!,
+      title: title,
+      page: tree.pageNumber,
+      top: heading.firstContentRect?.top,
+    ));
   }
   return found;
 }

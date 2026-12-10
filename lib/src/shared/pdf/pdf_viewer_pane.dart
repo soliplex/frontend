@@ -444,21 +444,7 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
     try {
       entries = await document.loadOutline();
     } on Object catch (error, stackTrace) {
-      // Its Exceptions are PDFium's, through pdfrx, which name a stage and
-      // an error code, nothing from the file. Anything else, an Error above
-      // all, may hold text written by whoever threw it: describeFailure
-      // keeps only its type — a TypeError whole, since the runtime builds it
-      // from type names.
-      final isException = error is Exception;
-      _logger.warning(
-        'Reading the PDF outline failed',
-        error: isException ? error : null,
-        stackTrace: stackTrace,
-        attributes: {
-          'source': widget.source.cacheKey,
-          if (!isException) 'failure': describeFailure(error),
-        },
-      );
+      _logContentsFailure('Reading the PDF outline failed', error, stackTrace);
     }
     if (!mounted || !identical(_document, document)) return;
     if (entries.isNotEmpty) {
@@ -471,17 +457,10 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
     try {
       tagged = await document.loadTaggedHeadings();
     } on Object catch (error, stackTrace) {
-      // As for the outline: PDFium's Exceptions name a stage and an error
-      // code; anything else is reduced to its type.
-      final isException = error is Exception;
-      _logger.warning(
+      _logContentsFailure(
         'Reading the PDF structure tags failed',
-        error: isException ? error : null,
-        stackTrace: stackTrace,
-        attributes: {
-          'source': widget.source.cacheKey,
-          if (!isException) 'failure': describeFailure(error),
-        },
+        error,
+        stackTrace,
       );
     }
     if (!mounted || !identical(_document, document)) return;
@@ -497,6 +476,28 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
     if (inferred.isEmpty) return;
     setState(
       () => _toc = PdfToc(source: PdfTocSource.inferred, entries: inferred),
+    );
+  }
+
+  void _logContentsFailure(
+    String message,
+    Object error,
+    StackTrace stackTrace,
+  ) {
+    // Its Exceptions are PDFium's, through pdfrx, which name a stage and
+    // an error code, nothing from the file. Anything else, an Error above
+    // all, may hold text written by whoever threw it: describeFailure
+    // keeps only its type — a TypeError whole, since the runtime builds it
+    // from type names.
+    final isException = error is Exception;
+    _logger.warning(
+      message,
+      error: isException ? error : null,
+      stackTrace: stackTrace,
+      attributes: {
+        'source': widget.source.cacheKey,
+        if (!isException) 'failure': describeFailure(error),
+      },
     );
   }
 

@@ -13,6 +13,43 @@ PdfOutlineNode _node(
 ]) =>
     PdfOutlineNode(title: title, dest: dest, children: children);
 
+/// Stands in for pdfrx's document: [pages] is filled by [_TaggedPage].
+class _TaggedDocument extends Fake implements PdfDocument {
+  @override
+  final List<PdfPage> pages = [];
+
+  /// Called on each page's read, before it answers.
+  void Function()? onRead;
+}
+
+/// A loaded page tagging [roots].
+class _TaggedPage extends Fake implements PdfPage, PdfPageStructTreeSource {
+  _TaggedPage(this.document, this.roots)
+      : pageNumber = document.pages.length + 1 {
+    document.pages.add(this);
+  }
+
+  @override
+  final _TaggedDocument document;
+  @override
+  final int pageNumber;
+  final List<PdfStructElement> roots;
+
+  @override
+  bool get isLoaded => true;
+
+  @override
+  Future<PdfPageStructTree?> loadStructTree({
+    PdfStructDetail detail = PdfStructDetail.textAndRects,
+  }) async {
+    document.onRead?.call();
+    return PdfPageStructTree(pageNumber, roots);
+  }
+}
+
+PdfStructContent _text(String text, {List<PdfRect>? rects}) =>
+    PdfStructContent(PdfStructResolved([PdfStructRun(text, rects: rects)]));
+
 void main() {
   group('tocEntriesFromOutline', () {
     test('keeps titles, pages and nesting', () {
@@ -282,6 +319,92 @@ void main() {
       ]);
 
       expect(entries.map((e) => e.title), ['A', 'B']);
+    });
+  });
+
+  group('taggedHeadings', () {
+    test("gives every page's headings, in page order", () async {
+      final document = _TaggedDocument();
+      _TaggedPage(document, [
+        PdfStructElement('H1', [_text('Report')]),
+      ]);
+      _TaggedPage(document, [
+        PdfStructElement('P', [_text('Body')]),
+      ]);
+      _TaggedPage(document, [
+        PdfStructElement('H2', [_text('Findings')]),
+      ]);
+
+      final headings = await taggedHeadings(document, stopped: () => false);
+
+      expect(headings, const [
+        (level: 1, title: 'Report', page: 1, top: null),
+        (level: 2, title: 'Findings', page: 3, top: null),
+      ]);
+    });
+
+    test('gives none once stopped', () async {
+      final document = _TaggedDocument();
+      _TaggedPage(document, [
+        PdfStructElement('H1', [_text('Report')]),
+      ]);
+      _TaggedPage(document, [
+        PdfStructElement('H2', [_text('Findings')]),
+      ]);
+      var stopped = false;
+      document.onRead = () => stopped = true;
+
+      final headings = await taggedHeadings(document, stopped: () => stopped);
+
+      expect(headings, isEmpty);
+    });
+  });
+
+  group('taggedHeadingsOn', () {
+    test('keeps level, page and where its content starts', () {
+      final headings = taggedHeadingsOn(
+        PdfPageStructTree(3, [
+          PdfStructElement('Sect', [
+            PdfStructElement('H1', [
+              _text('Report', rects: const [PdfRect(72, 760, 200, 740)]),
+            ]),
+            PdfStructElement('Chapter', [_text('Findings')],
+                standardType: 'H2'),
+          ]),
+        ]),
+      );
+
+      expect(headings, const [
+        (level: 1, title: 'Report', page: 3, top: 760),
+        (level: 2, title: 'Findings', page: 3, top: null),
+      ]);
+    });
+
+    test("prefers a heading's ActualText, trimmed, to its text", () {
+      final headings = taggedHeadingsOn(
+        PdfPageStructTree(1, [
+          PdfStructElement('H1', [_text('S u m')], actualText: '  Summary  '),
+          PdfStructElement('H2', [_text('Scope')], actualText: '   '),
+        ]),
+      );
+
+      expect(headings.map((h) => h.title), ['Summary', 'Scope']);
+    });
+
+    test('leaves out a heading whose text is empty or unknown', () {
+      final headings = taggedHeadingsOn(
+        PdfPageStructTree(1, [
+          PdfStructElement('H1', [_text('  ')]),
+          PdfStructElement('H2', const [
+            PdfStructContent(
+              PdfStructUnresolved(PdfStructUnresolvedReason.unavailable),
+            ),
+          ]),
+          PdfStructElement('H3', [_text('Kept')]),
+        ]),
+      );
+
+      expect(headings.map((h) => h.title), ['Kept']);
     });
   });
 }
