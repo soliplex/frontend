@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:soliplex_a2ui/soliplex_a2ui.dart';
@@ -1035,6 +1036,44 @@ void main() {
       final copy = tester.widget<CopyButton>(find.byType(CopyButton)).text;
       expect(copy, contains('"surfaceId": "$_a2uiId"'));
       expect(copy, isNot(contains('```a2ui')));
+    });
+
+    testWidgets('a reply copied while it streams keeps showing it was copied', (
+      tester,
+    ) async {
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async => null,
+      );
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      final reply = TextMessage.create(
+        id: 'reply',
+        user: ChatUser.assistant,
+        text: 'Here is',
+      );
+      Future<void> pumpReply(String text) => tester.pumpWidget(
+            scoped(
+              TextMessageTile(
+                isStreaming: true,
+                roomId: 'r',
+                message: reply.copyWith(text: text),
+              ),
+              bands: const {},
+              messages: [reply.copyWith(text: text)],
+            ),
+          );
+      await pumpReply('Here is');
+      await tester.tap(find.byType(CopyButton));
+      await tester.pump();
+      expect(find.byIcon(Icons.check), findsOneWidget);
+
+      await pumpReply('Here is the answer.');
+
+      expect(find.byIcon(Icons.check), findsOneWidget);
     });
 
     testWidgets('copying outside a scope copies the reply as written', (

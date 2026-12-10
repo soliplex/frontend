@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:signals_flutter/signals_flutter.dart' show Watch;
+import 'package:soliplex_a2ui/soliplex_a2ui.dart' show a2uiPlacedSurfaceIds;
 import 'package:soliplex_agent/soliplex_agent.dart';
 import 'package:soliplex_logging/soliplex_logging.dart';
 
@@ -751,11 +752,12 @@ class _ReplyCopyButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final store = A2uiScope.maybeOf(context)?.store;
     if (store == null) return CopyButton(text: text);
-    // Keyed so each text gets a tracked subscription: `Watch` re-runs a
-    // changed builder without tracking what it reads, and a reply's first
-    // text may hold no fence to read the store through.
+    // Keyed so each set of placed surfaces gets a tracked subscription:
+    // `Watch` re-runs a changed builder without tracking what it reads, and a
+    // reply's first text may hold no fence to read the store through. Keying
+    // on the whole text would reset the button's feedback on every delta.
     return Watch(
-      key: ValueKey(text),
+      key: ValueKey(a2uiPlacedSurfaceIds(text).join(' ')),
       (context) => CopyButton(text: store.copyableText(text)),
     );
   }
