@@ -22,8 +22,8 @@ import 'pdf_targets.dart';
 
 /// Builds the viewer for a cited document: [source] opened at [page], with
 /// [passage] marked once it is known, [banner] under its header, and
-/// [citedPages] — the pages its citations come from — to show alone; it
-/// tells [onPageCount] the document's page count once open.
+/// [citedPages] — the pages its citations come from — offered to show
+/// alone; it tells [onPageCount] the document's page count once open.
 typedef CitationPaneBuilder = Widget Function(
   PdfViewerSource source, {
   required int page,

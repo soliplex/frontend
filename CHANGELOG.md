@@ -29,7 +29,9 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 - **Contents** for a tagged PDF without a readable outline, from the headings its
   structure tags mark (H1 to H6), nested by their level. Tried after the
   outline and before headings detected in the indexed text, so it also
-  serves a PDF that isn't indexed.
+  serves a PDF that isn't indexed. A heading whose place on its page can't
+  be found goes where the heading before it on that page starts, or to the
+  page's top, and the Contents marks that heading instead.
 - A bar along the top of the PDF viewer shows how far down the pages shown
   you have scrolled.
 
@@ -38,16 +40,11 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 - The PDF viewer opens a citation on the whole document: *Only cited
   pages* starts off, and is in the View menu to turn on.
 - The PDF viewer keeps the reader's zoom when it goes to a citation, a
-  Contents entry, a page, Page Up or Page Down, or a link in the document.
-  It puts the place a little below and in from the view's top-left corner.
-  A page goes with its top at the view's top. Page Down on the last page
-  goes to its end. The Contents marks the entry jumped to until the view
-  moves. Otherwise it marks the heading that starts nearest at or above a
-  line a little below the view's top, or its bottom edge at the document's
-  end. A tagged heading whose place on its page can't be found goes where
-  the heading before it on that page starts, or to the page's top. The
-  Contents marks the heading before it instead, or with none before it,
-  the heading the reader is in.
+  Contents entry, a page, Page Up or Page Down, or a link in the document,
+  and puts the place a little below and in from the view's top-left corner.
+- The PDF viewer's Contents marks the entry jumped to until the view moves,
+  then the heading that starts nearest at or above a line a little below
+  the view's top, or its bottom edge at the document's end.
 - `soliplex_a2ui`: a surface id belongs to the first activity the app
   receives that creates it, as A2UI refuses a second `createSurface` for a
   surface that exists. A later activity creating the same id is refused: it
@@ -68,8 +65,9 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 ### Fixed
 
 - The PDF viewer's Contents leaves out an outline entry whose destination
-  names no page of the document, keeping the entries under it; it used to
-  list one that went nowhere.
+  names no page of the document, keeping the entries under it, and a
+  heading detected in indexed text on a page the file lacks; it used to
+  list ones that went nowhere.
 - The PDF viewer reads an encrypted PDF's copy permission from its copy
   bit, not its print bit (pdfrx #908), on iOS, macOS, Android, Windows and
   Linux. A PDF that allows printing but forbids copying is no longer

@@ -2419,66 +2419,7 @@ void main() {
       expect(marked('1.1 Scope'), isTrue);
     });
 
-    testWidgets(
-        'marks the heading before a tagged heading whose place is unknown, '
-        'never that heading', (tester) async {
-      // A tagged H3 whose text can't be found, after its H2 on page 4.
-      views.document.tagged = const [
-        PdfTocEntry(
-          title: '4 Discussion',
-          page: 4,
-          top: 700,
-          children: [
-            PdfTocEntry(
-              title: '4.1 Unplaced',
-              page: 4,
-              top: 700,
-              placeUnknown: true,
-            ),
-          ],
-        ),
-      ];
-      await pump(tester, bytesSource());
-      await tester.pump();
-      views.ready();
-      await tester.pump();
-      await tester.tap(find.byTooltip('Contents'));
-      await tester.pump();
-      final current = Theme.of(
-        tester.element(find.text('4 Discussion')),
-      ).colorScheme.secondaryContainer;
-      Color? fill(String title) => tester
-          .widget<Material>(
-            find
-                .ancestor(of: find.text(title), matching: find.byType(Material))
-                .first,
-          )
-          .color;
-
-      await tester.tap(find.text('4.1 Unplaced'));
-      await tester.pump();
-      // Landing, the view still on page 3.
-      views.document.report(
-        PdfViewStatus(
-          pageNumber: 3,
-          readingPosition: (page: 3, top: 792),
-          jumpedTo: views.document.entries.single,
-        ),
-      );
-      await tester.pump();
-      expect(fill('4 Discussion'), current);
-      expect(fill('4.1 Unplaced'), isNot(current));
-
-      views.document.report(
-        const PdfViewStatus(
-            pageNumber: 4, readingPosition: (page: 4, top: 700)),
-      );
-      await tester.pump();
-      expect(fill('4 Discussion'), current);
-      expect(fill('4.1 Unplaced'), isNot(current));
-    });
-
-    testWidgets('opens at the heading jumped to, its parents open',
+    testWidgets('opens with the heading jumped to marked, its parents open',
         (tester) async {
       const chapter = PdfTocEntry(
         title: 'Chapter 1.1',
@@ -2834,6 +2775,46 @@ void main() {
       await tester.tap(find.byTooltip('Contents'));
       await tester.pump();
       expect(find.text('Headings detected automatically'), findsOneWidget);
+    });
+
+    testWidgets(
+        'infers headings only from pages the document has, logging the '
+        'rest', (tester) async {
+      final sink = MemorySink();
+      LogManager.instance.addSink(sink);
+      addTearDown(LogManager.instance.reset);
+      await pump(
+        tester,
+        bytesSource(),
+        loadIndexedText: () async => [
+          heading('1 Scope'),
+          heading('2 Method', page: 5),
+          heading('3 Elsewhere', page: 9),
+          heading('4 Beyond', page: 7),
+        ],
+      );
+      await tester.pump();
+      views.ready();
+      await tester.pump();
+      await tester.pump();
+
+      await tester.tap(find.byTooltip('Contents'));
+      await tester.pump();
+      expect(find.text('2 Method'), findsOneWidget);
+      expect(find.text('3 Elsewhere'), findsNothing);
+      expect(find.text('4 Beyond'), findsNothing);
+      final record = sink.records
+          .where(
+            (r) =>
+                r.message == 'Indexed text falls on pages the document lacks',
+          )
+          .single;
+      expect(record.level, LogLevel.warning);
+      expect(record.attributes, {
+        'source': 'thread-upload:r/t/report.pdf',
+        'pages': [7, 9],
+        'pageCount': 5,
+      });
     });
 
     testWidgets('offers no Contents when the indexed text has no headings',

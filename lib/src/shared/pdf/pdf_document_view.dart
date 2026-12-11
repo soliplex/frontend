@@ -281,8 +281,8 @@ abstract interface class PdfDocumentController {
 
   /// Marks [passage] in the document, replacing any passage marked before;
   /// null clears the marks. With [reveal], it also goes to its first page's
-  /// anchor, or that page's context when the anchor is elsewhere; without,
-  /// the view stays where it is.
+  /// anchor, or with no anchor its context; without, the view stays where
+  /// it is.
   Future<void> showPassage(PdfPassage? passage, {bool reveal = true});
 
   /// Takes [blocks] — the document's text as it was indexed — and makes
@@ -311,8 +311,7 @@ abstract interface class PdfDocumentController {
   Future<List<PdfTocEntry>> loadTaggedHeadings();
 
   /// Goes to where [entry] starts, or to its page's top when it has no
-  /// height.
-  /// Shows every page first when its page is hidden.
+  /// height. Shows every page first when its page is hidden.
   Future<void> goToEntry(PdfTocEntry entry);
 }
 

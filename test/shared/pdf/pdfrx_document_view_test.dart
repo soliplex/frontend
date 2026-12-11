@@ -157,15 +157,6 @@ void main() {
     });
   });
 
-  group('readingLineDest', () {
-    test('puts the place the inset right of and below the view top-left', () {
-      expect(
-        readingLineDest(left: 72, top: 700, inset: 24),
-        (left: 48, top: 724),
-      );
-    });
-  });
-
   group('pagingStep', () {
     const shown = {2, 4, 6};
     // The heights it names: a page's top, and its bottom edge.

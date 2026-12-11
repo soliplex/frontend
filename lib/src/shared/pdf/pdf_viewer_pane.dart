@@ -473,11 +473,35 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
     // Fetched unasked, so a failure is only logged, by the fetch.
     final blocks = await _loadBlocks();
     if (blocks == null || !mounted || !identical(_document, document)) return;
-    final inferred = inferHeadings(blocks);
+    final inferred = inferHeadings(_blocksInDocument(blocks));
     if (inferred.isEmpty) return;
     setState(
       () => _toc = PdfToc(source: PdfTocSource.inferred, entries: inferred),
     );
+  }
+
+  /// [blocks] on pages the document has, logging the pages of the rest: the
+  /// index and the file disagree, and a heading there would lead to no page.
+  List<PdfTextBlock> _blocksInDocument(List<PdfTextBlock> blocks) {
+    final pageCount = _pageCount;
+    bool inDocument(int page) => page >= 1 && page <= pageCount;
+    final missing = {
+      for (final block in blocks)
+        if (!inDocument(block.box.page)) block.box.page,
+    };
+    if (missing.isEmpty) return blocks;
+    _logger.warning(
+      'Indexed text falls on pages the document lacks',
+      attributes: {
+        'source': widget.source.cacheKey,
+        'pages': missing.toList()..sort(),
+        'pageCount': pageCount,
+      },
+    );
+    return [
+      for (final block in blocks)
+        if (inDocument(block.box.page)) block,
+    ];
   }
 
   void _logContentsFailure(

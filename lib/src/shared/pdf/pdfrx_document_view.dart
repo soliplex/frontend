@@ -255,9 +255,9 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     );
     if (step == null) return null;
     _pagedTo = step.page;
-    // A step to the last page shown's bottom edge ends with that edge at
-    // the view's bottom, not on the reading line: the page ends the
-    // document.
+    // A step to the last page shown's bottom edge stops at the document's
+    // end, that edge just above the view's bottom, not on the reading line:
+    // the page ends the document.
     unawaited(
       _goToPlace(
         step.page,
@@ -315,11 +315,12 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
 
   /// Puts the place at [left] and [top] on [page], in points from the left
   /// and bottom edges of the page as shown, turned by its rotation, at the
-  /// start of the reading line, at the current zoom, as [readingLineDest]
-  /// says. A null [top] is the page's top, a null [left] its left edge. A
-  /// page outside the document is the nearest one in it: a citation's page,
-  /// and a heading found in the indexed text, can name a page the file
-  /// lacks. False when another move cancelled it.
+  /// start of the reading line, at the current zoom: the view's top-left
+  /// corner goes the reading line's depth above and left of it. pdfrx keeps
+  /// that corner on the page, so a place nearer the page's top or left edge
+  /// than that goes with the edge at the view's. A null [top] is the page's
+  /// top, a null [left] its left edge. A page outside the document is the nearest one in it: a citation's page
+  /// can name a page the file lacks. False when another move cancelled it.
   ///
   /// Async, so a failure reaches the caller as the returned future's error,
   /// as pdfrx's own moves' do, never as a throw where it is called.
@@ -332,13 +333,14 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     final number = page.clamp(1, _viewer.pageCount);
     final pdfPage = _viewer.document.pages[number - 1];
     final laidOut = _viewer.layout.pageLayouts[number - 1];
-    final dest = readingLineDest(
-      left: left ?? 0,
-      top: top ?? pdfPage.height,
-      inset: _readingLineBelowTop * pdfPage.width / laidOut.width,
-    );
+    // The reading line's depth in points: PDF y runs up the page.
+    final inset = _readingLineBelowTop * pdfPage.width / laidOut.width;
     return _viewer.goToDest(
-      PdfDest(number, PdfDestCommand.xyz, [dest.left, dest.top, null]),
+      PdfDest(number, PdfDestCommand.xyz, [
+        (left ?? 0) - inset,
+        (top ?? pdfPage.height) + inset,
+        null,
+      ]),
       duration: duration,
     );
   }
@@ -606,7 +608,9 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
   }
 
   /// Opens [link]'s URL, or goes to its destination. A destination to no
-  /// page of the document leads nowhere, as a link with neither does.
+  /// page of the document leads nowhere, as a link with neither does. A
+  /// destination is measured on the page as stored, unturned, so on a page
+  /// with a rotation it misses its place.
   void _onLinkTap(PdfLink link) {
     final url = link.url;
     if (url != null) {
@@ -862,6 +866,7 @@ List<PdfLeveledHeading> taggedHeadingsOn(PdfPageStructTree tree) {
 /// How far down a document [documentHeight] tall [view] has scrolled,
 /// from 0 at its top to 1 at its end; null while all of it fits in the
 /// view, when there is nowhere to scroll.
+@visibleForTesting
 double? scrollProgressIn({required Rect view, required double documentHeight}) {
   final travel = documentHeight - view.height;
   if (travel <= 0) return null;
@@ -871,20 +876,9 @@ double? scrollProgressIn({required Rect view, required double documentHeight}) {
 /// How far below the view's top, in logical pixels, the reading line runs:
 /// where a jump puts its place, and where the reader's position is read.
 /// Never more than a quarter of the view's shorter side.
+@visibleForTesting
 double readingLineBelowTop(Size viewSize) =>
     min(SoliplexSpacing.s6 * 2, viewSize.shortestSide / 4);
-
-/// The point, in points from a page's left and bottom edges, to put at the
-/// view's top-left corner so the place at [left] and [top] lands [inset]
-/// points right of and below it: its top on the reading line. pdfrx keeps
-/// the point on the page, so a place nearer the page's top or left edge
-/// than the inset goes with that edge at the view's.
-({double left, double top}) readingLineDest({
-  required double left,
-  required double top,
-  required double inset,
-}) =>
-    (left: left - inset, top: top + inset);
 
 /// Where on its page [dest] points, in points from the page's left and
 /// bottom edges: each null where its command names none.

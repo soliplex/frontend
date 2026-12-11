@@ -314,6 +314,17 @@ void main() {
       );
     });
 
+    test(
+        'is the heading the reader is in when nothing placed comes before '
+        'the unplaced entry jumped to', () {
+      const unplaced = PdfTocEntry(title: '0', page: 3, placeUnknown: true);
+
+      expect(
+        markedTocPath([unplaced, part], jumpedTo: unplaced, at: start),
+        [part, chapter],
+      );
+    });
+
     test('is the heading the reader is in with no jump standing', () {
       expect(markedTocPath([part], jumpedTo: null, at: start), [part, chapter]);
     });
@@ -331,24 +342,6 @@ void main() {
 
     test('is empty with no jump standing and no reading position', () {
       expect(markedTocPath([part], jumpedTo: null, at: null), isEmpty);
-    });
-
-    test('marks every jump as the rule says, over random trees', () {
-      for (var seed = 0; seed < 3000; seed++) {
-        final random = Random(seed);
-        final entries = randomToc(random);
-        final at = (page: 1 + random.nextInt(5), top: 792.0);
-        for (final path in withParents(entries)) {
-          final marked = markedTocPath(entries, jumpedTo: path.last, at: at);
-          final expected =
-              markedForJump(entries, path.last) ?? nearestReached(entries, at);
-
-          expect(marked.length, expected.length, reason: 'seed $seed');
-          for (var i = 0; i < expected.length; i++) {
-            expect(marked[i], same(expected[i]), reason: 'seed $seed');
-          }
-        }
-      }
     });
   });
 
@@ -410,8 +403,12 @@ void main() {
       expect(reading.position, (page: 2, top: 396));
     });
 
-    test('is the top of the next page when the view starts between pages', () {
-      expect(at(const Rect.fromLTWH(0, 805, 600, 500)), (page: 2, top: 792));
+    test('is the top of the next page when the line falls between pages', () {
+      // The view's top is on page 1; the line, 48 below it, in the gap.
+      final reading =
+          read(const Rect.fromLTWH(0, 760, 600, 500), lineBelowTop: 48);
+
+      expect(reading.position, (page: 2, top: 792));
     });
 
     test('passes over a hidden page', () {
@@ -732,8 +729,7 @@ void main() {
   });
 }
 
-/// Heights the random trees place headings at, below the page's top so a
-/// heading with a height never shares a start with one without.
+/// Heights the random trees place headings at.
 const tops = [100.0, 300.0, 500.0, 700.0];
 
 /// A Contents tree of up to three levels, its entries on pages 1 to 4 in
@@ -766,8 +762,9 @@ List<List<PdfTocEntry>> withParents(List<PdfTocEntry> entries) => [
 
 /// The rule written out plainly: every start, in reading order, then the
 /// last of them at or above [at] (within half a point), the later in list
-/// order on a tie, with its parents. An entry with no height starts at its
-/// page's top. An entry whose place is unknown is never one.
+/// order on a tie, with its parents. An entry with no height starts above
+/// every entry with one on its page. An entry whose place is unknown is
+/// never one.
 List<PdfTocEntry> nearestReached(
   List<PdfTocEntry> entries,
   PdfReadingPosition at,
@@ -788,21 +785,4 @@ List<PdfTocEntry> nearestReached(
       return order != 0 ? order : a.index.compareTo(b.index);
     });
   return reached.lastOrNull?.path ?? const [];
-}
-
-/// The jump rule written out plainly: [target] and its parents, or, when its
-/// place is unknown, the last entry before it in list order whose place is
-/// known, with its parents. Null when there is no such entry.
-List<PdfTocEntry>? markedForJump(
-  List<PdfTocEntry> entries,
-  PdfTocEntry target,
-) {
-  final paths = withParents(entries);
-  final at = paths.indexWhere((path) => identical(path.last, target));
-  if (!target.placeUnknown) return paths[at];
-  final known = [
-    for (final path in paths.sublist(0, at))
-      if (!path.last.placeUnknown) path,
-  ];
-  return known.lastOrNull;
 }

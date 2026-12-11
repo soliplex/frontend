@@ -312,8 +312,7 @@ const _reachedWithin = 0.5;
 /// its headings out of page order, and a heading can sit higher on its page
 /// than the heading it is nested under. A heading with no height starts
 /// above every heading with one on its page. A heading whose place is
-/// unknown is never one. Empty
-/// before the first heading.
+/// unknown is never one. Empty before the first heading.
 @visibleForTesting
 List<PdfTocEntry> currentTocPath(
   List<PdfTocEntry> entries,
