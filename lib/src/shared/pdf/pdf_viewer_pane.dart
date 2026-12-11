@@ -869,7 +869,14 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
             searching: _searching,
             canSearch: document != null,
             onContents: _toc == null ? null : _toggleContents,
-            readingContents: _readingContents,
+            // The contents can only be read once the document opens, so
+            // the wait for it counts as reading them.
+            readingContents: _readingContents ||
+                (document == null &&
+                    switch (_phase) {
+                      _Fetching() || _Ready() => true,
+                      _TooLarge() || _Failed() => false,
+                    }),
             contentsOpen: _contentsOpen && _wide,
             onSearch: _toggleSearch,
             viewOptions: document == null || _viewOptions(document).isEmpty
