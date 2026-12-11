@@ -2871,6 +2871,43 @@ void main() {
         await tester.pump();
       }
 
+      testWidgets('says so while the file is fetched and opened',
+          (tester) async {
+        final pending = Completer<Uint8List>();
+        await pump(tester, bytesSource(fetch: () => pending.future));
+
+        expect(find.byTooltip('Reading contents'), findsOneWidget);
+        expect(find.byIcon(Icons.picture_as_pdf_outlined), findsNothing);
+
+        pending.complete(_pdf);
+        await tester.pump();
+        expect(find.byTooltip('Reading contents'), findsOneWidget);
+      });
+
+      testWidgets('turns to the file icon when the document fails to open',
+          (tester) async {
+        await pump(tester, bytesSource());
+        await tester.pump();
+
+        views.last.onLoadFailed(Exception('bad'), null);
+        await tester.pump();
+
+        expect(find.byTooltip('Reading contents'), findsNothing);
+        expect(find.byIcon(Icons.picture_as_pdf_outlined), findsOneWidget);
+      });
+
+      testWidgets('stops when the file is too large to open', (tester) async {
+        await pump(
+          tester,
+          bytesSource(
+            fetch: () async => Uint8List(pdfViewerSizeCapBytes + 1),
+          ),
+        );
+        await tester.pump();
+
+        expect(find.byTooltip('Reading contents'), findsNothing);
+      });
+
       testWidgets('says so in place of the file icon until the outline is read',
           (tester) async {
         final outline = Completer<List<PdfTocEntry>>();
@@ -2937,15 +2974,15 @@ void main() {
         }
       });
 
-      testWidgets('stops when another document replaces the one being read',
+      testWidgets(
+          "ends with the replacing document's read, the replaced one's pending",
           (tester) async {
         views.document.outlineLater = Completer<List<PdfTocEntry>>().future;
         await openReading(tester);
         expect(find.byTooltip('Reading contents'), findsOneWidget);
 
         views.document = FakePdfDocument();
-        await pump(tester, bytesSource(key: 'thread-upload:r/t/other.pdf'));
-        await tester.pump();
+        await openReading(tester, key: 'thread-upload:r/t/other.pdf');
 
         expect(find.byTooltip('Reading contents'), findsNothing);
         expect(find.byIcon(Icons.picture_as_pdf_outlined), findsOneWidget);
