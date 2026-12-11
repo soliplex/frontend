@@ -1319,7 +1319,8 @@ void main() {
       await tester.pump();
       views.ready();
       await tester.pump();
-      // Off by default; most of these tests are about what it shows.
+      // Only cited pages is off by default. Most of these tests are about
+      // the pages it shows.
       if (onlyCited) await toggleView(tester, 'Only cited pages');
     }
 
@@ -1342,6 +1343,10 @@ void main() {
       // The passage's own page joins the citations'.
       expect(views.document.onlyPages.last, {2, 3, 4});
       expect(find.textContaining('3 cited pages shown'), findsOneWidget);
+      expect(
+        views.document.passages.last,
+        PdfPassage(anchor: passage.anchor),
+      );
     });
 
     group('cited pages the document lacks', () {
@@ -2174,6 +2179,21 @@ void main() {
       expect(reading, isNot(const PdfViewStatus()));
       expect(
           reading.copyWith(pageNumber: 3).readingPosition, (page: 2, top: 90));
+      const entry = PdfTocEntry(title: 'Summary', page: 2);
+      final jumped = const PdfViewStatus().copyWith(jumpedTo: () => entry);
+      expect(jumped, const PdfViewStatus(jumpedTo: entry));
+      expect(jumped.hashCode, const PdfViewStatus(jumpedTo: entry).hashCode);
+      // An equal entry elsewhere in the Contents is another jump.
+      expect(
+        jumped,
+        isNot(
+          PdfViewStatus(
+            jumpedTo: PdfTocEntry(title: entry.title, page: entry.page),
+          ),
+        ),
+      );
+      expect(jumped.copyWith(pageNumber: 3).jumpedTo, same(entry));
+      expect(jumped.copyWith(jumpedTo: () => null).jumpedTo, isNull);
     });
   });
   group('contents', () {
@@ -2326,6 +2346,49 @@ void main() {
       await tester.pump();
       expect(find.text('1.1 Scope'), findsNothing);
       expect(fill('1 Introduction'), current);
+    });
+
+    testWidgets('marks the heading jumped to while the jump stands',
+        (tester) async {
+      await open(tester);
+      await tester.tap(find.byTooltip('Contents'));
+      await tester.pump();
+      final current = Theme.of(
+        tester.element(find.text('2 Method')),
+      ).colorScheme.secondaryContainer;
+      bool marked(String title) =>
+          tester
+              .widget<Material>(
+                find
+                    .ancestor(
+                      of: find.text(title),
+                      matching: find.byType(Material),
+                    )
+                    .first,
+              )
+              .color ==
+          current;
+
+      // The reader is in 1.1, but the jump went to 1.
+      views.document.report(
+        const PdfViewStatus(
+          pageNumber: 2,
+          readingPosition: (page: 2, top: 640),
+          jumpedTo: intro,
+        ),
+      );
+      await tester.pump();
+      expect(marked('1 Introduction'), isTrue);
+      expect(marked('1.1 Scope'), isFalse);
+
+      views.document.report(
+        const PdfViewStatus(
+          pageNumber: 2,
+          readingPosition: (page: 2, top: 640),
+        ),
+      );
+      await tester.pump();
+      expect(marked('1.1 Scope'), isTrue);
     });
 
     testWidgets('opens scrolled to the heading the reader is in',

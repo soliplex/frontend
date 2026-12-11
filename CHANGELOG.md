@@ -30,16 +30,18 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   structure tags mark (H1 to H6), nested by their level. Tried after the
   outline and before headings detected in the indexed text, so it also
   serves a PDF that isn't indexed.
-- A bar along the top of the PDF viewer's document shows how far down it
+- A bar along the top of the PDF viewer shows how far down the document
   you have scrolled.
 
 ### Changed
 
 - The PDF viewer opens a citation on the whole document: *Only cited
   pages* starts off, and is in the View menu to turn on.
-- Going to a citation in the PDF viewer leaves room around its passage,
-  and going to a Contents heading leaves room above it, rather than
-  fitting them to the view's edges.
+- The PDF viewer keeps the reader's zoom when it goes to a citation, a
+  Contents entry, a page or a link in the document, and puts the place a
+  little below the view's top. A page goes with its top at the view's top.
+  The Contents marks the entry jumped to until the view moves. Otherwise it
+  marks the heading that starts nearest at or above that point.
 - `soliplex_a2ui`: a surface id belongs to the first activity the app
   receives that creates it, as A2UI refuses a second `createSurface` for a
   surface that exists. A later activity creating the same id is refused: it

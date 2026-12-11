@@ -63,18 +63,24 @@ class _PdfTocPanelState extends State<PdfTocPanel> {
   /// in, which is then scrolled to.
   void _expandInitially() {
     _expanded.addAll(widget.toc.entries.where((e) => e.children.isNotEmpty));
-    final at = widget.status.value.readingPosition;
-    final path = at == null ? null : currentTocPath(widget.toc.entries, at);
-    if (path != null && path.isNotEmpty) {
-      _expanded.addAll(path.sublist(0, path.length - 1));
-    }
-    _openedAt = path?.lastOrNull;
+    final path = _markedPath();
+    if (path.isNotEmpty) _expanded.addAll(path.sublist(0, path.length - 1));
+    _openedAt = path.lastOrNull;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final current = _openedAtKey.currentContext;
       if (mounted && current != null && current.mounted) {
         Scrollable.ensureVisible(current, alignment: 0.3);
       }
     });
+  }
+
+  List<PdfTocEntry> _markedPath() {
+    final status = widget.status.value;
+    return markedTocPath(
+      widget.toc.entries,
+      jumpedTo: status.jumpedTo,
+      at: status.readingPosition,
+    );
   }
 
   void _toggle(PdfTocEntry entry) => setState(() {
@@ -137,13 +143,7 @@ class _PdfTocPanelState extends State<PdfTocPanel> {
         const Divider(height: 1),
         Expanded(
           child: Watch((context) {
-            final at = widget.status.value.readingPosition;
-            final current = at == null
-                ? null
-                : currentTocRow(
-                    currentTocPath(widget.toc.entries, at),
-                    _expanded,
-                  );
+            final current = currentTocRow(_markedPath(), _expanded);
             return SingleChildScrollView(
               padding: const EdgeInsets.symmetric(vertical: SoliplexSpacing.s2),
               child: Column(
@@ -261,30 +261,65 @@ class _EntryRow extends StatelessWidget {
   }
 }
 
+/// The headings, outermost first, that the Contents marks: the entry
+/// [jumpedTo] and its parents, while it is in [entries]; otherwise
+/// [currentTocPath] at [at]. Empty with neither.
+@visibleForTesting
+List<PdfTocEntry> markedTocPath(
+  List<PdfTocEntry> entries, {
+  required PdfTocEntry? jumpedTo,
+  required PdfReadingPosition? at,
+}) {
+  if (jumpedTo != null) {
+    final path = _pathTo(entries, jumpedTo);
+    if (path != null) return path;
+  }
+  return at == null ? const [] : currentTocPath(entries, at);
+}
+
+/// The path from [entries] down to the very object [target], outermost
+/// first; null when it isn't there.
+List<PdfTocEntry>? _pathTo(List<PdfTocEntry> entries, PdfTocEntry target) {
+  for (final entry in entries) {
+    if (identical(entry, target)) return [entry];
+    final below = _pathTo(entry.children, target);
+    if (below != null) return [entry, ...below];
+  }
+  return null;
+}
+
 /// How far, in PDF points, the view may stop short of a heading and still
-/// have reached it: a jump puts a heading at the view's top edge, give or
-/// take rounding.
+/// have reached it: a jump puts a heading on the reading line or above it,
+/// give or take rounding.
 const _reachedWithin = 0.5;
 
-/// The headings, outermost first, that the reader at [at] is in: the last
-/// heading, in reading order, that starts at or above it, and its parents.
-/// A heading with no height starts its page. Empty before the first heading.
+/// The headings, outermost first, that the reader at [at] is in: of the
+/// headings that start at or above it, the one that starts nearest it, and
+/// its parents. Of two that start at the same place, the later in the list.
+/// Positions decide, not the list's order or nesting: an outline can list
+/// its headings out of page order, and a heading with no height starts its
+/// page, above a parent placed lower on it. Empty before the first heading.
 @visibleForTesting
 List<PdfTocEntry> currentTocPath(
   List<PdfTocEntry> entries,
   PdfReadingPosition at,
 ) {
+  double top(PdfTocEntry entry) => entry.top ?? double.infinity;
   bool reached(PdfTocEntry entry) =>
       entry.page < at.page ||
-      entry.page == at.page &&
-          (entry.top ?? double.infinity) >= at.top - _reachedWithin;
+      entry.page == at.page && top(entry) >= at.top - _reachedWithin;
+  bool notAbove(PdfTocEntry entry, PdfTocEntry other) =>
+      entry.page > other.page ||
+      entry.page == other.page && top(entry) <= top(other);
 
   var path = <PdfTocEntry>[];
   void visit(List<PdfTocEntry> level, List<PdfTocEntry> above) {
     for (final entry in level) {
-      if (!reached(entry)) continue;
-      path = [...above, entry];
-      visit(entry.children, path);
+      final here = [...above, entry];
+      if (reached(entry) && (path.isEmpty || notAbove(entry, path.last))) {
+        path = here;
+      }
+      visit(entry.children, here);
     }
   }
 

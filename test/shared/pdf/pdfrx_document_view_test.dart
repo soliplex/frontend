@@ -61,21 +61,21 @@ void main() {
     });
   });
 
-  group('focusMargin', () {
-    test('leaves 48 pixels in a view with room for them', () {
-      expect(focusMargin(const Size(800, 600)), 48);
+  group('readingLineBelowTop', () {
+    test('is 48 pixels in a view with room for them', () {
+      expect(readingLineBelowTop(const Size(800, 600)), 48);
     });
 
-    test('keeps half the shorter side for the passage in a small view', () {
-      expect(focusMargin(const Size(300, 120)), 30);
+    test('stays in the top quarter of the shorter side in a small view', () {
+      expect(readingLineBelowTop(const Size(300, 120)), 30);
     });
   });
 
-  group('headingDestTop', () {
-    test('lands the heading the margin below the view top', () {
+  group('readingLineDestTop', () {
+    test('lands the place the margin below the view top', () {
       // 2 pixels a point: 48 pixels is 24 points above the heading.
       expect(
-        headingDestTop(
+        readingLineDestTop(
           top: 700,
           pageHeight: 792,
           pixelsPerPoint: 2,
@@ -87,7 +87,7 @@ void main() {
 
     test('goes no higher than the top of the page', () {
       expect(
-        headingDestTop(
+        readingLineDestTop(
           top: 780,
           pageHeight: 792,
           pixelsPerPoint: 2,

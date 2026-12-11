@@ -22,6 +22,7 @@ class PdfViewStatus {
     this.checkedEveryPage = false,
     this.onlyPages,
     this.readingPosition,
+    this.jumpedTo,
     this.scrollProgress,
   });
 
@@ -56,16 +57,22 @@ class PdfViewStatus {
   final Set<int>? onlyPages;
 
   /// Where the reader is, to place them among the document's headings: the
-  /// heading last jumped to, while the jump lands and while the view stays
-  /// where it left it; otherwise the point at the view's top edge, or at its
-  /// bottom edge once the view has scrolled to the document's end, where the
-  /// last headings can never rise to the top. Null until the document has
-  /// laid out.
+  /// point on the reading line (see [PdfDocumentController]), or on the
+  /// view's bottom edge once the view has scrolled to the document's end,
+  /// where the last headings can never rise to the line. Null until the
+  /// document has laid out.
   final PdfReadingPosition? readingPosition;
 
-  /// How far down the document the view has scrolled, from 0 at its top to
-  /// 1 at its end; null until it has laid out, and while the whole of it
-  /// fits in the view.
+  /// The Contents entry last jumped to, while the jump lands and while the
+  /// view stays where it left it; null otherwise. [readingPosition] can't
+  /// name it: entries can share a start, and near the document's end a jump
+  /// stops short of the reading line. Compared by identity, since two equal
+  /// entries are still different rows.
+  final PdfTocEntry? jumpedTo;
+
+  /// How far down the pages shown the view has scrolled, from 0 at their
+  /// top to 1 at their end. Null until they have laid out, and while all of
+  /// them fit in the view.
   final double? scrollProgress;
 
   PdfViewStatus copyWith({
@@ -79,6 +86,7 @@ class PdfViewStatus {
     bool? checkedEveryPage,
     Set<int>? Function()? onlyPages,
     PdfReadingPosition? readingPosition,
+    PdfTocEntry? Function()? jumpedTo,
     double? Function()? scrollProgress,
   }) =>
       PdfViewStatus(
@@ -94,6 +102,7 @@ class PdfViewStatus {
         checkedEveryPage: checkedEveryPage ?? this.checkedEveryPage,
         onlyPages: onlyPages == null ? this.onlyPages : onlyPages(),
         readingPosition: readingPosition ?? this.readingPosition,
+        jumpedTo: jumpedTo == null ? this.jumpedTo : jumpedTo(),
         scrollProgress:
             scrollProgress == null ? this.scrollProgress : scrollProgress(),
       );
@@ -111,6 +120,7 @@ class PdfViewStatus {
       other.checkedEveryPage == checkedEveryPage &&
       setEquals(other.onlyPages, onlyPages) &&
       other.readingPosition == readingPosition &&
+      identical(other.jumpedTo, jumpedTo) &&
       other.scrollProgress == scrollProgress;
 
   @override
@@ -125,6 +135,7 @@ class PdfViewStatus {
         checkedEveryPage,
         onlyPages == null ? null : Object.hashAllUnordered(onlyPages!),
         readingPosition,
+        identityHashCode(jumpedTo),
         scrollProgress,
       );
 }
@@ -239,9 +250,17 @@ class PdfTextBlock {
 /// Drives an open document. The pane holds one per document it shows; the
 /// real one wraps pdfrx, and tests supply a fake so no widget test loads
 /// PDFium.
+///
+/// Going to a place in the document (a page, a Contents entry, a passage, a
+/// link in the PDF) keeps the zoom and puts the place on the reading line, a
+/// short way below the view's top, as near as the document's end allows. A
+/// place nearer its page's top than the line is goes with the page's top at
+/// the view's top, so it lands above the line. None of these moves changes
+/// the zoom, and a search only scrolls its match into view.
 abstract interface class PdfDocumentController {
   ReadonlySignal<PdfViewStatus> get status;
 
+  /// Puts [pageNumber]'s top at the view's top.
   Future<void> goToPage(int pageNumber);
   Future<void> zoomIn();
   Future<void> zoomOut();
@@ -258,8 +277,8 @@ abstract interface class PdfDocumentController {
   Future<PdfSelectedText?> takeSelection();
 
   /// Marks [passage] in the document, replacing any passage marked before;
-  /// null clears the marks. With [reveal], it also brings its first page's
-  /// anchor into view, zoomed to fit; without, the view stays where it is.
+  /// null clears the marks. With [reveal], it also goes to its first page's
+  /// anchor; without, the view stays where it is.
   Future<void> showPassage(PdfPassage? passage, {bool reveal = true});
 
   /// Takes [blocks] — the document's text as it was indexed — and makes
@@ -287,10 +306,8 @@ abstract interface class PdfDocumentController {
   /// fails.
   Future<List<PdfTocEntry>> loadTaggedHeadings();
 
-  /// Brings [entry]'s heading to the top of the view, as near as the
-  /// document's end allows, showing every page first when its page is
-  /// hidden. An entry with no height goes to its page, which is centred when
-  /// shorter than the view.
+  /// Goes to [entry]'s heading, or to its page's top when it has no height.
+  /// Shows every page first when its page is hidden.
   Future<void> goToEntry(PdfTocEntry entry);
 }
 

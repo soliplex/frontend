@@ -136,6 +136,7 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
       pageHeights: [for (final page in _viewer.document.pages) page.height],
       view: view,
       documentHeight: layout.documentSize.height,
+      lineBelowTop: readingLineBelowTop(_viewer.viewSize) / _viewer.currentZoom,
       jumpedTo: _jumpedTo,
       settled: settled,
     );
@@ -149,6 +150,7 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
       (s) => s.copyWith(
         pageNumber: page,
         readingPosition: position,
+        jumpedTo: () => jump?.entry,
         scrollProgress: () => progress,
       ),
     );
@@ -164,8 +166,7 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
       );
 
   @override
-  Future<void> goToPage(int pageNumber) =>
-      _viewer.goToPage(pageNumber: pageNumber, anchor: PdfPageAnchor.top);
+  Future<void> goToPage(int pageNumber) => _goToPlace(pageNumber, null);
 
   @override
   Future<void> zoomIn() => _viewer.zoomUp();
@@ -249,12 +250,15 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     );
     if (step == null) return null;
     _pagedTo = step.page;
+    const duration = Duration(milliseconds: 100);
     unawaited(
-      _viewer.goToPage(
-        pageNumber: step.page,
-        anchor: step.anchor,
-        duration: const Duration(milliseconds: 100),
-      ),
+      step.anchor == PdfPageAnchor.top
+          ? _goToPlace(step.page, null, duration: duration)
+          : _viewer.goToPage(
+              pageNumber: step.page,
+              anchor: step.anchor,
+              duration: duration,
+            ),
     );
     return true;
   }
@@ -279,41 +283,37 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
   @override
   Future<void> goToEntry(PdfTocEntry entry) async {
     if (!await _reveal(entry.page) || !_viewer.isReady) return;
-    final top = entry.top;
-    final at = (
-      page: entry.page,
-      top: top ?? _viewer.document.pages[entry.page - 1].height,
-    );
-    // Recorded before the animation, whose frames would otherwise mark the
-    // headings it passes, and at the document's end the last ones.
-    final landing = (at: at, view: null);
+    // Recorded before the animation, whose frames pass other headings.
+    final landing = (entry: entry, view: null);
     _jumpedTo = landing;
     _onViewChanged();
-    var went = true;
-    if (top == null) {
-      await _viewer.goToPage(
-        pageNumber: entry.page,
-        anchor: PdfPageAnchor.top,
-      );
-    } else {
-      // XYZ with no left and no zoom keeps both, and puts the height it
-      // names at the view's top edge: a little above the heading, so it
-      // lands with room above it.
-      final page = _viewer.document.pages[entry.page - 1];
-      final laidOut = _viewer.layout.pageLayouts[entry.page - 1];
-      final destTop = headingDestTop(
-        top: top,
-        pageHeight: page.height,
-        pixelsPerPoint: _viewer.currentZoom * laidOut.width / page.width,
-        margin: focusMargin(_viewer.viewSize),
-      );
-      went = await _viewer.goToDest(
-        PdfDest(entry.page, PdfDestCommand.xyz, [null, destTop, null]),
-      );
-    }
+    final went = await _goToPlace(entry.page, entry.top);
     if (!mounted || _jumpedTo != landing) return;
-    _jumpedTo = went ? (at: at, view: _viewer.visibleRect) : null;
+    _jumpedTo = went ? (entry: entry, view: _viewer.visibleRect) : null;
     _onViewChanged();
+  }
+
+  /// Puts the height [top] on [page], in points from its bottom, on the
+  /// reading line at the current zoom, as [readingLineDestTop] says. A null
+  /// [top] is the page's top. The view moves to the page's left edge. False
+  /// when another move cancelled it.
+  Future<bool> _goToPlace(
+    int page,
+    double? top, {
+    Duration duration = const Duration(milliseconds: 200),
+  }) {
+    final pdfPage = _viewer.document.pages[page - 1];
+    final laidOut = _viewer.layout.pageLayouts[page - 1];
+    final destTop = readingLineDestTop(
+      top: top ?? pdfPage.height,
+      pageHeight: pdfPage.height,
+      pixelsPerPoint: _viewer.currentZoom * laidOut.width / pdfPage.width,
+      margin: readingLineBelowTop(_viewer.viewSize),
+    );
+    return _viewer.goToDest(
+      PdfDest(page, PdfDestCommand.xyz, [null, destTop, null]),
+      duration: duration,
+    );
   }
 
   /// Copies the selected text, its pages joined as [copyPageTexts] joins
@@ -360,25 +360,7 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     }
     final focus = _passageFocus();
     if (focus == null) return;
-    // Zooms to fit the passage, as opening a citation should, with room
-    // around it; as pdfrx's own fit does, a passage taller or wider than
-    // the view shows its middle rather than zooming out to all of it.
-    final area = _viewer.calcRectForRectInsidePage(
-      pageNumber: focus.page,
-      rect: focus.rect,
-    );
-    final view = _viewer.visibleRect.size;
-    final shown = Rect.fromCenter(
-      center: area.center,
-      width: min(area.width, view.width),
-      height: min(area.height, view.height),
-    );
-    await _viewer.goTo(
-      _viewer.calcMatrixForRect(
-        shown,
-        margin: focusMargin(_viewer.viewSize),
-      ),
-    );
+    await _goToPlace(focus.page, focus.rect.top);
   }
 
   /// Where the passage is: its first page's anchor, or that page's context
@@ -572,11 +554,7 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     // pdfrx's own opening jump names no edge, which on the last page lands
     // at its end.
     unawaited(
-      viewer.goToPage(
-        pageNumber: widget.request.initialPage,
-        anchor: PdfPageAnchor.top,
-        duration: Duration.zero,
-      ),
+      _goToPlace(widget.request.initialPage, null, duration: Duration.zero),
     );
     widget.request.onReady(this);
     unawaited(_findTextlessPages(document));
@@ -618,8 +596,8 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     final url = link.url;
     if (url != null) {
       unawaited(launchMarkdownLink(url.toString()));
-    } else if (link.dest != null) {
-      unawaited(_viewer.goToDest(link.dest));
+    } else if (link.dest case final dest?) {
+      unawaited(_goToPlace(dest.pageNumber, _destTop(dest)));
     }
   }
 
@@ -830,17 +808,16 @@ double? scrollProgressIn({required Rect view, required double documentHeight}) {
   return (view.top / travel).clamp(0.0, 1.0);
 }
 
-/// The room, in logical pixels, left around a citation's passage and above
-/// a Contents heading when the view goes to it; less in a view too small
-/// to spare it, which keeps at least half its shorter side for the
-/// passage.
-double focusMargin(Size viewSize) =>
+/// How far below the view's top, in logical pixels, the reading line runs:
+/// where a jump puts its place, and where the reader's position is read. Less in a
+/// small view, which keeps the line in the top quarter of its shorter side.
+double readingLineBelowTop(Size viewSize) =>
     min(SoliplexSpacing.s6 * 2, viewSize.shortestSide / 4);
 
 /// The height, in points from the page's bottom, to put at the view's top
-/// edge so a heading at [top] lands [margin] logical pixels below it, at
-/// [pixelsPerPoint]; no higher than the page's top.
-double headingDestTop({
+/// edge so the height [top] lands [margin] logical pixels below it, on the
+/// reading line, at [pixelsPerPoint]. Never higher than the page's top.
+double readingLineDestTop({
   required double top,
   required double pageHeight,
   required double pixelsPerPoint,
@@ -864,37 +841,36 @@ double? _destTop(PdfDest dest) {
 /// or end to be there.
 const _documentEdgeWithin = 1.0;
 
-/// A jump to a heading: where it put the reader, and the view it left; null
-/// while it is still landing.
-typedef PdfTocJump = ({PdfReadingPosition at, Rect? view});
+/// A jump to a Contents [entry], and the view it left; [view] is null while
+/// the jump is still landing.
+typedef PdfTocJump = ({PdfTocEntry entry, Rect? view});
 
 /// Where the reader is, seen through [view] of a document [documentHeight]
 /// tall, laid out as [pageLayouts], each page [pageHeights] points tall: see
-/// [PdfViewStatus.readingPosition]; and the jump to keep for the next view.
+/// [PdfViewStatus.readingPosition]; and whether [jumpedTo] still stands.
 ///
-/// While [jumpedTo] is still landing, or [view] is still the one it left, the
-/// reader is where they jumped: near the document's end the view stops short
-/// of putting a heading at its top, and several jumps leave the same view. A
-/// jump the view has [settled] before it landed was cancelled. Once the view
-/// moves, the jump is dropped and the view's edge is read on the first page
-/// shown that reaches below it, at that page's top when the edge falls in
-/// the gap above it. The position is null when no page shows.
+/// The reading line, [lineBelowTop] layout units below [view]'s top, is read
+/// on the first page shown that reaches below it, at that page's top when
+/// the line falls in the gap above it. At the document's end the view's
+/// bottom edge stands in for the line. The position is null when no page
+/// shows. The jump stands while it is landing and while [view] is the one it
+/// left. A jump the view has [settled] before it landed was cancelled.
 @visibleForTesting
 ({PdfReadingPosition? position, PdfTocJump? jump}) readingPositionIn({
   required List<Rect> pageLayouts,
   required List<double> pageHeights,
   required Rect view,
   required double documentHeight,
+  required double lineBelowTop,
   required PdfTocJump? jumpedTo,
   required bool settled,
 }) {
   final landing = jumpedTo?.view == null && !settled;
-  if (jumpedTo != null && (landing || jumpedTo.view == view)) {
-    return (position: jumpedTo.at, jump: jumpedTo);
-  }
+  final jump =
+      jumpedTo != null && (landing || jumpedTo.view == view) ? jumpedTo : null;
   final atEnd = view.top > _documentEdgeWithin &&
       view.bottom >= documentHeight - _documentEdgeWithin;
-  final edge = atEnd ? view.bottom : view.top;
+  final edge = atEnd ? view.bottom : view.top + lineBelowTop;
   PdfReadingPosition? last;
   for (var i = 0; i < pageLayouts.length; i++) {
     final rect = pageLayouts[i];
@@ -902,10 +878,10 @@ typedef PdfTocJump = ({PdfReadingPosition at, Rect? view});
     final height = pageHeights[i];
     final down = ((edge - rect.top) / rect.height).clamp(0.0, 1.0);
     final position = (page: i + 1, top: height - down * height);
-    if (rect.bottom > edge) return (position: position, jump: null);
+    if (rect.bottom > edge) return (position: position, jump: jump);
     last = position;
   }
-  return (position: last, jump: null);
+  return (position: last, jump: jump);
 }
 
 /// The match after [current] of [count]: the first when none is chosen,

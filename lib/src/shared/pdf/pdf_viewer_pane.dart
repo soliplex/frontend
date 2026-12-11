@@ -116,7 +116,7 @@ class PdfViewerPane extends StatefulWidget {
   final Future<List<PdfTextBlock>> Function()? loadIndexedText;
 
   /// The pages the document's citations come from, 1-based: *Only cited
-  /// pages*, on by default, shows just these. Null — not opened from a
+  /// pages*, off by default, shows just these. Null — not opened from a
   /// citation — offers no such option.
   final Set<int>? citedPages;
 
@@ -176,9 +176,9 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
   final _searchFocus = FocusNode(debugLabel: 'PDF search');
 
   /// The View menu's options. Only cited pages starts off, so a citation
-  /// opens on the whole document; once the reader turns it on, it goes off
-  /// again when they turn it off, or when a search match or a Contents
-  /// heading on a hidden page shows every page.
+  /// opens on the whole document. Once on, it goes off when the reader turns
+  /// it off, or when a search match or a Contents heading on a hidden page
+  /// shows every page.
   var _onlyCited = false;
   var _showContext = false;
   var _showIndexed = false;
@@ -896,10 +896,10 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
                     ],
                     Expanded(
                       key: const ValueKey('pdf-body'),
-                      // The progress bar lies over the document's top edge
-                      // rather than above it, so nothing moves when it
-                      // shows; the body stays the Stack's first child, so
-                      // it keeps its state when the bar comes.
+                      // The progress bar lies over the view's top rather
+                      // than above it, so nothing moves when it shows. The
+                      // body stays the Stack's first child, so it keeps its
+                      // state when the bar comes.
                       child: Stack(
                         fit: StackFit.expand,
                         children: [
@@ -1121,8 +1121,9 @@ class _OcrHint extends StatelessWidget {
   }
 }
 
-/// A bar along the document's top edge, filled as far as the view has
-/// scrolled down it; nothing while the whole document fits in the view.
+/// A bar along the top of the view, filled as far as the view has scrolled
+/// down the document. Nothing shows while the whole document fits in the
+/// view.
 class _ScrollProgress extends StatelessWidget {
   const _ScrollProgress({required this.status});
 

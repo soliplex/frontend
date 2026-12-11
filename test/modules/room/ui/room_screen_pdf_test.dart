@@ -1558,7 +1558,12 @@ void main() {
 
       await tester.tap(find.byTooltip('View'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Only cited pages'));
+      await tester.tap(
+        find.ancestor(
+          of: find.text('Only cited pages'),
+          matching: find.byType(CheckedPopupMenuItem<VoidCallback?>),
+        ),
+      );
       await tester.pumpAndSettle();
 
       // Citations c2 and c4: their pages, with no request for them beyond
