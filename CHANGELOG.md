@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 `dart run tool/bump_version.dart`.
 
-## [Unreleased]
+## [0.123.0+114] - 2026-12-11
 
 ### Added
 
@@ -16,8 +16,9 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   run that showed it. A later answer can place an earlier surface again: it
   is drawn there, keeping what you typed, and its earlier place says "Shown
   elsewhere in this conversation." A reply naming a surface the agent never
-  showed says "Part of this answer is missing." A surface from a turn you have moved
-  past, by submitting it or by typing an answer, stays on screen but takes
+  showed says "Part of this answer is missing." While a reply streams, a
+  place whose surface has not arrived yet shimmers. A surface from a turn
+  you have moved past, by submitting it or by typing an answer, stays on screen but takes
   no input. Copying a reply copies each surface it places as a JSON block of
   its A2UI messages. The backend's placement support (soliplex-a2ui) is
   needed.
@@ -34,7 +35,8 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   none there to the page's top; the Contents marks the last heading before
   it whose place is known instead.
 - A bar along the top of the PDF viewer shows how far down the pages shown
-  you have scrolled.
+  you have scrolled. Screen readers read it as "Reading progress" and its
+  percentage.
 - While the PDF viewer opens a document and reads its contents, a dimmed,
   shimmering contents icon, labelled "Reading contents", holds the Contents
   button's place in the header. It turns into the Contents button when the
@@ -68,13 +70,20 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   `pdfrx_engine` 0.10.5 are pinned exactly; an app that pins either
   package itself must follow. Flutter 3.50 deprecates
   `package:flutter/material.dart`; the analyzer's `deprecated_member_use`
-  is off until #789 moves to `material_ui`.
+  is off until #789 moves to `material_ui`. An app moving to Flutter 3.50
+  must also move its own Android build to Gradle 9.5.0, the Android Gradle
+  Plugin 9.3.1 and Kotlin 2.4.20, dropping the `kotlin-android` plugin from
+  its app module and setting `kotlin { compilerOptions }` in place of
+  `kotlinOptions`, as Flutter 3.50 refuses Gradle 8.14. It must also drop a
+  macOS `Podfile` `post_install` that forces pods below macOS 12.0.
 - CI builds and tests with Flutter 3.50.2. The Android build uses Gradle
   9.5.0, the Android Gradle Plugin 9.3.1 and Kotlin 2.4.20, as Flutter 3.50
   requires.
 
 ### Fixed
 
+- The macOS app builds with Xcode 27: its pods take the app's deployment
+  target, not the macOS 10.15 that Xcode 27 rejects.
 - The PDF viewer's Contents leaves out an outline entry whose destination
   names no page of the document, keeping the entries under it, and a
   heading detected in indexed text on a page the file lacks, and logs
