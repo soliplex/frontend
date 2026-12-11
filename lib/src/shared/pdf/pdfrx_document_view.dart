@@ -276,7 +276,11 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     final pageCount = _viewer.pageCount;
     // Through useDocument, which keeps the document open while it reads.
     final outline = await _viewer.useDocument((d) => d.loadOutline());
-    return tocEntriesFromOutline(outline ?? const [], pageCount: pageCount);
+    return tocEntriesFromOutline(
+      outline ?? const [],
+      pageCount: pageCount,
+      source: widget.request.sourceName,
+    );
   }
 
   @override
@@ -609,15 +613,19 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
   }
 
   /// Opens [link]'s URL, or goes to its destination. A destination to no
-  /// page of the document leads nowhere, as a link with neither does. A
-  /// destination is measured on the page as stored, unturned, so on a page
-  /// with a rotation it misses its place.
+  /// page of the document leads nowhere, and is logged; a link with neither
+  /// leads nowhere. A destination is measured on the page as stored,
+  /// unturned, so on a page with a rotation it misses its place.
   void _onLinkTap(PdfLink link) {
     final url = link.url;
     if (url != null) {
       unawaited(launchMarkdownLink(url.toString()));
     } else if (link.dest case final dest?
-        when pageInDocument(dest.pageNumber, pageCount: _viewer.pageCount)) {
+        when linkDestInDocument(
+          dest,
+          pageCount: _viewer.pageCount,
+          source: widget.request.sourceName,
+        )) {
       final place = destPlace(dest);
       unawaited(_goToPlace(dest.pageNumber, place.top, left: place.left));
     }
@@ -779,30 +787,59 @@ PdfRect _pdfRect(PdfPassageBox box) => PdfRect(
 /// [nodes] as table of contents entries, for a document of [pageCount]
 /// pages. A node that leads nowhere — no destination, one to no page of the
 /// document, or no title — is left out, its children taking its place.
-/// PDFium gives a destination it can't resolve as page 0.
+/// PDFium gives a destination it can't resolve as page 0. The pages of
+/// destinations to no page of the document are logged with [source].
 @visibleForTesting
 List<PdfTocEntry> tocEntriesFromOutline(
   List<PdfOutlineNode> nodes, {
   required int pageCount,
-}) =>
-    [
-      for (final node in nodes)
-        ...switch ((node.dest, node.title.trim())) {
-          (final dest?, final title)
-              when title.isNotEmpty &&
-                  pageInDocument(dest.pageNumber, pageCount: pageCount) =>
-            [
-              PdfTocEntry(
-                title: title,
-                page: dest.pageNumber,
-                top: destPlace(dest).top,
-                children:
-                    tocEntriesFromOutline(node.children, pageCount: pageCount),
-              ),
-            ],
-          _ => tocEntriesFromOutline(node.children, pageCount: pageCount),
-        },
-    ];
+  required String source,
+}) {
+  final missing = <int>{};
+  final entries = _outlineEntries(nodes, pageCount, missing);
+  if (missing.isNotEmpty) {
+    _logger.warning(
+      'PDF outline entries lead to pages the document lacks',
+      attributes: {
+        'source': source,
+        'pages': missing.toList()..sort(),
+        'pageCount': pageCount,
+      },
+    );
+  }
+  return entries;
+}
+
+/// [tocEntriesFromOutline]'s entries, adding to [missing] the pages of
+/// destinations to no page of the document.
+List<PdfTocEntry> _outlineEntries(
+  List<PdfOutlineNode> nodes,
+  int pageCount,
+  Set<int> missing,
+) {
+  final entries = <PdfTocEntry>[];
+  for (final node in nodes) {
+    final children = _outlineEntries(node.children, pageCount, missing);
+    final dest = node.dest;
+    final title = node.title.trim();
+    if (dest == null || title.isEmpty) {
+      entries.addAll(children);
+    } else if (!pageInDocument(dest.pageNumber, pageCount: pageCount)) {
+      missing.add(dest.pageNumber);
+      entries.addAll(children);
+    } else {
+      entries.add(
+        PdfTocEntry(
+          title: title,
+          page: dest.pageNumber,
+          top: destPlace(dest).top,
+          children: children,
+        ),
+      );
+    }
+  }
+  return entries;
+}
 
 /// The headings [document]'s pages tag H1–H6, in logical order, page by
 /// page. A heading whose text can't be told for certain is left out. One
@@ -859,6 +896,27 @@ List<PdfLeveledHeading> taggedHeadingsOn(PdfPageStructTree tree) {
     ));
   }
   return found;
+}
+
+/// Whether [dest], a link's destination, names a page of a document of
+/// [pageCount] pages; when it doesn't, logs its page with [source]. PDFium
+/// gives a destination it can't resolve as page 0.
+@visibleForTesting
+bool linkDestInDocument(
+  PdfDest dest, {
+  required int pageCount,
+  required String source,
+}) {
+  if (pageInDocument(dest.pageNumber, pageCount: pageCount)) return true;
+  _logger.warning(
+    'PDF link leads to a page the document lacks',
+    attributes: {
+      'source': source,
+      'page': dest.pageNumber,
+      'pageCount': pageCount,
+    },
+  );
+  return false;
 }
 
 /// How far down a document [documentHeight] tall [view] has scrolled,

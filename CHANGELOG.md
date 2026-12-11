@@ -40,9 +40,11 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 
 - The PDF viewer opens a citation on the whole document: *Only cited
   pages* starts off, and is in the View menu to turn on.
-- The PDF viewer keeps the reader's zoom when it goes to a citation, a
-  Contents entry, a page, Page Up or Page Down, or a link in the document,
-  and puts the place a little below and in from the view's top-left corner.
+- The PDF viewer keeps the reader's zoom when it goes to a citation or a
+  link in the document. A citation, a Contents entry or a link puts its
+  place a little below and in from the view's top-left corner, or its
+  page's edge at the view's edge when the place is nearer that edge. A
+  page, Page Up and Page Down put the page's top at the view's top.
 - The PDF viewer's Contents marks the entry jumped to until the view moves,
   then the heading that starts nearest at or above a line a little below
   the view's top, or its bottom edge at the document's end.
@@ -67,8 +69,9 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 
 - The PDF viewer's Contents leaves out an outline entry whose destination
   names no page of the document, keeping the entries under it, and a
-  heading detected in indexed text on a page the file lacks; it used to
-  list ones that went nowhere.
+  heading detected in indexed text on a page the file lacks, and logs
+  their pages. A link in the document to no page of it is logged and goes
+  nowhere.
 - The PDF viewer reads an encrypted PDF's copy permission from its copy
   bit, not its print bit (pdfrx #908), on iOS, macOS, Android, Windows and
   Linux. A PDF that allows printing but forbids copying is no longer

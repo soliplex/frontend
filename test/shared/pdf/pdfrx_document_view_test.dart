@@ -90,6 +90,44 @@ void main() {
     });
   });
 
+  group('linkDestInDocument', () {
+    late MemorySink sink;
+
+    setUp(() {
+      sink = MemorySink();
+      LogManager.instance.addSink(sink);
+    });
+
+    tearDown(LogManager.instance.reset);
+
+    PdfDest to(int page) => PdfDest(page, PdfDestCommand.fit, null);
+
+    test('is true for a page of the document, logging nothing', () {
+      expect(linkDestInDocument(to(1), pageCount: 4, source: 'r.pdf'), isTrue);
+      expect(linkDestInDocument(to(4), pageCount: 4, source: 'r.pdf'), isTrue);
+      expect(sink.records, isEmpty);
+    });
+
+    test('is false for no page of the document, logging the page', () {
+      // PDFium gives a destination it can't resolve as page 0.
+      expect(linkDestInDocument(to(0), pageCount: 4, source: 'r.pdf'), isFalse);
+      expect(linkDestInDocument(to(5), pageCount: 4, source: 'r.pdf'), isFalse);
+
+      expect(sink.records, hasLength(2));
+      for (final record in sink.records) {
+        expect(record.level, LogLevel.warning);
+        expect(record.message, 'PDF link leads to a page the document lacks');
+      }
+      expect(
+        [for (final record in sink.records) record.attributes],
+        [
+          {'source': 'r.pdf', 'page': 0, 'pageCount': 4},
+          {'source': 'r.pdf', 'page': 5, 'pageCount': 4},
+        ],
+      );
+    });
+  });
+
   group('destPlace', () {
     ({double? left, double? top}) place(
       PdfDestCommand command,

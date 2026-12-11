@@ -7,6 +7,7 @@ import 'package:pdfrx/pdfrx.dart';
 import 'package:soliplex_frontend/src/shared/pdf/pdf_toc.dart';
 import 'package:soliplex_frontend/src/shared/pdf/pdf_toc_panel.dart';
 import 'package:soliplex_frontend/src/shared/pdf/pdfrx_document_view.dart';
+import 'package:soliplex_logging/soliplex_logging.dart';
 
 PdfOutlineNode _node(
   String title,
@@ -84,7 +85,8 @@ PdfStructContent _text(String text, {List<PdfRect>? rects}) =>
 void main() {
   group('tocEntriesFromOutline', () {
     test('keeps titles, pages and nesting', () {
-      final entries = tocEntriesFromOutline(pageCount: 4, [
+      final entries =
+          tocEntriesFromOutline(pageCount: 4, source: 'report.pdf', [
         _node('1 Introduction', const PdfDest(1, PdfDestCommand.fit, null), [
           _node('1.1 Scope', const PdfDest(2, PdfDestCommand.fit, null)),
         ]),
@@ -102,7 +104,8 @@ void main() {
     });
 
     test('takes the height its destination names', () {
-      final entries = tocEntriesFromOutline(pageCount: 4, [
+      final entries =
+          tocEntriesFromOutline(pageCount: 4, source: 'report.pdf', [
         _node('XYZ', const PdfDest(3, PdfDestCommand.xyz, [72, 700, 0])),
       ]);
 
@@ -110,7 +113,8 @@ void main() {
     });
 
     test('drops a node that leads nowhere, keeping its children', () {
-      final entries = tocEntriesFromOutline(pageCount: 4, [
+      final entries =
+          tocEntriesFromOutline(pageCount: 4, source: 'report.pdf', [
         _node('Part I', null, [
           _node('Chapter 1', const PdfDest(2, PdfDestCommand.fit, null)),
         ]),
@@ -124,7 +128,8 @@ void main() {
 
     test('drops a node that leads to no page of the document', () {
       // PDFium gives a destination it can't resolve as page 0.
-      final entries = tocEntriesFromOutline(pageCount: 4, [
+      final entries =
+          tocEntriesFromOutline(pageCount: 4, source: 'report.pdf', [
         _node('Unresolved', const PdfDest(0, PdfDestCommand.fit, null), [
           _node('Chapter 1', const PdfDest(2, PdfDestCommand.fit, null)),
         ]),
@@ -135,8 +140,50 @@ void main() {
       expect(entries.map((e) => e.title), ['Chapter 1', 'Last page']);
     });
 
+    test('logs the pages of nodes that lead to no page of the document', () {
+      final sink = MemorySink();
+      LogManager.instance.addSink(sink);
+      addTearDown(LogManager.instance.reset);
+
+      tocEntriesFromOutline(pageCount: 4, source: 'report.pdf', [
+        _node('Unresolved', const PdfDest(0, PdfDestCommand.fit, null), [
+          _node('Past the end', const PdfDest(5, PdfDestCommand.fit, null)),
+        ]),
+        _node('Further', const PdfDest(9, PdfDestCommand.fit, null)),
+        _node('Again', const PdfDest(5, PdfDestCommand.fit, null)),
+        _node('Last page', const PdfDest(4, PdfDestCommand.fit, null)),
+      ]);
+
+      final record = sink.records.single;
+      expect(record.level, LogLevel.warning);
+      expect(
+        record.message,
+        'PDF outline entries lead to pages the document lacks',
+      );
+      expect(record.attributes, {
+        'source': 'report.pdf',
+        'pages': [0, 5, 9],
+        'pageCount': 4,
+      });
+    });
+
+    test('logs nothing when every node leads to a page of the document', () {
+      final sink = MemorySink();
+      LogManager.instance.addSink(sink);
+      addTearDown(LogManager.instance.reset);
+
+      tocEntriesFromOutline(pageCount: 4, source: 'report.pdf', [
+        _node('Part I', null, [
+          _node('Chapter 1', const PdfDest(2, PdfDestCommand.fit, null)),
+        ]),
+      ]);
+
+      expect(sink.records, isEmpty);
+    });
+
     test('trims titles', () {
-      final entries = tocEntriesFromOutline(pageCount: 4, [
+      final entries =
+          tocEntriesFromOutline(pageCount: 4, source: 'report.pdf', [
         _node('  Summary\n', const PdfDest(1, PdfDestCommand.fit, null)),
       ]);
 
