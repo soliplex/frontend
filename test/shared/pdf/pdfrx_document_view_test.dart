@@ -3,9 +3,31 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart'
     show LogicalKeyboardKey, MethodCall, PlatformException, SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:pdfrx/pdfrx.dart' show PdfDest, PdfDestCommand;
+import 'package:pdfrx/pdfrx.dart'
+    show PdfDest, PdfDestCommand, PdfPage, PdfPageRotation;
+import 'package:soliplex_frontend/src/shared/pdf/pdf_document_view.dart';
 import 'package:soliplex_frontend/src/shared/pdf/pdfrx_document_view.dart';
 import 'package:soliplex_logging/soliplex_logging.dart';
+
+/// A page [width] by [height] points as shown, turned by [rotation].
+class _Page extends Fake implements PdfPage {
+  _Page(this.width, this.height, [this.rotation = PdfPageRotation.none]);
+
+  @override
+  final double width;
+  @override
+  final double height;
+  @override
+  final PdfPageRotation rotation;
+}
+
+PdfPassageBox _box(int page, double left, double top) => PdfPassageBox(
+      page: page,
+      left: left,
+      top: top,
+      right: left + 100,
+      bottom: top - 50,
+    );
 
 void main() {
   group('nextMatchIndex', () {
@@ -99,11 +121,46 @@ void main() {
     });
   });
 
-  group('readingLineDest', () {
-    test('puts the place the margin right of and below the view top-left', () {
-      // 2 pixels a point: 48 pixels is 24 points.
+  group('passagePlace', () {
+    final pages = [_Page(600, 800), _Page(600, 800)];
+
+    test("goes to the top-left corner of its first page's anchor", () {
+      final passage = PdfPassage(
+        anchor: [_box(2, 120, 500), _box(2, 80, 700), _box(1, 10, 10)],
+        context: [_box(1, 10, 790)],
+      );
+
+      expect(passagePlace(passage, pages), (page: 1, left: 10, top: 10));
       expect(
-        readingLineDest(left: 72, top: 700, pixelsPerPoint: 2, margin: 48),
+        passagePlace(PdfPassage(anchor: passage.anchor.sublist(0, 2)), pages),
+        (page: 2, left: 80, top: 700),
+      );
+    });
+
+    test('goes to its context when it has no anchor', () {
+      final passage = PdfPassage(anchor: const [], context: [_box(2, 50, 400)]);
+
+      expect(passagePlace(passage, pages), (page: 2, left: 50, top: 400));
+    });
+
+    test('measures the place on the page as shown, turned', () {
+      // Turned a quarter clockwise, the 600 by 800 page shows 800 by 600;
+      // the box's bottom edge, 650 up the page, shows as its left.
+      final turned = [_Page(800, 600, PdfPageRotation.clockwise90)];
+      final passage = PdfPassage(anchor: [_box(1, 100, 700)]);
+
+      expect(passagePlace(passage, turned), (page: 1, left: 650, top: 500));
+    });
+
+    test('is null for a passage with no boxes', () {
+      expect(passagePlace(const PdfPassage(anchor: []), pages), isNull);
+    });
+  });
+
+  group('readingLineDest', () {
+    test('puts the place the inset right of and below the view top-left', () {
+      expect(
+        readingLineDest(left: 72, top: 700, inset: 24),
         (left: 48, top: 724),
       );
     });

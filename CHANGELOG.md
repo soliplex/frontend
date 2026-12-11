@@ -44,7 +44,7 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   goes to its end. The Contents marks the entry jumped to until the view
   moves. Otherwise it marks the heading that starts nearest at or above a
   line a little below the view's top, or its bottom edge at the document's
-  end. A tagged heading whose text can't be found on its page goes where
+  end. A tagged heading whose place on its page can't be found goes where
   the heading before it on that page starts, or to the page's top. The
   Contents marks the heading before it instead, or with none before it,
   the heading the reader is in.
@@ -67,6 +67,9 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 
 ### Fixed
 
+- The PDF viewer's Contents leaves out an outline entry whose destination
+  names no page of the document, keeping the entries under it; it used to
+  list one that went nowhere.
 - The PDF viewer reads an encrypted PDF's copy permission from its copy
   bit, not its print bit (pdfrx #908), on iOS, macOS, Android, Windows and
   Linux. A PDF that allows printing but forbids copying is no longer

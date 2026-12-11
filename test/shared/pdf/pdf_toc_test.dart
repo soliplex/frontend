@@ -84,7 +84,7 @@ PdfStructContent _text(String text, {List<PdfRect>? rects}) =>
 void main() {
   group('tocEntriesFromOutline', () {
     test('keeps titles, pages and nesting', () {
-      final entries = tocEntriesFromOutline([
+      final entries = tocEntriesFromOutline(pageCount: 4, [
         _node('1 Introduction', const PdfDest(1, PdfDestCommand.fit, null), [
           _node('1.1 Scope', const PdfDest(2, PdfDestCommand.fit, null)),
         ]),
@@ -102,7 +102,7 @@ void main() {
     });
 
     test('takes the height its destination names', () {
-      final entries = tocEntriesFromOutline([
+      final entries = tocEntriesFromOutline(pageCount: 4, [
         _node('XYZ', const PdfDest(3, PdfDestCommand.xyz, [72, 700, 0])),
       ]);
 
@@ -110,7 +110,7 @@ void main() {
     });
 
     test('drops a node that leads nowhere, keeping its children', () {
-      final entries = tocEntriesFromOutline([
+      final entries = tocEntriesFromOutline(pageCount: 4, [
         _node('Part I', null, [
           _node('Chapter 1', const PdfDest(2, PdfDestCommand.fit, null)),
         ]),
@@ -122,8 +122,21 @@ void main() {
       expect(entries.map((e) => e.title), ['Chapter 1', 'Chapter 2']);
     });
 
+    test('drops a node that leads to no page of the document', () {
+      // PDFium gives a destination it can't resolve as page 0.
+      final entries = tocEntriesFromOutline(pageCount: 4, [
+        _node('Unresolved', const PdfDest(0, PdfDestCommand.fit, null), [
+          _node('Chapter 1', const PdfDest(2, PdfDestCommand.fit, null)),
+        ]),
+        _node('Past the end', const PdfDest(5, PdfDestCommand.fit, null)),
+        _node('Last page', const PdfDest(4, PdfDestCommand.fit, null)),
+      ]);
+
+      expect(entries.map((e) => e.title), ['Chapter 1', 'Last page']);
+    });
+
     test('trims titles', () {
-      final entries = tocEntriesFromOutline([
+      final entries = tocEntriesFromOutline(pageCount: 4, [
         _node('  Summary\n', const PdfDest(1, PdfDestCommand.fit, null)),
       ]);
 
@@ -527,8 +540,9 @@ void main() {
         (level: 1, title: '3', page: 3, top: 700),
         (level: 1, title: '4', page: 4, top: null),
         (level: 1, title: '5', page: 4, top: 500),
-        (level: 2, title: '5.1', page: 4, top: null),
+        (level: 2, title: '5.1', page: 4, top: 300),
         (level: 2, title: '5.2', page: 4, top: null),
+        (level: 2, title: '5.3', page: 4, top: null),
       ]);
 
       expect(entries, const [
@@ -539,8 +553,9 @@ void main() {
           page: 4,
           top: 500,
           children: [
-            PdfTocEntry(title: '5.1', page: 4, top: 500, placeUnknown: true),
-            PdfTocEntry(title: '5.2', page: 4, top: 500, placeUnknown: true),
+            PdfTocEntry(title: '5.1', page: 4, top: 300),
+            PdfTocEntry(title: '5.2', page: 4, top: 300, placeUnknown: true),
+            PdfTocEntry(title: '5.3', page: 4, top: 300, placeUnknown: true),
           ],
         ),
       ]);

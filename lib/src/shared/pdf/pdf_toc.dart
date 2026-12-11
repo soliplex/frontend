@@ -36,12 +36,16 @@ class PdfTocEntry {
   /// How far up the page the heading sits, in PDF points from the page's
   /// bottom; null when only the page is known. With [placeUnknown] set, it
   /// is where the heading before it on the page starts, or null with none.
+  /// Measured on the page as stored, unturned, while jumps and the Contents
+  /// mark read it on the page as shown: on a page with a rotation they miss
+  /// the heading.
   final double? top;
 
-  /// True for a tagged heading whose text can't be found on its page. The
-  /// last heading before it with a known place stands in for it. [top] is
-  /// where that heading starts when both are on one page, and null
-  /// otherwise. The Contents marks that heading, never this one.
+  /// True for a tagged heading whose place on its page can't be found,
+  /// though its text is known. The last heading before it with a known
+  /// place stands in for it. [top] is where that heading starts when both
+  /// are on one page, and null otherwise. The Contents marks that heading,
+  /// never this one.
   final bool placeUnknown;
   final List<PdfTocEntry> children;
 

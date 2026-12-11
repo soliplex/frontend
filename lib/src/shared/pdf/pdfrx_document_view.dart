@@ -141,7 +141,7 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
       pageHeights: [for (final page in _viewer.document.pages) page.height],
       view: view,
       documentHeight: layout.documentSize.height,
-      lineBelowTop: readingLineBelowTop(_viewer.viewSize) / _viewer.currentZoom,
+      lineBelowTop: _readingLineBelowTop,
       jumpedTo: _jumpedTo,
       settled: settled,
     );
@@ -273,7 +273,10 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     if (!_viewer.isReady) return const [];
     // Through useDocument, which keeps the document open while it reads.
     final outline = await _viewer.useDocument((d) => d.loadOutline());
-    return tocEntriesFromOutline(outline ?? const []);
+    return tocEntriesFromOutline(
+      outline ?? const [],
+      pageCount: _viewer.pageCount,
+    );
   }
 
   @override
@@ -293,44 +296,57 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     if (!await _reveal(entry.page) || jump != _jumps || !_viewer.isReady) {
       return;
     }
-    final move = _goToPlace(entry.page, entry.top);
-    // Recorded once the move has started, so a move that throws leaves no
-    // jump standing, and before its first frame, as its frames pass other
+    // Recorded before the move's first frame, as its frames pass other
     // headings.
     _jumpedTo = (entry: entry, view: null);
     _onViewChanged();
-    final went = await move;
-    if (!mounted || jump != _jumps) return;
-    _jumpedTo = went ? (entry: entry, view: _viewer.visibleRect) : null;
-    _onViewChanged();
+    var went = false;
+    try {
+      went = await _goToPlace(entry.page, entry.top);
+    } finally {
+      // Unless a later jump has started, a move that throws, or that
+      // another move cancels, leaves no jump standing.
+      if (mounted && jump == _jumps) {
+        _jumpedTo = went ? (entry: entry, view: _viewer.visibleRect) : null;
+        _onViewChanged();
+      }
+    }
   }
 
-  /// Puts the place at [left] and [top] on [page], in points from the
-  /// page's left and bottom edges, at the start of the reading line, at the
-  /// current zoom, as [readingLineDest] says. A null [top] is the page's
-  /// top, a null [left] its left edge. A page outside the document is the
-  /// nearest one in it: citations and links can name a page the file lacks.
-  /// False when another move cancelled it.
+  /// Puts the place at [left] and [top] on [page], in points from the left
+  /// and bottom edges of the page as shown, turned by its rotation, at the
+  /// start of the reading line, at the current zoom, as [readingLineDest]
+  /// says. A null [top] is the page's top, a null [left] its left edge. A
+  /// page outside the document is the nearest one in it: a citation's page,
+  /// and a heading found in the indexed text, can name a page the file
+  /// lacks. False when another move cancelled it.
+  ///
+  /// Async, so a failure reaches the caller as the returned future's error,
+  /// as pdfrx's own moves' do, never as a throw where it is called.
   Future<bool> _goToPlace(
     int page,
     double? top, {
     double? left,
     Duration duration = const Duration(milliseconds: 200),
-  }) {
+  }) async {
     final number = page.clamp(1, _viewer.pageCount);
     final pdfPage = _viewer.document.pages[number - 1];
     final laidOut = _viewer.layout.pageLayouts[number - 1];
     final dest = readingLineDest(
       left: left ?? 0,
       top: top ?? pdfPage.height,
-      pixelsPerPoint: _viewer.currentZoom * laidOut.width / pdfPage.width,
-      margin: readingLineBelowTop(_viewer.viewSize),
+      inset: _readingLineBelowTop * pdfPage.width / laidOut.width,
     );
     return _viewer.goToDest(
       PdfDest(number, PdfDestCommand.xyz, [dest.left, dest.top, null]),
       duration: duration,
     );
   }
+
+  /// How far below the view's top the reading line runs, in the layout's
+  /// units, which the view's zoom scales.
+  double get _readingLineBelowTop =>
+      readingLineBelowTop(_viewer.viewSize) / _viewer.currentZoom;
 
   /// Copies the selected text, its pages joined as [copyPageTexts] joins
   /// them: pdfrx's own copy runs the last word of one page into the first
@@ -374,24 +390,12 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
       await SchedulerBinding.instance.endOfFrame;
       if (!mounted || !identical(_passage, passage)) return;
     }
-    final focus = _passageFocus();
-    if (focus == null) return;
-    // A move the reader cancels needs no word: they moved the view.
-    await _goToPlace(focus.page, focus.rect.top, left: focus.rect.left);
-  }
-
-  /// Where the passage is: its first page's anchor, or that page's context
-  /// when the anchor is elsewhere; null with no passage or no boxes.
-  ({int page, PdfRect rect})? _passageFocus() {
-    final passage = _passage;
-    final page = passage?.firstPage;
-    if (passage == null || page == null) return null;
-    final onPage = [
-      ...passage.anchor.where((box) => box.page == page),
-      if (!passage.anchor.any((box) => box.page == page))
-        ...passage.context.where((box) => box.page == page),
-    ].map(_pdfRect);
-    return (page: page, rect: onPage.reduce((a, b) => a.merge(b)));
+    if (passage == null) return;
+    final place = passagePlace(passage, _viewer.document.pages);
+    if (place == null) return;
+    // A move a later one cancels needs no word: the reader, or the app, has
+    // moved on.
+    await _goToPlace(place.page, place.top, left: place.left);
   }
 
   /// Where to land once [shown] are the pages shown: the page being read
@@ -425,14 +429,6 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
       _viewer.localToDocument(local),
     );
   }
-
-  /// A box as pdfrx's rect, its edges ordered whichever way they came.
-  static PdfRect _pdfRect(PdfPassageBox box) => PdfRect(
-        box.left < box.right ? box.left : box.right,
-        box.top > box.bottom ? box.top : box.bottom,
-        box.left < box.right ? box.right : box.left,
-        box.top > box.bottom ? box.bottom : box.top,
-      );
 
   void _paintPassage(Canvas canvas, Rect pageRect, PdfPage page) {
     final passage = _passage;
@@ -609,11 +605,14 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     return const SizedBox.shrink();
   }
 
+  /// Opens [link]'s URL, or goes to its destination. A destination to no
+  /// page of the document leads nowhere, as a link with neither does.
   void _onLinkTap(PdfLink link) {
     final url = link.url;
     if (url != null) {
       unawaited(launchMarkdownLink(url.toString()));
-    } else if (link.dest case final dest?) {
+    } else if (link.dest case final dest?
+        when _leadsInto(dest, _viewer.pageCount)) {
       final place = destPlace(dest);
       unawaited(_goToPlace(dest.pageNumber, place.top, left: place.left));
     }
@@ -742,23 +741,66 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
   }
 }
 
-/// [nodes] as table of contents entries. A node that leads nowhere — no
-/// destination, or no title — is left out, its children taking its place.
+/// Where to go for [passage] in a document of [pages]: its first page, and
+/// the top-left corner of its boxes there — its anchor's, or with no anchor
+/// its context's — in points from the left and bottom edges of that page as
+/// shown, turned by its rotation. The boxes are measured on the page as
+/// stored, unturned. Null when it has no boxes.
 @visibleForTesting
-List<PdfTocEntry> tocEntriesFromOutline(List<PdfOutlineNode> nodes) => [
+({int page, double left, double top})? passagePlace(
+  PdfPassage passage,
+  List<PdfPage> pages,
+) {
+  final page = passage.firstPage;
+  if (page == null) return null;
+  final boxes = passage.anchor.isEmpty ? passage.context : passage.anchor;
+  final pdfPage = pages[page - 1];
+  final rect = boxes
+      .where((box) => box.page == page)
+      .map(_pdfRect)
+      .reduce((a, b) => a.merge(b))
+      .rotate(pdfPage.rotation.index, pdfPage);
+  return (page: page, left: rect.left, top: rect.top);
+}
+
+/// A box as pdfrx's rect, its edges ordered whichever way they came.
+PdfRect _pdfRect(PdfPassageBox box) => PdfRect(
+      box.left < box.right ? box.left : box.right,
+      box.top > box.bottom ? box.top : box.bottom,
+      box.left < box.right ? box.right : box.left,
+      box.top > box.bottom ? box.bottom : box.top,
+    );
+
+/// [nodes] as table of contents entries, for a document of [pageCount]
+/// pages. A node that leads nowhere — no destination, one to no page of the
+/// document, or no title — is left out, its children taking its place.
+@visibleForTesting
+List<PdfTocEntry> tocEntriesFromOutline(
+  List<PdfOutlineNode> nodes, {
+  required int pageCount,
+}) =>
+    [
       for (final node in nodes)
         ...switch ((node.dest, node.title.trim())) {
-          (final dest?, final title) when title.isNotEmpty => [
+          (final dest?, final title)
+              when title.isNotEmpty && _leadsInto(dest, pageCount) =>
+            [
               PdfTocEntry(
                 title: title,
                 page: dest.pageNumber,
                 top: destPlace(dest).top,
-                children: tocEntriesFromOutline(node.children),
+                children:
+                    tocEntriesFromOutline(node.children, pageCount: pageCount),
               ),
             ],
-          _ => tocEntriesFromOutline(node.children),
+          _ => tocEntriesFromOutline(node.children, pageCount: pageCount),
         },
     ];
+
+/// Whether [dest] names a page of a document of [pageCount] pages. PDFium
+/// gives a destination it can't resolve as page 0.
+bool _leadsInto(PdfDest dest, int pageCount) =>
+    dest.pageNumber >= 1 && dest.pageNumber <= pageCount;
 
 /// The headings [document]'s pages tag H1–H6, in logical order, page by
 /// page. A heading whose text can't be told for certain is left out. One
@@ -833,20 +875,16 @@ double readingLineBelowTop(Size viewSize) =>
     min(SoliplexSpacing.s6 * 2, viewSize.shortestSide / 4);
 
 /// The point, in points from a page's left and bottom edges, to put at the
-/// view's top-left corner so the place at [left] and [top] lands [margin]
-/// logical pixels right of and below it, at [pixelsPerPoint]: its top on the
-/// reading line. pdfrx keeps the point on the page, so a place nearer the
-/// page's top or left edge than the margin goes with that edge at the
-/// view's.
+/// view's top-left corner so the place at [left] and [top] lands [inset]
+/// points right of and below it: its top on the reading line. pdfrx keeps
+/// the point on the page, so a place nearer the page's top or left edge
+/// than the inset goes with that edge at the view's.
 ({double left, double top}) readingLineDest({
   required double left,
   required double top,
-  required double pixelsPerPoint,
-  required double margin,
-}) {
-  final offset = margin / pixelsPerPoint;
-  return (left: left - offset, top: top + offset);
-}
+  required double inset,
+}) =>
+    (left: left - inset, top: top + inset);
 
 /// Where on its page [dest] points, in points from the page's left and
 /// bottom edges: each null where its command names none.

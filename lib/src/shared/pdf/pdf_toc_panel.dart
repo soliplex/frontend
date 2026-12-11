@@ -310,8 +310,9 @@ const _reachedWithin = 0.5;
 /// its parents. Of two that start at the same place, the later in the list.
 /// Positions decide, not the list's order or nesting: an outline can list
 /// its headings out of page order, and a heading can sit higher on its page
-/// than the heading it is nested under. A heading with no height starts at
-/// its page's top. A heading whose place is unknown is never one. Empty
+/// than the heading it is nested under. A heading with no height starts
+/// above every heading with one on its page. A heading whose place is
+/// unknown is never one. Empty
 /// before the first heading.
 @visibleForTesting
 List<PdfTocEntry> currentTocPath(
