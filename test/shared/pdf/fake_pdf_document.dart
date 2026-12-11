@@ -83,10 +83,13 @@ class FakePdfDocument implements PdfDocumentController {
   /// Thrown by [loadOutline] in place of [outline], when set.
   Object? outlineError;
 
+  /// Waited for by [loadOutline] in place of [outline], when set.
+  Future<List<PdfTocEntry>>? outlineLater;
+
   @override
   Future<List<PdfTocEntry>> loadOutline() async {
     if (outlineError case final error?) throw error;
-    return outline;
+    return outlineLater ?? outline;
   }
 
   /// What [loadTaggedHeadings] gives.
