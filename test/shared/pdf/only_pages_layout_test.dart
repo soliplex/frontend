@@ -208,7 +208,6 @@ void main() {
 
   group('placeOnceShown', () {
     final layouts = resolve(const OnlyPagesLayout({2, 4}), pages).pageLayouts;
-    final second = layouts[1];
     final fourth = layouts[3];
 
     /// The view, its top left at [fraction] of [page].
@@ -219,70 +218,52 @@ void main() {
           300,
         );
 
-    test('places by the page in view', () {
+    test("keeps the view's top left where it is on the page read", () {
       expect(
         placeOnceShown(
           pageLayouts: layouts,
           view: viewAt(fourth, const Offset(0.25, 0.5)),
+          page: 4,
+          lineBelowTop: 48,
           shownAfter: null,
         ),
         (page: 4, fraction: const Offset(0.25, 0.5)),
       );
     });
 
-    test('places by the page with more of its height in view than the next',
-        () {
-      // pdfrx's own current page can be one further down, or a hidden one
-      // picked by scroll position over every page.
-      final view = Rect.fromLTWH(
-        second.left,
-        second.top + 0.6 * second.height,
-        400,
-        400,
-      );
-      expect(view.overlaps(fourth), isTrue, reason: 'page 4 partly in view');
+    test("keeps the view's top above the page read when it is", () {
+      // The page read is the one under the reading line, which runs a
+      // little below the view's top: that top can be above the page.
+      final view = Rect.fromLTWH(fourth.left, fourth.top - 30, 400, 300);
 
-      expect(
-        placeOnceShown(pageLayouts: layouts, view: view, shownAfter: null),
-        (page: 2, fraction: const Offset(0, 0.6)),
-      );
-    });
-
-    test('places by the next page shown when the top is in a gap', () {
-      final gapTop = (second.bottom + fourth.top) / 2;
       final place = placeOnceShown(
         pageLayouts: layouts,
-        view: Rect.fromLTWH(fourth.left, gapTop, 400, 300),
-        shownAfter: null,
-      );
-
-      expect(place?.page, 4);
-      expect(place!.fraction.dy, lessThan(0));
-    });
-
-    test('places by the last page shown when the top is past it', () {
-      expect(
-        placeOnceShown(
-          pageLayouts: layouts,
-          view: viewAt(fourth, const Offset(0, 1.5)),
-          shownAfter: null,
-        )?.page,
-        4,
-      );
-    });
-
-    test('places by the page read, not a sliver of the one above it', () {
-      final all = resolve(const SequentialPagesLayout(), pages).pageLayouts;
-      final view = Rect.fromLTWH(all[3].left, all[2].bottom - 1, 400, 300);
-
-      final place = placeOnceShown(
-        pageLayouts: all,
         view: view,
+        page: 4,
+        lineBelowTop: 48,
         shownAfter: {2, 4},
       );
 
-      expect(place?.page, 4);
-      expect(place!.fraction.dy, (view.top - all[3].top) / all[3].height);
+      expect(place.page, 4);
+      expect(place.fraction.dy, -30 / fourth.height);
+    });
+
+    test("keeps the reading line no higher than the page read's top", () {
+      // A page shorter than the view sits centred in it, the line in the
+      // space above it: kept there, the line would fall on the page above
+      // once that shows.
+      final view = Rect.fromLTWH(fourth.left, fourth.top - 100, 400, 300);
+
+      final place = placeOnceShown(
+        pageLayouts: layouts,
+        view: view,
+        page: 4,
+        lineBelowTop: 48,
+        shownAfter: null,
+      );
+
+      expect(place.page, 4);
+      expect(place.fraction.dy, -48 / fourth.height);
     });
 
     test('goes to the nearest page shown when the page read is hidden', () {
@@ -292,53 +273,12 @@ void main() {
         placeOnceShown(
           pageLayouts: all,
           view: viewAt(all[2], const Offset(0.25, 0.5)),
+          page: 3,
+          lineBelowTop: 48,
           shownAfter: {1, 4},
         ),
         (page: 4, fraction: const Offset(0.25, 0)),
       );
-    });
-  });
-
-  group('pageBeingRead', () {
-    final all = resolve(const SequentialPagesLayout(), pages).pageLayouts;
-
-    test('is the page with the most of its height in view', () {
-      // A sliver of page 3 above most of page 4.
-      final view = Rect.fromLTWH(all[3].left, all[2].bottom - 1, 400, 300);
-      expect(pageBeingRead(all, view), 4);
-    });
-
-    test('is the first of the pages fully in view', () {
-      final view = Rect.fromLTRB(
-        all[0].left,
-        all[0].bottom - 10,
-        all[0].right,
-        all[4].bottom + 10,
-      );
-      expect(pageBeingRead(all, view), 2);
-    });
-
-    test('skips hidden pages', () {
-      final layouts = resolve(const OnlyPagesLayout({2, 4}), pages).pageLayouts;
-      expect(pageBeingRead(layouts, layouts[3].deflate(10)), 4);
-    });
-
-    test('is the next page shown when none is in view', () {
-      final layouts =
-          resolve(const OnlyPagesLayout({2, 4, 5}), pages).pageLayouts;
-      final gapTop = layouts[1].bottom + 1;
-      final view = Rect.fromLTWH(layouts[3].left, gapTop, 400, 1);
-      expect(pageBeingRead(layouts, view), 4);
-    });
-
-    test('is the last page shown when the view is past it', () {
-      final layouts = resolve(const OnlyPagesLayout({2, 4}), pages).pageLayouts;
-      expect(
-          pageBeingRead(layouts, layouts[3].shift(const Offset(0, 2000))), 4);
-    });
-
-    test('is null with no page shown', () {
-      expect(pageBeingRead(const [], Rect.largest), isNull);
     });
   });
 

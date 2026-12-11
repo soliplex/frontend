@@ -26,10 +26,8 @@ class PdfViewStatus {
     this.scrollProgress,
   });
 
-  /// The page being read, 1-based: the page shown with the largest share
-  /// of its own height in view, the first on a tie; with none in view, the
-  /// first shown below the view's top, else the last shown. Null until the
-  /// document has laid out.
+  /// The page being read, 1-based: the page of [readingPosition]. Null
+  /// until the document has laid out.
   final int? pageNumber;
   final int? pageCount;
 

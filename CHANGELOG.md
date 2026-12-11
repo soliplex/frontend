@@ -45,9 +45,12 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   place a little below and in from the view's top-left corner, or its
   page's edge at the view's edge when the place is nearer that edge. A
   page, Page Up and Page Down put the page's top at the view's top.
-- The PDF viewer's Contents marks the entry jumped to until the view moves,
-  then the heading that starts nearest at or above a line a little below
-  the view's top, or its bottom edge at the document's end.
+- The PDF viewer reads where you are on a line a little below the view's
+  top, or on its bottom edge at the document's end. The page number shown
+  is the page there, and the Contents marks the entry jumped to until the
+  view moves, then the heading that starts nearest at or above it. Page Up
+  and Page Down step from the page on the line, and the view keeps its
+  place on that page when *Only cited pages* changes.
 - `soliplex_a2ui`: a surface id belongs to the first activity the app
   receives that creates it, as A2UI refuses a second `createSurface` for a
   surface that exists. A later activity creating the same id is refused: it

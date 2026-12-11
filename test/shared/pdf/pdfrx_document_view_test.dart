@@ -138,6 +138,39 @@ void main() {
     });
   });
 
+  group('pageAtLine', () {
+    // Pages 800 tall, 10 apart; page 3 hidden, laid flat where page 4
+    // starts, as OnlyPagesLayout does.
+    const layouts = [
+      Rect.fromLTWH(0, 0, 600, 800),
+      Rect.fromLTWH(0, 810, 600, 800),
+      Rect.fromLTWH(0, 1620, 0, 0),
+      Rect.fromLTWH(0, 1620, 600, 800),
+    ];
+
+    test('is the page the line crosses', () {
+      expect(pageAtLine(layouts, 400), 1);
+      expect(pageAtLine(layouts, 1000), 2);
+    });
+
+    test('is the page below when the line falls in the gap above it', () {
+      expect(pageAtLine(layouts, 805), 2);
+    });
+
+    test('skips a hidden page', () {
+      expect(pageAtLine(layouts, 1615), 4);
+      expect(pageAtLine(layouts, 1620), 4);
+    });
+
+    test('is the last page shown when the line is past them all', () {
+      expect(pageAtLine(layouts, 5000), 4);
+    });
+
+    test('is null with no page shown', () {
+      expect(pageAtLine(const [Rect.fromLTWH(0, 0, 0, 0)], 10), isNull);
+    });
+  });
+
   group('readView', () {
     // Three pages 800 tall, 792 points each, 20 apart; a view 500 tall.
     const layouts = [
@@ -178,6 +211,23 @@ void main() {
       expect(after.status.scrollProgress, closeTo(970 / 1940, 1e-9));
       expect(after.status.jumpedTo, isNull);
       expect(after.jump, isNull);
+    });
+
+    test('reads the page under the line, not the one most in view', () {
+      // Page 2 runs 820 to 1620, page 3 1640 to 2440: from 1500, page 3 is
+      // nearly all in view, but the line, at 1548, is on page 2.
+      final after = read(const Rect.fromLTWH(0, 1500, 600, 900));
+
+      expect(after.status.pageNumber, 2);
+      expect(after.status.readingPosition!.page, 2);
+    });
+
+    test("reads the last page at the document's end", () {
+      // Pages 2 and 3 both whole in view, the view's bottom at the end.
+      final after = read(const Rect.fromLTWH(0, 820, 600, 1620));
+
+      expect(after.status.pageNumber, 3);
+      expect(after.status.readingPosition!.page, 3);
     });
 
     test('names the entry of a jump still landing', () {

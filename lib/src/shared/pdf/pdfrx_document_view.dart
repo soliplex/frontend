@@ -208,8 +208,7 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
   /// with pages hidden, pdfrx's own paging would step through them one
   /// press at a time while the view stands still, and onto the last page
   /// it lands at that page's end. A step starts from the page a paging key
-  /// last went to while the view still moves, else from the page being
-  /// read. Also takes what [takesSelectAll] says, and Cmd/Ctrl+C, to copy
+  /// last went to while the view still moves, else from [_pageOnLine]. Also takes what [takesSelectAll] says, and Cmd/Ctrl+C, to copy
   /// as [_copySelection] does. Null leaves every other key to pdfrx.
   bool? _onKey(
     PdfViewerKeyHandlerParams params,
@@ -230,8 +229,7 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
       return true;
     }
     if (!_viewer.isReady) return null;
-    final from = _pagedTo ??
-        pageBeingRead(_viewer.layout.pageLayouts, _viewer.visibleRect);
+    final from = _pagedTo ?? _pageOnLine;
     if (from == null) return null;
     final step = pagingStep(
       key,
@@ -333,6 +331,19 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     return _viewer.goToDest(dest, duration: duration);
   }
 
+  /// The page under the reading line, null when none shows. At the
+  /// document's end it is not the page being read
+  /// ([PdfViewStatus.pageNumber]), which is the one under the view's bottom
+  /// edge. With several pages in view there, Page Up from the page at the
+  /// bottom would go to the top of a page that can't rise, and the view
+  /// would not move.
+  int? get _pageOnLine => _viewer.isReady
+      ? pageAtLine(
+          _viewer.layout.pageLayouts,
+          _viewer.visibleRect.top + _readingLineBelowTop,
+        )
+      : null;
+
   double get _readingLineBelowTop =>
       readingLineBelowTop(_viewer.viewSize, zoom: _viewer.currentZoom);
 
@@ -386,15 +397,17 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     await _goToPlace(place.page, place.top, left: place.left);
   }
 
-  /// Where to land once [shown] are the pages shown: the page being read
-  /// ([pageBeingRead]), at the same point, if it still shows; else the top
-  /// of the nearest page that does. Null before the document has laid out,
-  /// or when no page shows.
+  /// Where to land once [shown] are the pages shown: [_pageOnLine], at the
+  /// same point, if it still shows; else the top of the nearest page that
+  /// does. Null before the document has laid out, or when no page shows.
   PdfPlace? _placeOnceShown(Set<int>? shown) {
-    if (!_viewer.isReady) return null;
+    final page = _pageOnLine;
+    if (page == null) return null;
     return placeOnceShown(
       pageLayouts: _viewer.layout.pageLayouts,
       view: _viewer.visibleRect,
+      page: page,
+      lineBelowTop: _readingLineBelowTop,
       shownAfter: shown,
     );
   }
@@ -977,10 +990,9 @@ typedef PdfTocJump = ({PdfTocEntry entry, Rect? view});
 /// [PdfViewStatus.readingPosition]; and whether [jumpedTo] still stands.
 ///
 /// The reading line, [lineBelowTop] layout units below [view]'s top, is read
-/// on the first page shown that reaches below it, at that page's top when
-/// the line falls in the gap above it. At the document's end the view's
-/// bottom edge stands in for the line. The position is null when no page
-/// shows. The jump stands while it is landing and while [view] is the one it
+/// on its page ([pageAtLine]), at that page's top when the line falls in
+/// the gap above it. At the document's end the view's bottom edge stands in
+/// for the line. The position is null when no page shows. The jump stands while it is landing and while [view] is the one it
 /// left. A jump the view has [settled] before it landed was cancelled.
 @visibleForTesting
 ({PdfReadingPosition? position, PdfTocJump? jump}) readingPositionIn({
@@ -998,22 +1010,33 @@ typedef PdfTocJump = ({PdfTocEntry entry, Rect? view});
   final atEnd = view.top > _documentEdgeWithin &&
       view.bottom >= documentHeight - _documentEdgeWithin;
   final edge = atEnd ? view.bottom : view.top + lineBelowTop;
-  PdfReadingPosition? last;
+  final page = pageAtLine(pageLayouts, edge);
+  if (page == null) return (position: null, jump: jump);
+  final rect = pageLayouts[page - 1];
+  final height = pageHeights[page - 1];
+  final down = ((edge - rect.top) / rect.height).clamp(0.0, 1.0);
+  return (position: (page: page, top: height - down * height), jump: jump);
+}
+
+/// The page shown under [line], a depth in the layout: the first page
+/// shown that reaches below it, which is the one below when [line] falls in
+/// a gap, or the last page shown when [line] is past them all. Null when no
+/// page shows.
+@visibleForTesting
+int? pageAtLine(List<Rect> pageLayouts, double line) {
+  int? last;
   for (var i = 0; i < pageLayouts.length; i++) {
     final rect = pageLayouts[i];
     if (rect.height <= 0) continue;
-    final height = pageHeights[i];
-    final down = ((edge - rect.top) / rect.height).clamp(0.0, 1.0);
-    final position = (page: i + 1, top: height - down * height);
-    if (rect.bottom > edge) return (position: position, jump: jump);
-    last = position;
+    if (rect.bottom > line) return i + 1;
+    last = i + 1;
   }
-  return (position: last, jump: jump);
+  return last;
 }
 
 /// What [view] of the document says of the reader, as the change to make
-/// to the view's status: the page being read ([pageBeingRead]), the reading
-/// position and the jump that stands ([readingPositionIn], whose arguments
+/// to the view's status: the reading position, its page as the page being
+/// read, and the jump that stands ([readingPositionIn], whose arguments
 /// these are), and how far the view has scrolled ([scrollProgressIn]). Also
 /// the jump to keep for the next view.
 @visibleForTesting
@@ -1035,11 +1058,10 @@ typedef PdfTocJump = ({PdfTocEntry entry, Rect? view});
     jumpedTo: jumpedTo,
     settled: settled,
   );
-  final page = pageBeingRead(pageLayouts, view);
   final progress = scrollProgressIn(view: view, documentHeight: documentHeight);
   return (
     update: (status) => status.copyWith(
-          pageNumber: page,
+          pageNumber: position?.page,
           readingPosition: position,
           jumpedTo: () => jump?.entry,
           scrollProgress: () => progress,

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' show max;
 
 import 'package:flutter/foundation.dart' show immutable, setEquals;
 import 'package:flutter/widgets.dart' show EdgeInsets, Offset, Rect, Size;
@@ -309,31 +310,6 @@ int? pageShownAt(List<Rect> pageLayouts, Offset point) {
   return null;
 }
 
-/// The page being read through [view], 1-based, in [pageLayouts]: the page
-/// shown with the largest share of its own height in view, the first on a
-/// tie, so a sliver of a page above doesn't outweigh the page below it, and
-/// of several pages fully in view the first is read. With no page shown in
-/// view, the first shown below the view's top, or the last shown when none
-/// is. Null when no page shows.
-int? pageBeingRead(List<Rect> pageLayouts, Rect view) {
-  int? read;
-  var readShare = 0.0;
-  int? below;
-  int? last;
-  for (var page = 1; page <= pageLayouts.length; page++) {
-    final rect = pageLayouts[page - 1];
-    if (rect.isEmpty) continue;
-    last = page;
-    if (rect.bottom > view.top) below ??= page;
-    final share = rect.intersect(view).height / rect.height;
-    if (share > readShare) {
-      read = page;
-      readShare = share;
-    }
-  }
-  return read ?? below ?? last;
-}
-
 /// The page of [shown] nearest past [from] going [forward], or back; null
 /// when none lies that way.
 int? nextShownPage(Set<int> shown, {required int from, required bool forward}) {
@@ -348,21 +324,25 @@ int? nextShownPage(Set<int> shown, {required int from, required bool forward}) {
 }
 
 /// Where to land once [shownAfter] are the pages shown (null: every page),
-/// with [view] over [pageLayouts]: see [placeAfter], placing by
-/// [pageBeingRead]. Null when no page shows.
-PdfPlace? placeOnceShown({
+/// with [view] over [pageLayouts] and [page] under the reading line,
+/// [lineBelowTop] below [view]'s top: see [placeAfter], with [view]'s top
+/// left as a fraction of [page]. The view's top can be above the page, but
+/// no further than puts the line at the page's top: a page shorter than the
+/// view sits with space above it, and the line there would fall on the page
+/// above once that shows.
+PdfPlace placeOnceShown({
   required List<Rect> pageLayouts,
   required Rect view,
+  required int page,
+  required double lineBelowTop,
   required Set<int>? shownAfter,
 }) {
-  final shown = pageBeingRead(pageLayouts, view);
-  if (shown == null) return null;
-  final rect = pageLayouts[shown - 1];
+  final rect = pageLayouts[page - 1];
   return placeAfter(
-    page: shown,
+    page: page,
     fraction: Offset(
       (view.left - rect.left) / rect.width,
-      (view.top - rect.top) / rect.height,
+      max(view.top - rect.top, -lineBelowTop) / rect.height,
     ),
     shownAfter: shownAfter,
   );
