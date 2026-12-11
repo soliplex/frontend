@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart'
     show LogicalKeyboardKey, MethodCall, PlatformException, SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:pdfrx/pdfrx.dart' show PdfPageAnchor;
+import 'package:pdfrx/pdfrx.dart' show PdfDest, PdfDestCommand;
 import 'package:soliplex_frontend/src/shared/pdf/pdfrx_document_view.dart';
 import 'package:soliplex_logging/soliplex_logging.dart';
 
@@ -51,13 +51,10 @@ void main() {
     });
 
     test('is null while the whole document fits in the view', () {
-      expect(
-        scrollProgressIn(
-          view: const Rect.fromLTWH(0, 0, 600, 800),
-          documentHeight: 700,
-        ),
-        isNull,
-      );
+      const view = Rect.fromLTWH(0, 0, 600, 800);
+      expect(scrollProgressIn(view: view, documentHeight: 700), isNull);
+      // Exactly as tall: no travel, which would divide by zero.
+      expect(scrollProgressIn(view: view, documentHeight: 800), isNull);
     });
   });
 
@@ -68,6 +65,37 @@ void main() {
 
     test('is a quarter of the shorter side in a small view', () {
       expect(readingLineBelowTop(const Size(300, 120)), 30);
+    });
+  });
+
+  group('destPlace', () {
+    ({double? left, double? top}) place(
+      PdfDestCommand command,
+      List<double?> params,
+    ) =>
+        destPlace(PdfDest(3, command, params));
+
+    test('takes the left and top a destination names', () {
+      expect(place(PdfDestCommand.xyz, [72, 700, 0]), (left: 72, top: 700));
+      expect(place(PdfDestCommand.fitH, [512]), (left: null, top: 512));
+      expect(place(PdfDestCommand.fitBH, [300]), (left: null, top: 300));
+      expect(place(PdfDestCommand.fitV, [90]), (left: 90, top: null));
+      expect(place(PdfDestCommand.fitBV, [90]), (left: 90, top: null));
+    });
+
+    test("takes a FitR rectangle's top-left corner", () {
+      // FitR names left, bottom, right, top.
+      expect(
+        place(PdfDestCommand.fitR, [40, 100, 300, 420]),
+        (left: 40, top: 420),
+      );
+    });
+
+    test('names no place for a whole page, or a value left out', () {
+      expect(place(PdfDestCommand.fit, []), (left: null, top: null));
+      expect(place(PdfDestCommand.fitB, []), (left: null, top: null));
+      expect(place(PdfDestCommand.xyz, [72]), (left: 72, top: null));
+      expect(place(PdfDestCommand.xyz, [null, null]), (left: null, top: null));
     });
   });
 
@@ -83,10 +111,11 @@ void main() {
 
   group('pagingStep', () {
     const shown = {2, 4, 6};
-    const top = PdfPageAnchor.top;
-    const end = PdfPageAnchor.bottom;
+    // The heights it names: a page's top, and its bottom edge.
+    const top = null;
+    const end = 0.0;
 
-    ({int page, PdfPageAnchor anchor})? step(
+    ({int page, double? top})? step(
       LogicalKeyboardKey key, {
       required int from,
       bool shift = false,
@@ -100,31 +129,29 @@ void main() {
         );
 
     test('Page Down and Space go to the top of the next page shown', () {
-      expect(
-          step(LogicalKeyboardKey.pageDown, from: 2), (page: 4, anchor: top));
-      expect(step(LogicalKeyboardKey.space, from: 4), (page: 6, anchor: top));
+      expect(step(LogicalKeyboardKey.pageDown, from: 2), (page: 4, top: top));
+      expect(step(LogicalKeyboardKey.space, from: 4), (page: 6, top: top));
     });
 
     test('Page Up and Shift+Space go to the top of the previous page shown',
         () {
-      expect(step(LogicalKeyboardKey.pageUp, from: 6), (page: 4, anchor: top));
+      expect(step(LogicalKeyboardKey.pageUp, from: 6), (page: 4, top: top));
       expect(
         step(LogicalKeyboardKey.space, from: 4, shift: true),
-        (page: 2, anchor: top),
+        (page: 2, top: top),
       );
     });
 
     test('going on from the last page shown goes to its end', () {
-      expect(
-          step(LogicalKeyboardKey.pageDown, from: 6), (page: 6, anchor: end));
-      expect(step(LogicalKeyboardKey.space, from: 6), (page: 6, anchor: end));
+      expect(step(LogicalKeyboardKey.pageDown, from: 6), (page: 6, top: end));
+      expect(step(LogicalKeyboardKey.space, from: 6), (page: 6, top: end));
     });
 
     test('going back from the first page shown goes to its top', () {
-      expect(step(LogicalKeyboardKey.pageUp, from: 2), (page: 2, anchor: top));
+      expect(step(LogicalKeyboardKey.pageUp, from: 2), (page: 2, top: top));
       expect(
         step(LogicalKeyboardKey.space, from: 2, shift: true),
-        (page: 2, anchor: top),
+        (page: 2, top: top),
       );
     });
 
@@ -134,7 +161,7 @@ void main() {
     });
 
     group('with every page shown', () {
-      ({int page, PdfPageAnchor anchor})? stepAll(
+      ({int page, double? top})? stepAll(
         LogicalKeyboardKey key, {
         required int from,
         bool shift = false,
@@ -150,25 +177,25 @@ void main() {
       test('Page Down onto the last page goes to its top', () {
         expect(
           stepAll(LogicalKeyboardKey.pageDown, from: 4),
-          (page: 5, anchor: top),
+          (page: 5, top: top),
         );
       });
 
       test('Page Up and Shift+Space go to the top of the previous page', () {
         expect(
           stepAll(LogicalKeyboardKey.pageUp, from: 5),
-          (page: 4, anchor: top),
+          (page: 4, top: top),
         );
         expect(
           stepAll(LogicalKeyboardKey.space, from: 2, shift: true),
-          (page: 1, anchor: top),
+          (page: 1, top: top),
         );
       });
 
       test('going on from the last page goes to its end', () {
         expect(
           stepAll(LogicalKeyboardKey.pageDown, from: 5),
-          (page: 5, anchor: end),
+          (page: 5, top: end),
         );
       });
     });

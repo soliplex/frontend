@@ -65,8 +65,9 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
   /// where it left it.
   PdfTocJump? _jumpedTo;
 
-  /// How many Contents jumps have started, so a jump that lands can tell
-  /// whether another started since. Equal entries make equal jumps.
+  /// How many Contents jumps have started, so a jump can tell whether
+  /// another started since, while its page was being shown or while it
+  /// landed. Equal entries make equal jumps.
   var _jumps = 0;
 
   /// The page a paging key last went to, until the view comes to rest; the
@@ -254,15 +255,15 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     );
     if (step == null) return null;
     _pagedTo = step.page;
-    const duration = Duration(milliseconds: 100);
+    // A step to the last page shown's bottom edge ends with that edge at
+    // the view's bottom, not on the reading line: the page ends the
+    // document.
     unawaited(
-      step.anchor == PdfPageAnchor.top
-          ? _goToPlace(step.page, null, duration: duration)
-          : _viewer.goToPage(
-              pageNumber: step.page,
-              anchor: step.anchor,
-              duration: duration,
-            ),
+      _goToPlace(
+        step.page,
+        step.top,
+        duration: const Duration(milliseconds: 100),
+      ),
     );
     return true;
   }
@@ -286,13 +287,19 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
 
   @override
   Future<void> goToEntry(PdfTocEntry entry) async {
-    // Nowhere to go once the view is gone or its document is not open.
-    if (!await _reveal(entry.page) || !_viewer.isReady) return;
     final jump = ++_jumps;
-    // Recorded before the animation, whose frames pass other headings.
+    // Nowhere to go once the view is gone, its document is not open, or a
+    // later jump started while this one's page was being shown.
+    if (!await _reveal(entry.page) || jump != _jumps || !_viewer.isReady) {
+      return;
+    }
+    final move = _goToPlace(entry.page, entry.top);
+    // Recorded once the move has started, so a move that throws leaves no
+    // jump standing, and before its first frame, as its frames pass other
+    // headings.
     _jumpedTo = (entry: entry, view: null);
     _onViewChanged();
-    final went = await _goToPlace(entry.page, entry.top);
+    final went = await move;
     if (!mounted || jump != _jumps) return;
     _jumpedTo = went ? (entry: entry, view: _viewer.visibleRect) : null;
     _onViewChanged();
@@ -607,9 +614,8 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     if (url != null) {
       unawaited(launchMarkdownLink(url.toString()));
     } else if (link.dest case final dest?) {
-      unawaited(
-        _goToPlace(dest.pageNumber, _destTop(dest), left: _destLeft(dest)),
-      );
+      final place = destPlace(dest);
+      unawaited(_goToPlace(dest.pageNumber, place.top, left: place.left));
     }
   }
 
@@ -746,7 +752,7 @@ List<PdfTocEntry> tocEntriesFromOutline(List<PdfOutlineNode> nodes) => [
               PdfTocEntry(
                 title: title,
                 page: dest.pageNumber,
-                top: _destTop(dest),
+                top: destPlace(dest).top,
                 children: tocEntriesFromOutline(node.children),
               ),
             ],
@@ -756,8 +762,8 @@ List<PdfTocEntry> tocEntriesFromOutline(List<PdfOutlineNode> nodes) => [
 
 /// The headings [document]'s pages tag H1–H6, in logical order, page by
 /// page. A heading whose text can't be told for certain is left out. One
-/// whose text is known but whose place on its page isn't is kept, and goes
-/// to its page. PDFium lists only elements that own content on the page, so
+/// whose text is known but whose place on its page isn't is kept, with no
+/// height. PDFium lists only elements that own content on the page, so
 /// a heading none of whose content is there never appears.
 ///
 /// All or nothing: throws when a page's tags can't be read, since Contents
@@ -842,28 +848,22 @@ double readingLineBelowTop(Size viewSize) =>
   return (left: left - offset, top: top + offset);
 }
 
-/// The height on its page [dest] points at, where its command names one.
-double? _destTop(PdfDest dest) {
-  final params = dest.params;
+/// Where on its page [dest] points, in points from the page's left and
+/// bottom edges: each null where its command names none.
+@visibleForTesting
+({double? left, double? top}) destPlace(PdfDest dest) {
+  final params = dest.params ?? const [];
+  double? at(int i) => i < params.length ? params[i] : null;
   return switch (dest.command) {
-    PdfDestCommand.xyz when params != null && params.length >= 2 => params[1],
-    PdfDestCommand.fitH ||
-    PdfDestCommand.fitBH when params != null && params.isNotEmpty =>
-      params[0],
-    _ => null,
-  };
-}
-
-/// The distance from its page's left edge that [dest] points at, where its
-/// command names one.
-double? _destLeft(PdfDest dest) {
-  final params = dest.params;
-  return switch (dest.command) {
-    PdfDestCommand.xyz ||
-    PdfDestCommand.fitV ||
-    PdfDestCommand.fitBV when params != null && params.isNotEmpty =>
-      params[0],
-    _ => null,
+    PdfDestCommand.xyz => (left: at(0), top: at(1)),
+    PdfDestCommand.fitH || PdfDestCommand.fitBH => (left: null, top: at(0)),
+    PdfDestCommand.fitV || PdfDestCommand.fitBV => (left: at(0), top: null),
+    // Left, bottom, right, top.
+    PdfDestCommand.fitR => (left: at(0), top: at(3)),
+    PdfDestCommand.fit || PdfDestCommand.fitB || PdfDestCommand.unknown => (
+        left: null,
+        top: null
+      ),
   };
 }
 
@@ -1027,16 +1027,13 @@ class PdfTextMenu extends StatelessWidget {
 }
 
 /// Where a paging [key] goes from page [from] among the pages [shown] (null:
-/// all [pageCount]), and which edge of it to put in view: Page Down and
-/// Space go to the top of the next page shown, Page Up and Shift+Space to
-/// the top of the previous one. Past the last page shown it stays on that
-/// page and goes to its end; before the first, to its top. Null for any
-/// other key.
-///
-/// The edge is always named: pdfrx lands a jump with none on the document's
-/// last page at its end.
+/// all [pageCount]): a page, and a height on it as [PdfTocEntry.top]
+/// measures, null for its top. Page Down and Space go to the top of the
+/// next page shown, Page Up and Shift+Space to the top of the previous one.
+/// Past the last page shown it stays on that page and goes to its bottom
+/// edge; before the first, to its top. Null for any other key.
 @visibleForTesting
-({int page, PdfPageAnchor anchor})? pagingStep(
+({int page, double? top})? pagingStep(
   LogicalKeyboardKey key, {
   required bool shiftPressed,
   required Set<int>? shown,
@@ -1055,11 +1052,8 @@ class PdfTextMenu extends StatelessWidget {
     from: from,
     forward: forward,
   );
-  if (next != null) return (page: next, anchor: PdfPageAnchor.top);
-  return (
-    page: from,
-    anchor: forward ? PdfPageAnchor.bottom : PdfPageAnchor.top,
-  );
+  if (next != null) return (page: next, top: null);
+  return (page: from, top: forward ? 0 : null);
 }
 
 /// The selected text of each page in [pageTexts], with a line break

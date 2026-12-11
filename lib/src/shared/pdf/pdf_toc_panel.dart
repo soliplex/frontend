@@ -264,7 +264,8 @@ class _EntryRow extends StatelessWidget {
 /// The headings, outermost first, that the Contents marks: the entry
 /// [jumpedTo] and its parents, while it is in [entries]. When its place is
 /// unknown, the last entry before it whose place is known stands in for
-/// it. Otherwise [currentTocPath] at [at]. Empty with none of these.
+/// it. With no jump standing, or none to stand in, [currentTocPath] at
+/// [at]. Empty with none of these.
 @visibleForTesting
 List<PdfTocEntry> markedTocPath(
   List<PdfTocEntry> entries, {
@@ -300,7 +301,8 @@ Iterable<List<PdfTocEntry>> _paths(
 
 /// How far, in PDF points, the view may stop short of a heading and still
 /// have reached it: a jump puts a heading on the reading line or above it,
-/// give or take rounding.
+/// or at the document's end above the view's bottom edge, where the
+/// position is then read, give or take rounding.
 const _reachedWithin = 0.5;
 
 /// The headings, outermost first, that the reader at [at] is in: of the

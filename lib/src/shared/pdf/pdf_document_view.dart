@@ -251,14 +251,15 @@ class PdfTextBlock {
 /// real one wraps pdfrx, and tests supply a fake so no widget test loads
 /// PDFium.
 ///
-/// Going to a place in the document (a page, a Contents entry, a passage, a
-/// link in the PDF) keeps the zoom. It puts the place's top-left corner at
-/// the start of the reading line: a short way below the view's top, and the
-/// same way in from its left edge, as near as the document's edges allow. A
-/// place nearer its page's top or left edge than that goes with the page's
-/// edge at the view's. A place with no left starts at its page's left edge,
-/// and a page outside the document is the nearest one in it. A search
-/// scrolls its match into view as pdfrx's `ensureVisible` does.
+/// Going to a place in the document (a page, a paging key's step, a
+/// Contents entry, a passage, a link in the PDF) keeps the zoom. It puts the
+/// place's top-left corner at the start of the reading line: a short way
+/// below the view's top, and the same way in from its left edge, as near as
+/// the document's edges allow. A place nearer its page's top or left edge
+/// than that goes with the page's edge at the view's. A place with no left
+/// starts at its page's left edge, and a page outside the document is the
+/// nearest one in it. A search scrolls its match into view as pdfrx's
+/// `ensureVisible` does.
 abstract interface class PdfDocumentController {
   ReadonlySignal<PdfViewStatus> get status;
 

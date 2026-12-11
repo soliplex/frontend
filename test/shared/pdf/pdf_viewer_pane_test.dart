@@ -1349,6 +1349,25 @@ void main() {
       );
     });
 
+    testWidgets('another document starts with Only cited pages off',
+        (tester) async {
+      await open(tester);
+
+      await pump(
+        tester,
+        bytesSource(key: 'thread-upload:r/t/other.pdf'),
+        passage: passage,
+        citedPages: const {2, 4},
+      );
+      await tester.pump();
+      views.ready();
+      await tester.pump();
+
+      expect(views.document.onlyPages.last, isNull);
+      expect(find.textContaining('cited pages shown'), findsNothing);
+      expect(await checkedInView(tester, 'Only cited pages'), isFalse);
+    });
+
     group('cited pages the document lacks', () {
       late MemorySink sink;
 
@@ -2438,10 +2457,11 @@ void main() {
 
       await tester.tap(find.text('4.1 Unplaced'));
       await tester.pump();
+      // Landing, the view still on page 3.
       views.document.report(
         PdfViewStatus(
-          pageNumber: 4,
-          readingPosition: (page: 4, top: 700),
+          pageNumber: 3,
+          readingPosition: (page: 3, top: 792),
           jumpedTo: views.document.entries.single,
         ),
       );

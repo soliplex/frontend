@@ -101,16 +101,12 @@ void main() {
       ]);
     });
 
-    test('takes the height an XYZ or FitH destination names', () {
+    test('takes the height its destination names', () {
       final entries = tocEntriesFromOutline([
         _node('XYZ', const PdfDest(3, PdfDestCommand.xyz, [72, 700, 0])),
-        _node('XYZ, no top', const PdfDest(3, PdfDestCommand.xyz, [72])),
-        _node('FitH', const PdfDest(5, PdfDestCommand.fitH, [512])),
-        _node('FitBH', const PdfDest(5, PdfDestCommand.fitBH, [300])),
-        _node('FitR', const PdfDest(6, PdfDestCommand.fitR, [0, 0, 9, 9])),
       ]);
 
-      expect(entries.map((e) => e.top), [700, null, 512, 300, null]);
+      expect(entries.single.top, 700);
     });
 
     test('drops a node that leads nowhere, keeping its children', () {
@@ -753,31 +749,30 @@ List<List<PdfTocEntry>> withParents(List<PdfTocEntry> entries) => [
       ],
     ];
 
-/// The rule written out plainly: of the entries that start at or above [at],
-/// the one that starts nearest it, the later in list order on a tie, with
-/// its parents. An entry with no height starts at its page's top. An entry
-/// whose place is unknown is never one.
+/// The rule written out plainly: every start, in reading order, then the
+/// last of them at or above [at] (within half a point), the later in list
+/// order on a tie, with its parents. An entry with no height starts at its
+/// page's top. An entry whose place is unknown is never one.
 List<PdfTocEntry> nearestReached(
   List<PdfTocEntry> entries,
   PdfReadingPosition at,
 ) {
-  double top(PdfTocEntry e) => e.top ?? double.infinity;
-  List<PdfTocEntry> best = const [];
-  for (final path in withParents(entries)) {
-    final e = path.last;
-    if (e.placeUnknown) continue;
-    final reached =
-        e.page < at.page || e.page == at.page && top(e) >= at.top - 0.5;
-    if (!reached) continue;
-    if (best.isEmpty) {
-      best = path;
-      continue;
-    }
-    final b = best.last;
-    final nearer = e.page > b.page || e.page == b.page && top(e) <= top(b);
-    if (nearer) best = path;
-  }
-  return best;
+  // Down the document: by page, then from a page's top (the largest
+  // height) to its bottom.
+  int byReading((int, double) a, (int, double) b) =>
+      a.$1 != b.$1 ? a.$1.compareTo(b.$1) : b.$2.compareTo(a.$2);
+  (int, double) start(PdfTocEntry e) => (e.page, e.top ?? double.infinity);
+
+  final reached = [
+    for (final (index, path) in withParents(entries).indexed)
+      if (!path.last.placeUnknown &&
+          byReading(start(path.last), (at.page, at.top - 0.5)) <= 0)
+        (index: index, path: path),
+  ]..sort((a, b) {
+      final order = byReading(start(a.path.last), start(b.path.last));
+      return order != 0 ? order : a.index.compareTo(b.index);
+    });
+  return reached.lastOrNull?.path ?? const [];
 }
 
 /// The jump rule written out plainly: [target] and its parents, or, when its

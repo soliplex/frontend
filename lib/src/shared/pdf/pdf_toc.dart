@@ -35,7 +35,7 @@ class PdfTocEntry {
 
   /// How far up the page the heading sits, in PDF points from the page's
   /// bottom; null when only the page is known. With [placeUnknown] set, it
-  /// is another heading's start.
+  /// is where the heading before it on the page starts, or null with none.
   final double? top;
 
   /// True for a tagged heading whose text can't be found on its page. The
