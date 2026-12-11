@@ -257,13 +257,15 @@ class PdfTextBlock {
 /// below the view's top, and the same way in from its left edge, as near as
 /// the document's edges allow. A place nearer its page's top or left edge
 /// than that goes with the page's edge at the view's. A place with no left
-/// starts at its page's left edge, and a page outside the document is the
-/// nearest one in it. A search scrolls its match into view as pdfrx's
+/// starts at its page's left edge. [goToPage] with a page outside the
+/// document goes to the nearest one in it; a link to no page of the
+/// document goes nowhere. A search scrolls its match into view as pdfrx's
 /// `ensureVisible` does.
 abstract interface class PdfDocumentController {
   ReadonlySignal<PdfViewStatus> get status;
 
-  /// Puts [pageNumber]'s top at the view's top.
+  /// Puts [pageNumber]'s top at the view's top, as near as the document's
+  /// end allows.
   Future<void> goToPage(int pageNumber);
   Future<void> zoomIn();
   Future<void> zoomOut();
@@ -369,13 +371,17 @@ typedef PdfDocumentViewFactory = Widget Function(
   PdfDocumentViewRequest request,
 );
 
+/// Whether a document of [pageCount] pages has [page], 1-based.
+bool pageInDocument(int page, {required int pageCount}) =>
+    page >= 1 && page <= pageCount;
+
 /// The pages of [pages] a document of [pageCount] pages has, unmodifiable;
 /// null — every page — when [pages] is null or names none of them.
 Set<int>? pagesInDocument(Set<int>? pages, {required int pageCount}) {
   if (pages == null) return null;
   final kept = {
     for (final page in pages)
-      if (page >= 1 && page <= pageCount) page,
+      if (pageInDocument(page, pageCount: pageCount)) page,
   };
   return kept.isEmpty ? null : Set.unmodifiable(kept);
 }

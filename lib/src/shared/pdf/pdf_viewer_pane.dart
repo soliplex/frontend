@@ -484,7 +484,7 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
   /// index and the file disagree, and a heading there would lead to no page.
   List<PdfTextBlock> _blocksInDocument(List<PdfTextBlock> blocks) {
     final pageCount = _pageCount;
-    bool inDocument(int page) => page >= 1 && page <= pageCount;
+    bool inDocument(int page) => pageInDocument(page, pageCount: pageCount);
     final missing = {
       for (final block in blocks)
         if (!inDocument(block.box.page)) block.box.page,

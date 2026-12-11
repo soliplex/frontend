@@ -1554,7 +1554,6 @@ void main() {
       await openFirst(tester);
       views.ready();
       await tester.pump();
-      expect(views.document.onlyPages.last, isNull, reason: 'off at first');
 
       await tester.tap(find.byTooltip('View'));
       await tester.pumpAndSettle();

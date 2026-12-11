@@ -67,7 +67,7 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
 
   /// How many Contents jumps have started, so a jump can tell whether
   /// another started since, while its page was being shown or while it
-  /// landed. Equal entries make equal jumps.
+  /// landed. [_jumpedTo] can't tell: jumps to equal entries are equal.
   var _jumps = 0;
 
   /// The page a paging key last went to, until the view comes to rest; the
@@ -271,12 +271,12 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
   @override
   Future<List<PdfTocEntry>> loadOutline() async {
     if (!_viewer.isReady) return const [];
+    // Read before the wait: the view may close while the outline is read,
+    // and pdfrx then has no page count to give.
+    final pageCount = _viewer.pageCount;
     // Through useDocument, which keeps the document open while it reads.
     final outline = await _viewer.useDocument((d) => d.loadOutline());
-    return tocEntriesFromOutline(
-      outline ?? const [],
-      pageCount: _viewer.pageCount,
-    );
+    return tocEntriesFromOutline(outline ?? const [], pageCount: pageCount);
   }
 
   @override
@@ -319,8 +319,9 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
   /// corner goes the reading line's depth above and left of it. pdfrx keeps
   /// that corner on the page, so a place nearer the page's top or left edge
   /// than that goes with the edge at the view's. A null [top] is the page's
-  /// top, a null [left] its left edge. A page outside the document is the nearest one in it: a citation's page
-  /// can name a page the file lacks. False when another move cancelled it.
+  /// top, a null [left] its left edge. A page outside the document is the
+  /// nearest one in it: a citation's page can name a page the file lacks.
+  /// False when another move cancelled it.
   ///
   /// Async, so a failure reaches the caller as the returned future's error,
   /// as pdfrx's own moves' do, never as a throw where it is called.
@@ -616,7 +617,7 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     if (url != null) {
       unawaited(launchMarkdownLink(url.toString()));
     } else if (link.dest case final dest?
-        when _leadsInto(dest, _viewer.pageCount)) {
+        when pageInDocument(dest.pageNumber, pageCount: _viewer.pageCount)) {
       final place = destPlace(dest);
       unawaited(_goToPlace(dest.pageNumber, place.top, left: place.left));
     }
@@ -778,6 +779,7 @@ PdfRect _pdfRect(PdfPassageBox box) => PdfRect(
 /// [nodes] as table of contents entries, for a document of [pageCount]
 /// pages. A node that leads nowhere — no destination, one to no page of the
 /// document, or no title — is left out, its children taking its place.
+/// PDFium gives a destination it can't resolve as page 0.
 @visibleForTesting
 List<PdfTocEntry> tocEntriesFromOutline(
   List<PdfOutlineNode> nodes, {
@@ -787,7 +789,8 @@ List<PdfTocEntry> tocEntriesFromOutline(
       for (final node in nodes)
         ...switch ((node.dest, node.title.trim())) {
           (final dest?, final title)
-              when title.isNotEmpty && _leadsInto(dest, pageCount) =>
+              when title.isNotEmpty &&
+                  pageInDocument(dest.pageNumber, pageCount: pageCount) =>
             [
               PdfTocEntry(
                 title: title,
@@ -800,11 +803,6 @@ List<PdfTocEntry> tocEntriesFromOutline(
           _ => tocEntriesFromOutline(node.children, pageCount: pageCount),
         },
     ];
-
-/// Whether [dest] names a page of a document of [pageCount] pages. PDFium
-/// gives a destination it can't resolve as page 0.
-bool _leadsInto(PdfDest dest, int pageCount) =>
-    dest.pageNumber >= 1 && dest.pageNumber <= pageCount;
 
 /// The headings [document]'s pages tag H1–H6, in logical order, page by
 /// page. A heading whose text can't be told for certain is left out. One
@@ -1059,8 +1057,8 @@ class PdfTextMenu extends StatelessWidget {
 }
 
 /// Where a paging [key] goes from page [from] among the pages [shown] (null:
-/// all [pageCount]): a page, and a height on it as [PdfTocEntry.top]
-/// measures, null for its top. Page Down and Space go to the top of the
+/// all [pageCount]): a page, and a height on it in points from its bottom
+/// edge, null for its top. Page Down and Space go to the top of the
 /// next page shown, Page Up and Shift+Space to the top of the previous one.
 /// Past the last page shown it stays on that page and goes to its bottom
 /// edge; before the first, to its top. Null for any other key.

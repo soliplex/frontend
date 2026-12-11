@@ -2791,6 +2791,7 @@ void main() {
           heading('2 Method', page: 5),
           heading('3 Elsewhere', page: 9),
           heading('4 Beyond', page: 7),
+          heading('0 Before', page: 0),
         ],
       );
       await tester.pump();
@@ -2803,6 +2804,7 @@ void main() {
       expect(find.text('2 Method'), findsOneWidget);
       expect(find.text('3 Elsewhere'), findsNothing);
       expect(find.text('4 Beyond'), findsNothing);
+      expect(find.text('0 Before'), findsNothing);
       final record = sink.records
           .where(
             (r) =>
@@ -2812,7 +2814,7 @@ void main() {
       expect(record.level, LogLevel.warning);
       expect(record.attributes, {
         'source': 'thread-upload:r/t/report.pdf',
-        'pages': [7, 9],
+        'pages': [0, 7, 9],
         'pageCount': 5,
       });
     });

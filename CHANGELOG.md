@@ -30,8 +30,9 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   structure tags mark (H1 to H6), nested by their level. Tried after the
   outline and before headings detected in the indexed text, so it also
   serves a PDF that isn't indexed. A heading whose place on its page can't
-  be found goes where the heading before it on that page starts, or to the
-  page's top, and the Contents marks that heading instead.
+  be found goes where the heading before it on that page starts, or with
+  none there to the page's top; the Contents marks the last heading before
+  it whose place is known instead.
 - A bar along the top of the PDF viewer shows how far down the pages shown
   you have scrolled.
 
