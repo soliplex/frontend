@@ -228,6 +228,45 @@ void main() {
     });
   });
 
+  group('reading progress', () {
+    Future<void> openAt(WidgetTester tester, double? progress) async {
+      await pump(tester, bytesSource());
+      await tester.pump();
+      views.ready();
+      views.document.report(
+        PdfViewStatus(pageNumber: 1, pageCount: 5, scrollProgress: progress),
+      );
+      await tester.pump();
+    }
+
+    testWidgets('fills a bar as far as the view has scrolled', (tester) async {
+      await openAt(tester, 0.25);
+
+      final bar = find.bySemanticsLabel('Reading progress');
+      expect(bar, findsOneWidget);
+      expect(tester.getSemantics(bar).value, '25%');
+      expect(
+        tester
+            .widget<FractionallySizedBox>(find.byType(FractionallySizedBox))
+            .widthFactor,
+        0.25,
+      );
+
+      views.document.report(
+        const PdfViewStatus(pageNumber: 4, pageCount: 5, scrollProgress: 0.75),
+      );
+      await tester.pump();
+      expect(tester.getSemantics(bar).value, '75%');
+    });
+
+    testWidgets('shows no bar while the whole document fits in view',
+        (tester) async {
+      await openAt(tester, null);
+
+      expect(find.bySemanticsLabel('Reading progress'), findsNothing);
+    });
+  });
+
   group('size cap', () {
     testWidgets('turns away a file listed as too large, without fetching it',
         (tester) async {
@@ -1268,6 +1307,7 @@ void main() {
       Set<int>? citedPages = const {2, 4},
       PdfPassage? passage = passage,
       Future<List<PdfTextBlock>> Function()? load,
+      bool onlyCited = true,
     }) async {
       await pump(
         tester,
@@ -1279,21 +1319,53 @@ void main() {
       await tester.pump();
       views.ready();
       await tester.pump();
+      // Only cited pages is off by default. Most of these tests are about
+      // the pages it shows.
+      if (onlyCited) await toggleView(tester, 'Only cited pages');
     }
 
-    testWidgets('shows only the cited pages, and the passage, by default',
+    testWidgets('shows every page, and the passage, by default',
         (tester) async {
-      await open(tester);
+      await open(tester, onlyCited: false);
 
-      // The passage's own page joins the citations'.
-      expect(views.document.onlyPages, [
-        {2, 3, 4},
-      ]);
-      expect(find.textContaining('3 cited pages shown'), findsOneWidget);
+      expect(views.document.onlyPages, [null]);
+      expect(find.textContaining('cited pages shown'), findsNothing);
       expect(
         views.document.passages.single,
         PdfPassage(anchor: passage.anchor),
       );
+    });
+
+    testWidgets('shows only the cited pages, and the passage, once asked',
+        (tester) async {
+      await open(tester);
+
+      // The passage's own page joins the citations'.
+      expect(views.document.onlyPages.last, {2, 3, 4});
+      expect(find.textContaining('3 cited pages shown'), findsOneWidget);
+      expect(
+        views.document.passages.last,
+        PdfPassage(anchor: passage.anchor),
+      );
+    });
+
+    testWidgets('another document starts with Only cited pages off',
+        (tester) async {
+      await open(tester);
+
+      await pump(
+        tester,
+        bytesSource(key: 'thread-upload:r/t/other.pdf'),
+        passage: passage,
+        citedPages: const {2, 4},
+      );
+      await tester.pump();
+      views.ready();
+      await tester.pump();
+
+      expect(views.document.onlyPages.last, isNull);
+      expect(find.textContaining('cited pages shown'), findsNothing);
+      expect(await checkedInView(tester, 'Only cited pages'), isFalse);
     });
 
     group('cited pages the document lacks', () {
@@ -1332,9 +1404,9 @@ void main() {
           citedPages: const {99},
           passage: null,
           load: () async => const [],
+          onlyCited: false,
         );
 
-        expect(views.document.onlyPages.last, isNull);
         await tester.tap(find.byTooltip('View'));
         await tester.pumpAndSettle();
         expect(find.text('Only cited pages'), findsNothing);
@@ -1393,9 +1465,9 @@ void main() {
 
     testWidgets('lists what the document offers, with its defaults',
         (tester) async {
-      await open(tester, load: () async => const []);
+      await open(tester, load: () async => const [], onlyCited: false);
 
-      expect(await checkedInView(tester, 'Only cited pages'), isTrue);
+      expect(await checkedInView(tester, 'Only cited pages'), isFalse);
       expect(await checkedInView(tester, 'Show context'), isFalse);
       expect(await checkedInView(tester, 'Show indexed text'), isFalse);
     });
@@ -1622,7 +1694,7 @@ void main() {
 
     testWidgets('offers no View menu where there is nothing to choose',
         (tester) async {
-      await open(tester, citedPages: null, passage: null);
+      await open(tester, citedPages: null, passage: null, onlyCited: false);
 
       expect(find.byTooltip('View'), findsNothing);
       expect(views.document.onlyPages, [null]);
@@ -2125,6 +2197,29 @@ void main() {
       expect(reading, isNot(const PdfViewStatus()));
       expect(
           reading.copyWith(pageNumber: 3).readingPosition, (page: 2, top: 90));
+      const entry = PdfTocEntry(title: 'Summary', page: 2);
+      final jumped = const PdfViewStatus().copyWith(jumpedTo: () => entry);
+      expect(jumped, const PdfViewStatus(jumpedTo: entry));
+      expect(jumped.hashCode, const PdfViewStatus(jumpedTo: entry).hashCode);
+      // An equal entry elsewhere in the Contents is another jump.
+      expect(
+        jumped,
+        isNot(
+          PdfViewStatus(
+            jumpedTo: PdfTocEntry(title: entry.title, page: entry.page),
+          ),
+        ),
+      );
+      expect(jumped.copyWith(pageNumber: 3).jumpedTo, same(entry));
+      expect(jumped.copyWith(jumpedTo: () => null).jumpedTo, isNull);
+      final scrolled = const PdfViewStatus().copyWith(scrollProgress: () => .5);
+      expect(scrolled, const PdfViewStatus(scrollProgress: .5));
+      expect(
+          scrolled.hashCode, const PdfViewStatus(scrollProgress: .5).hashCode);
+      expect(scrolled, isNot(const PdfViewStatus()));
+      expect(scrolled.copyWith(pageNumber: 3).scrollProgress, .5);
+      expect(
+          scrolled.copyWith(scrollProgress: () => null).scrollProgress, isNull);
     });
   });
   group('contents', () {
@@ -2279,6 +2374,102 @@ void main() {
       expect(fill('1 Introduction'), current);
     });
 
+    testWidgets('marks the heading jumped to while the jump stands',
+        (tester) async {
+      await open(tester);
+      await tester.tap(find.byTooltip('Contents'));
+      await tester.pump();
+      final current = Theme.of(
+        tester.element(find.text('2 Method')),
+      ).colorScheme.secondaryContainer;
+      bool marked(String title) =>
+          tester
+              .widget<Material>(
+                find
+                    .ancestor(
+                      of: find.text(title),
+                      matching: find.byType(Material),
+                    )
+                    .first,
+              )
+              .color ==
+          current;
+
+      await tester.tap(find.text('1 Introduction'));
+      await tester.pump();
+      // The reader is in 1.1, but the jump went to 1.
+      views.document.report(
+        PdfViewStatus(
+          pageNumber: 2,
+          readingPosition: (page: 2, top: 640),
+          jumpedTo: views.document.entries.single,
+        ),
+      );
+      await tester.pump();
+      expect(marked('1 Introduction'), isTrue);
+      expect(marked('1.1 Scope'), isFalse);
+
+      views.document.report(
+        const PdfViewStatus(
+          pageNumber: 2,
+          readingPosition: (page: 2, top: 640),
+        ),
+      );
+      await tester.pump();
+      expect(marked('1.1 Scope'), isTrue);
+    });
+
+    testWidgets('opens with the heading jumped to marked, its parents open',
+        (tester) async {
+      const chapter = PdfTocEntry(
+        title: 'Chapter 1.1',
+        page: 2,
+        children: [PdfTocEntry(title: 'Section 1.1.1', page: 3)],
+      );
+      views.document.outline = const [
+        PdfTocEntry(title: 'Part 1', page: 1, children: [chapter]),
+      ];
+      await pump(tester, bytesSource());
+      await tester.pump();
+      views.ready();
+      await tester.pump();
+      await tester.tap(find.byTooltip('Contents'));
+      await tester.pump();
+      await tester.tap(find.bySemanticsLabel('Expand'));
+      await tester.pump();
+      await tester.tap(find.text('Section 1.1.1'));
+      await tester.pump();
+      await tester.tap(find.byTooltip('Close contents').first);
+      await tester.pump();
+      // The reader is on page 1, but the jump went to 1.1.1.
+      views.document.report(
+        PdfViewStatus(
+          pageNumber: 1,
+          readingPosition: (page: 1, top: 792),
+          jumpedTo: views.document.entries.single,
+        ),
+      );
+      await tester.tap(find.byTooltip('Contents'));
+      await tester.pump();
+
+      final current = Theme.of(
+        tester.element(find.text('Part 1')),
+      ).colorScheme.secondaryContainer;
+      expect(
+        tester
+            .widget<Material>(
+              find
+                  .ancestor(
+                    of: find.text('Section 1.1.1'),
+                    matching: find.byType(Material),
+                  )
+                  .first,
+            )
+            .color,
+        current,
+      );
+    });
+
     testWidgets('opens scrolled to the heading the reader is in',
         (tester) async {
       views.document.outline = [
@@ -2393,6 +2584,7 @@ void main() {
     testWidgets('a jump off the cited pages turns Only cited pages off',
         (tester) async {
       await open(tester, citedPages: {1});
+      await toggleView(tester, 'Only cited pages');
       expect(views.document.status.value.onlyPages, {1});
       await tester.tap(find.byTooltip('Contents'));
       await tester.pump();
@@ -2583,6 +2775,48 @@ void main() {
       await tester.tap(find.byTooltip('Contents'));
       await tester.pump();
       expect(find.text('Headings detected automatically'), findsOneWidget);
+    });
+
+    testWidgets(
+        'infers headings only from pages the document has, logging the '
+        'rest', (tester) async {
+      final sink = MemorySink();
+      LogManager.instance.addSink(sink);
+      addTearDown(LogManager.instance.reset);
+      await pump(
+        tester,
+        bytesSource(),
+        loadIndexedText: () async => [
+          heading('1 Scope'),
+          heading('2 Method', page: 5),
+          heading('3 Elsewhere', page: 9),
+          heading('4 Beyond', page: 7),
+          heading('0 Before', page: 0),
+        ],
+      );
+      await tester.pump();
+      views.ready();
+      await tester.pump();
+      await tester.pump();
+
+      await tester.tap(find.byTooltip('Contents'));
+      await tester.pump();
+      expect(find.text('2 Method'), findsOneWidget);
+      expect(find.text('3 Elsewhere'), findsNothing);
+      expect(find.text('4 Beyond'), findsNothing);
+      expect(find.text('0 Before'), findsNothing);
+      final record = sink.records
+          .where(
+            (r) =>
+                r.message == 'Indexed text falls on pages the document lacks',
+          )
+          .single;
+      expect(record.level, LogLevel.warning);
+      expect(record.attributes, {
+        'source': 'thread-upload:r/t/report.pdf',
+        'pages': [0, 7, 9],
+        'pageCount': 5,
+      });
     });
 
     testWidgets('offers no Contents when the indexed text has no headings',

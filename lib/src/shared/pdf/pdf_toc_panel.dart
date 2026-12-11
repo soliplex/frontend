@@ -38,7 +38,7 @@ class _PdfTocPanelState extends State<PdfTocPanel> {
   /// may share a title and a page.
   final _expanded = Set<PdfTocEntry>.identity();
 
-  /// The row the reader was in when the contents opened, scrolled to then.
+  /// The row the contents marked when they opened, scrolled to then.
   /// The key stays on it as the mark moves: a row the key moves onto or off
   /// is built anew.
   PdfTocEntry? _openedAt;
@@ -59,22 +59,28 @@ class _PdfTocPanelState extends State<PdfTocPanel> {
     }
   }
 
-  /// Top-level headings open, and every heading above the one the reader is
-  /// in, which is then scrolled to.
+  /// Top-level headings open, and every heading above the one the contents
+  /// mark, which is then scrolled to.
   void _expandInitially() {
     _expanded.addAll(widget.toc.entries.where((e) => e.children.isNotEmpty));
-    final at = widget.status.value.readingPosition;
-    final path = at == null ? null : currentTocPath(widget.toc.entries, at);
-    if (path != null && path.isNotEmpty) {
-      _expanded.addAll(path.sublist(0, path.length - 1));
-    }
-    _openedAt = path?.lastOrNull;
+    final path = _markedPath();
+    if (path.isNotEmpty) _expanded.addAll(path.sublist(0, path.length - 1));
+    _openedAt = path.lastOrNull;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final current = _openedAtKey.currentContext;
       if (mounted && current != null && current.mounted) {
         Scrollable.ensureVisible(current, alignment: 0.3);
       }
     });
+  }
+
+  List<PdfTocEntry> _markedPath() {
+    final status = widget.status.value;
+    return markedTocPath(
+      widget.toc.entries,
+      jumpedTo: status.jumpedTo,
+      at: status.readingPosition,
+    );
   }
 
   void _toggle(PdfTocEntry entry) => setState(() {
@@ -137,13 +143,7 @@ class _PdfTocPanelState extends State<PdfTocPanel> {
         const Divider(height: 1),
         Expanded(
           child: Watch((context) {
-            final at = widget.status.value.readingPosition;
-            final current = at == null
-                ? null
-                : currentTocRow(
-                    currentTocPath(widget.toc.entries, at),
-                    _expanded,
-                  );
+            final current = currentTocRow(_markedPath(), _expanded);
             return SingleChildScrollView(
               padding: const EdgeInsets.symmetric(vertical: SoliplexSpacing.s2),
               child: Column(
@@ -261,34 +261,80 @@ class _EntryRow extends StatelessWidget {
   }
 }
 
+/// The headings, outermost first, that the Contents marks: the entry
+/// [jumpedTo] and its parents, while it is in [entries]. When its place is
+/// unknown, the last entry before it whose place is known stands in for
+/// it. With no jump standing, or none to stand in, [currentTocPath] at
+/// [at]. Empty with none of these.
+@visibleForTesting
+List<PdfTocEntry> markedTocPath(
+  List<PdfTocEntry> entries, {
+  required PdfTocEntry? jumpedTo,
+  required PdfReadingPosition? at,
+}) {
+  if (jumpedTo != null) {
+    List<PdfTocEntry>? known;
+    for (final path in _paths(entries, const [])) {
+      if (identical(path.last, jumpedTo)) {
+        if (!jumpedTo.placeUnknown) return path;
+        if (known != null) return known;
+        break;
+      }
+      if (!path.last.placeUnknown) known = path;
+    }
+  }
+  return at == null ? const [] : currentTocPath(entries, at);
+}
+
+/// Each entry in list order, after the parents it sits under, as the path
+/// from [above] down to it.
+Iterable<List<PdfTocEntry>> _paths(
+  List<PdfTocEntry> entries,
+  List<PdfTocEntry> above,
+) sync* {
+  for (final entry in entries) {
+    final here = [...above, entry];
+    yield here;
+    yield* _paths(entry.children, here);
+  }
+}
+
 /// How far, in PDF points, the view may stop short of a heading and still
-/// have reached it: a jump puts a heading at the view's top edge, give or
-/// take rounding.
+/// have reached it: a jump puts a heading on the reading line or above it,
+/// or at the document's end above the view's bottom edge, where the
+/// position is then read, give or take rounding.
 const _reachedWithin = 0.5;
 
-/// The headings, outermost first, that the reader at [at] is in: the last
-/// heading, in reading order, that starts at or above it, and its parents.
-/// A heading with no height starts its page. Empty before the first heading.
+/// The headings, outermost first, that the reader at [at] is in: of the
+/// headings that start at or above it, the one that starts nearest it, and
+/// its parents. Of two that start at the same place, the later in the list.
+/// Positions decide, not the list's order or nesting: an outline can list
+/// its headings out of page order, and a heading can sit higher on its page
+/// than the heading it is nested under. A heading with no height starts
+/// above every heading with one on its page. A heading whose place is
+/// unknown is never one. Empty before the first heading.
 @visibleForTesting
 List<PdfTocEntry> currentTocPath(
   List<PdfTocEntry> entries,
   PdfReadingPosition at,
 ) {
+  double top(PdfTocEntry entry) => entry.top ?? double.infinity;
   bool reached(PdfTocEntry entry) =>
       entry.page < at.page ||
-      entry.page == at.page &&
-          (entry.top ?? double.infinity) >= at.top - _reachedWithin;
+      entry.page == at.page && top(entry) >= at.top - _reachedWithin;
+  bool notAbove(PdfTocEntry entry, PdfTocEntry other) =>
+      entry.page > other.page ||
+      entry.page == other.page && top(entry) <= top(other);
 
-  var path = <PdfTocEntry>[];
-  void visit(List<PdfTocEntry> level, List<PdfTocEntry> above) {
-    for (final entry in level) {
-      if (!reached(entry)) continue;
-      path = [...above, entry];
-      visit(entry.children, path);
+  var path = const <PdfTocEntry>[];
+  for (final here in _paths(entries, const [])) {
+    final entry = here.last;
+    if (!entry.placeUnknown &&
+        reached(entry) &&
+        (path.isEmpty || notAbove(entry, path.last))) {
+      path = here;
     }
   }
-
-  visit(entries, const []);
   return path;
 }
 

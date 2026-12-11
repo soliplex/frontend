@@ -22,12 +22,12 @@ class PdfViewStatus {
     this.checkedEveryPage = false,
     this.onlyPages,
     this.readingPosition,
+    this.jumpedTo,
+    this.scrollProgress,
   });
 
-  /// The page being read, 1-based: the page shown with the largest share
-  /// of its own height in view, the first on a tie; with none in view, the
-  /// first shown below the view's top, else the last shown. Null until the
-  /// document has laid out.
+  /// The page being read, 1-based: the page of [readingPosition]. Null
+  /// until the document has laid out.
   final int? pageNumber;
   final int? pageCount;
 
@@ -55,12 +55,23 @@ class PdfViewStatus {
   final Set<int>? onlyPages;
 
   /// Where the reader is, to place them among the document's headings: the
-  /// heading last jumped to, while the jump lands and while the view stays
-  /// where it left it; otherwise the point at the view's top edge, or at its
-  /// bottom edge once the view has scrolled to the document's end, where the
-  /// last headings can never rise to the top. Null until the document has
-  /// laid out.
+  /// point on the reading line (see [PdfDocumentController]), or on the
+  /// view's bottom edge once the view has scrolled to the document's end,
+  /// where the last headings can never rise to the line. Null until the
+  /// document has laid out.
   final PdfReadingPosition? readingPosition;
+
+  /// The Contents entry last jumped to, while the jump lands and while the
+  /// view stays where it left it; null otherwise. [readingPosition] can't
+  /// name it: entries can share a start, and near the document's end a jump
+  /// stops short of the reading line. Compared by identity, since two equal
+  /// entries are still different rows.
+  final PdfTocEntry? jumpedTo;
+
+  /// How far down the pages shown the view has scrolled, from 0 at their
+  /// top to 1 at their end. Null until they have laid out, and while all of
+  /// them fit in the view.
+  final double? scrollProgress;
 
   PdfViewStatus copyWith({
     int? pageNumber,
@@ -73,6 +84,8 @@ class PdfViewStatus {
     bool? checkedEveryPage,
     Set<int>? Function()? onlyPages,
     PdfReadingPosition? readingPosition,
+    PdfTocEntry? Function()? jumpedTo,
+    double? Function()? scrollProgress,
   }) =>
       PdfViewStatus(
         pageNumber: pageNumber ?? this.pageNumber,
@@ -87,6 +100,9 @@ class PdfViewStatus {
         checkedEveryPage: checkedEveryPage ?? this.checkedEveryPage,
         onlyPages: onlyPages == null ? this.onlyPages : onlyPages(),
         readingPosition: readingPosition ?? this.readingPosition,
+        jumpedTo: jumpedTo == null ? this.jumpedTo : jumpedTo(),
+        scrollProgress:
+            scrollProgress == null ? this.scrollProgress : scrollProgress(),
       );
 
   @override
@@ -101,7 +117,9 @@ class PdfViewStatus {
       setEquals(other.textlessPages, textlessPages) &&
       other.checkedEveryPage == checkedEveryPage &&
       setEquals(other.onlyPages, onlyPages) &&
-      other.readingPosition == readingPosition;
+      other.readingPosition == readingPosition &&
+      identical(other.jumpedTo, jumpedTo) &&
+      other.scrollProgress == scrollProgress;
 
   @override
   int get hashCode => Object.hash(
@@ -115,6 +133,8 @@ class PdfViewStatus {
         checkedEveryPage,
         onlyPages == null ? null : Object.hashAllUnordered(onlyPages!),
         readingPosition,
+        identityHashCode(jumpedTo),
+        scrollProgress,
       );
 }
 
@@ -228,9 +248,22 @@ class PdfTextBlock {
 /// Drives an open document. The pane holds one per document it shows; the
 /// real one wraps pdfrx, and tests supply a fake so no widget test loads
 /// PDFium.
+///
+/// Going to a place in the document (a page, a paging key's step, a
+/// Contents entry, a passage, a link in the PDF) keeps the zoom. It puts the
+/// place's top-left corner at the start of the reading line: a short way
+/// below the view's top, and the same way in from its left edge, as near as
+/// the document's edges allow. A place nearer its page's top or left edge
+/// than that goes with the page's edge at the view's. A place with no left
+/// starts at its page's left edge. [goToPage] with a page outside the
+/// document goes to the nearest one in it; a link to no page of the
+/// document goes nowhere. A search scrolls its match into view as pdfrx's
+/// `ensureVisible` does.
 abstract interface class PdfDocumentController {
   ReadonlySignal<PdfViewStatus> get status;
 
+  /// Puts [pageNumber]'s top at the view's top, as near as the document's
+  /// end allows.
   Future<void> goToPage(int pageNumber);
   Future<void> zoomIn();
   Future<void> zoomOut();
@@ -247,8 +280,9 @@ abstract interface class PdfDocumentController {
   Future<PdfSelectedText?> takeSelection();
 
   /// Marks [passage] in the document, replacing any passage marked before;
-  /// null clears the marks. With [reveal], it also brings its first page's
-  /// anchor into view, zoomed to fit; without, the view stays where it is.
+  /// null clears the marks. With [reveal], it also goes to its first page's
+  /// anchor, or with no anchor its context; without, the view stays where
+  /// it is.
   Future<void> showPassage(PdfPassage? passage, {bool reveal = true});
 
   /// Takes [blocks] — the document's text as it was indexed — and makes
@@ -276,10 +310,8 @@ abstract interface class PdfDocumentController {
   /// fails.
   Future<List<PdfTocEntry>> loadTaggedHeadings();
 
-  /// Brings [entry]'s heading to the top of the view, as near as the
-  /// document's end allows, showing every page first when its page is
-  /// hidden. An entry with no height goes to its page, which is centred when
-  /// shorter than the view.
+  /// Goes to where [entry] starts, or to its page's top when it has no
+  /// height. Shows every page first when its page is hidden.
   Future<void> goToEntry(PdfTocEntry entry);
 }
 
@@ -337,13 +369,17 @@ typedef PdfDocumentViewFactory = Widget Function(
   PdfDocumentViewRequest request,
 );
 
+/// Whether a document of [pageCount] pages has [page], 1-based.
+bool pageInDocument(int page, {required int pageCount}) =>
+    page >= 1 && page <= pageCount;
+
 /// The pages of [pages] a document of [pageCount] pages has, unmodifiable;
 /// null — every page — when [pages] is null or names none of them.
 Set<int>? pagesInDocument(Set<int>? pages, {required int pageCount}) {
   if (pages == null) return null;
   final kept = {
     for (final page in pages)
-      if (page >= 1 && page <= pageCount) page,
+      if (pageInDocument(page, pageCount: pageCount)) page,
   };
   return kept.isEmpty ? null : Set.unmodifiable(kept);
 }

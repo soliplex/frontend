@@ -14,7 +14,7 @@ enum PdfTocSource {
 }
 
 /// A point a reader has reached: a 1-based [page], and how far up it, in
-/// PDF points from the page's bottom, as [PdfTocEntry.top] measures.
+/// PDF points from the bottom of the page as shown.
 typedef PdfReadingPosition = ({int page, double top});
 
 /// One heading of a table of contents, and the headings under it.
@@ -24,6 +24,7 @@ class PdfTocEntry {
     required this.title,
     required this.page,
     this.top,
+    this.placeUnknown = false,
     this.children = const [],
   });
 
@@ -33,8 +34,19 @@ class PdfTocEntry {
   final int page;
 
   /// How far up the page the heading sits, in PDF points from the page's
-  /// bottom; null when only the page is known.
+  /// bottom; null when only the page is known. With [placeUnknown] set, it
+  /// is where the heading before it on the page starts, or null with none.
+  /// Measured on the page as stored, unturned, while jumps and the Contents
+  /// mark read it on the page as shown: on a page with a rotation they miss
+  /// the heading.
   final double? top;
+
+  /// True for a tagged heading whose place on its page can't be found,
+  /// though its text is known. The last heading before it with a known
+  /// place stands in for it. [top] is where that heading starts when both
+  /// are on one page, and null otherwise. The Contents marks that heading,
+  /// never this one.
+  final bool placeUnknown;
   final List<PdfTocEntry> children;
 
   @override
@@ -43,10 +55,12 @@ class PdfTocEntry {
       other.title == title &&
       other.page == page &&
       other.top == top &&
+      other.placeUnknown == placeUnknown &&
       listEquals(other.children, children);
 
   @override
-  int get hashCode => Object.hash(title, page, top, Object.hashAll(children));
+  int get hashCode =>
+      Object.hash(title, page, top, placeUnknown, Object.hashAll(children));
 
   @override
   String toString() => 'PdfTocEntry($title, p.$page, ${children.length} under)';
@@ -76,31 +90,43 @@ class PdfToc {
 typedef PdfLeveledHeading = ({int level, String title, int page, double? top});
 
 /// [headings], in reading order, nested each under the last one shallower
-/// than it; one with none shallower before it is a top-level entry.
+/// than it; one with none shallower before it is a top-level entry. A
+/// heading with no height becomes an entry with [PdfTocEntry.placeUnknown]
+/// set.
 List<PdfTocEntry> nestHeadings(List<PdfLeveledHeading> headings) {
   final roots = <_Nest>[];
   final open = <_Nest>[];
+  _Nest? before;
   for (final heading in headings) {
-    final node = _Nest(heading);
+    final node = _Nest(
+      heading,
+      top: heading.top ??
+          (before != null && before.heading.page == heading.page
+              ? before.top
+              : null),
+    );
     while (open.isNotEmpty && open.last.heading.level >= heading.level) {
       open.removeLast();
     }
     (open.isEmpty ? roots : open.last.children).add(node);
     open.add(node);
+    before = node;
   }
   return [for (final node in roots) node.entry()];
 }
 
 class _Nest {
-  _Nest(this.heading);
+  _Nest(this.heading, {required this.top});
 
   final PdfLeveledHeading heading;
+  final double? top;
   final children = <_Nest>[];
 
   PdfTocEntry entry() => PdfTocEntry(
         title: heading.title,
         page: heading.page,
-        top: heading.top,
+        top: top,
+        placeUnknown: heading.top == null,
         children: [for (final child in children) child.entry()],
       );
 }

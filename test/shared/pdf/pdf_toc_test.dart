@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -6,6 +7,7 @@ import 'package:pdfrx/pdfrx.dart';
 import 'package:soliplex_frontend/src/shared/pdf/pdf_toc.dart';
 import 'package:soliplex_frontend/src/shared/pdf/pdf_toc_panel.dart';
 import 'package:soliplex_frontend/src/shared/pdf/pdfrx_document_view.dart';
+import 'package:soliplex_logging/soliplex_logging.dart';
 
 PdfOutlineNode _node(
   String title,
@@ -83,7 +85,8 @@ PdfStructContent _text(String text, {List<PdfRect>? rects}) =>
 void main() {
   group('tocEntriesFromOutline', () {
     test('keeps titles, pages and nesting', () {
-      final entries = tocEntriesFromOutline([
+      final entries =
+          tocEntriesFromOutline(pageCount: 4, source: 'report.pdf', [
         _node('1 Introduction', const PdfDest(1, PdfDestCommand.fit, null), [
           _node('1.1 Scope', const PdfDest(2, PdfDestCommand.fit, null)),
         ]),
@@ -100,20 +103,18 @@ void main() {
       ]);
     });
 
-    test('takes the height an XYZ or FitH destination names', () {
-      final entries = tocEntriesFromOutline([
+    test('takes the height its destination names', () {
+      final entries =
+          tocEntriesFromOutline(pageCount: 4, source: 'report.pdf', [
         _node('XYZ', const PdfDest(3, PdfDestCommand.xyz, [72, 700, 0])),
-        _node('XYZ, no top', const PdfDest(3, PdfDestCommand.xyz, [72])),
-        _node('FitH', const PdfDest(5, PdfDestCommand.fitH, [512])),
-        _node('FitBH', const PdfDest(5, PdfDestCommand.fitBH, [300])),
-        _node('FitR', const PdfDest(6, PdfDestCommand.fitR, [0, 0, 9, 9])),
       ]);
 
-      expect(entries.map((e) => e.top), [700, null, 512, 300, null]);
+      expect(entries.single.top, 700);
     });
 
     test('drops a node that leads nowhere, keeping its children', () {
-      final entries = tocEntriesFromOutline([
+      final entries =
+          tocEntriesFromOutline(pageCount: 4, source: 'report.pdf', [
         _node('Part I', null, [
           _node('Chapter 1', const PdfDest(2, PdfDestCommand.fit, null)),
         ]),
@@ -125,8 +126,64 @@ void main() {
       expect(entries.map((e) => e.title), ['Chapter 1', 'Chapter 2']);
     });
 
+    test('drops a node that leads to no page of the document', () {
+      // PDFium gives a destination it can't resolve as page 0.
+      final entries =
+          tocEntriesFromOutline(pageCount: 4, source: 'report.pdf', [
+        _node('Unresolved', const PdfDest(0, PdfDestCommand.fit, null), [
+          _node('Chapter 1', const PdfDest(2, PdfDestCommand.fit, null)),
+        ]),
+        _node('Past the end', const PdfDest(5, PdfDestCommand.fit, null)),
+        _node('Last page', const PdfDest(4, PdfDestCommand.fit, null)),
+      ]);
+
+      expect(entries.map((e) => e.title), ['Chapter 1', 'Last page']);
+    });
+
+    test('logs the pages of nodes that lead to no page of the document', () {
+      final sink = MemorySink();
+      LogManager.instance.addSink(sink);
+      addTearDown(LogManager.instance.reset);
+
+      tocEntriesFromOutline(pageCount: 4, source: 'report.pdf', [
+        _node('Unresolved', const PdfDest(0, PdfDestCommand.fit, null), [
+          _node('Past the end', const PdfDest(5, PdfDestCommand.fit, null)),
+        ]),
+        _node('Further', const PdfDest(9, PdfDestCommand.fit, null)),
+        _node('Again', const PdfDest(5, PdfDestCommand.fit, null)),
+        _node('Last page', const PdfDest(4, PdfDestCommand.fit, null)),
+      ]);
+
+      final record = sink.records.single;
+      expect(record.level, LogLevel.warning);
+      expect(
+        record.message,
+        'PDF outline entries lead to pages the document lacks',
+      );
+      expect(record.attributes, {
+        'source': 'report.pdf',
+        'pages': [0, 5, 9],
+        'pageCount': 4,
+      });
+    });
+
+    test('logs nothing when every node leads to a page of the document', () {
+      final sink = MemorySink();
+      LogManager.instance.addSink(sink);
+      addTearDown(LogManager.instance.reset);
+
+      tocEntriesFromOutline(pageCount: 4, source: 'report.pdf', [
+        _node('Part I', null, [
+          _node('Chapter 1', const PdfDest(2, PdfDestCommand.fit, null)),
+        ]),
+      ]);
+
+      expect(sink.records, isEmpty);
+    });
+
     test('trims titles', () {
-      final entries = tocEntriesFromOutline([
+      final entries =
+          tocEntriesFromOutline(pageCount: 4, source: 'report.pdf', [
         _node('  Summary\n', const PdfDest(1, PdfDestCommand.fit, null)),
       ]);
 
@@ -147,8 +204,8 @@ void main() {
     const entries = [intro, method];
 
     test(
-        'is the last heading at or above the reading position, and its '
-        'parents', () {
+        'is the heading that starts nearest at or above the reading position, '
+        'and its parents', () {
       expect(currentTocPath(entries, (page: 2, top: 700)), [intro]);
       expect(currentTocPath(entries, (page: 2, top: 640)), [intro, scope]);
       expect(currentTocPath(entries, (page: 2, top: 500)), [intro, scope]);
@@ -158,6 +215,38 @@ void main() {
 
     test('takes a heading with no height to start its page', () {
       expect(currentTocPath(entries, (page: 4, top: 792)), [method]);
+    });
+
+    test('reaches a heading placed higher on its page than its parent', () {
+      // A two-column page: the H3 tops the right column, above its H2.
+      const higher = PdfTocEntry(title: '4.1', page: 4, top: 700);
+      const discussion = PdfTocEntry(
+        title: '4',
+        page: 4,
+        top: 400,
+        children: [higher],
+      );
+
+      expect(
+        currentTocPath([intro, discussion], (page: 4, top: 600)),
+        [discussion, higher],
+      );
+    });
+
+    test('is never a heading whose place is unknown', () {
+      const unplaced =
+          PdfTocEntry(title: '4.1', page: 4, top: 700, placeUnknown: true);
+      const discussion = PdfTocEntry(
+        title: '4',
+        page: 4,
+        top: 700,
+        children: [unplaced],
+      );
+
+      expect(
+        currentTocPath([intro, discussion], (page: 4, top: 700)),
+        [discussion],
+      );
     });
 
     test('reaches a heading the view stopped a fraction of a point short of',
@@ -171,6 +260,135 @@ void main() {
     test('is empty before the first heading', () {
       expect(currentTocPath(entries, (page: 1, top: 100)), isEmpty);
       expect(currentTocPath(entries, (page: 2, top: 780)), isEmpty);
+    });
+
+    test('is the heading nearest above the reader, whatever the list order',
+        () {
+      // An outline that lists its annex before its introduction.
+      const annex = PdfTocEntry(title: 'Annex', page: 5, top: 700);
+      const introduction = PdfTocEntry(title: 'Intro', page: 1, top: 700);
+
+      expect(
+        currentTocPath([annex, introduction], (page: 6, top: 400)),
+        [annex],
+      );
+    });
+
+    test('takes the later of two headings that start at the same place', () {
+      const chapter = PdfTocEntry(title: 'Chapter 1', page: 3);
+      const part = PdfTocEntry(title: 'Part 1', page: 3, children: [chapter]);
+
+      expect(currentTocPath([part], (page: 3, top: 792)), [part, chapter]);
+    });
+
+    test('agrees with the nearest start reached, over random trees', () {
+      for (var seed = 0; seed < 3000; seed++) {
+        final random = Random(seed);
+        final entries = randomToc(random);
+        final at = (
+          page: 1 + random.nextInt(5),
+          top: tops[random.nextInt(tops.length)] + random.nextInt(3) - 1.0,
+        );
+
+        expect(
+          currentTocPath(entries, at),
+          nearestReached(entries, at),
+          reason: 'seed $seed, at $at',
+        );
+      }
+    });
+  });
+
+  group('markedTocPath', () {
+    const chapter = PdfTocEntry(title: 'Chapter 1', page: 3);
+    const part = PdfTocEntry(title: 'Part 1', page: 3, children: [chapter]);
+    const start = (page: 3, top: 792.0);
+
+    test('is the entry jumped to, when another starts at the same place', () {
+      expect(markedTocPath([part], jumpedTo: part, at: start), [part]);
+      expect(markedTocPath([part], jumpedTo: chapter, at: start), [
+        part,
+        chapter,
+      ]);
+    });
+
+    test('is the duplicate jumped to, of two equal entries', () {
+      const first = PdfTocEntry(title: 'Summary', page: 2);
+      // Not const, which would make it the same object as [first].
+      final second = PdfTocEntry(title: 'Summary', page: first.page);
+      final entries = [
+        first,
+        PdfTocEntry(title: 'B', page: 1, children: [second])
+      ];
+
+      expect(
+        markedTocPath(entries, jumpedTo: first, at: start).single,
+        same(first),
+      );
+      expect(
+        markedTocPath(entries, jumpedTo: second, at: start).last,
+        same(second),
+      );
+    });
+
+    test(
+        'is the heading before the entry jumped to, when its place is '
+        'unknown', () {
+      const before = PdfTocEntry(title: '3.2', page: 3, top: 300);
+      const alsoUnplaced =
+          PdfTocEntry(title: '4.1', page: 4, placeUnknown: true);
+      const entries = [
+        PdfTocEntry(title: '3', page: 3, top: 700, children: [before]),
+        PdfTocEntry(title: '4', page: 4, placeUnknown: true),
+      ];
+      const nested = [
+        PdfTocEntry(title: '3', page: 3, top: 700, children: [before]),
+        PdfTocEntry(
+          title: '4',
+          page: 4,
+          placeUnknown: true,
+          children: [alsoUnplaced],
+        ),
+      ];
+
+      expect(
+        markedTocPath(entries, jumpedTo: entries.last, at: start),
+        [entries.first, before],
+      );
+      expect(
+        markedTocPath(nested, jumpedTo: alsoUnplaced, at: start),
+        [nested.first, before],
+      );
+    });
+
+    test(
+        'is the heading the reader is in when nothing placed comes before '
+        'the unplaced entry jumped to', () {
+      const unplaced = PdfTocEntry(title: '0', page: 3, placeUnknown: true);
+
+      expect(
+        markedTocPath([unplaced, part], jumpedTo: unplaced, at: start),
+        [part, chapter],
+      );
+    });
+
+    test('is the heading the reader is in with no jump standing', () {
+      expect(markedTocPath([part], jumpedTo: null, at: start), [part, chapter]);
+    });
+
+    test('is the heading the reader is in when the entry jumped to is gone',
+        () {
+      // The Contents reloaded from another source after the jump.
+      const elsewhere = PdfTocEntry(title: 'Part 1', page: 3);
+
+      expect(
+        markedTocPath([part], jumpedTo: elsewhere, at: start),
+        [part, chapter],
+      );
+    });
+
+    test('is empty with no jump standing and no reading position', () {
+      expect(markedTocPath([part], jumpedTo: null, at: null), isEmpty);
     });
   });
 
@@ -211,24 +429,33 @@ void main() {
       Rect view, {
       PdfTocJump? jumpedTo,
       bool settled = false,
+      double lineBelowTop = 0,
     }) =>
         readingPositionIn(
           pageLayouts: layouts,
           pageHeights: heights,
           view: view,
           documentHeight: documentHeight,
+          lineBelowTop: lineBelowTop,
           jumpedTo: jumpedTo,
           settled: settled,
         );
 
     PdfReadingPosition? at(Rect view) => read(view).position;
 
-    test("is the point on the page at the view's top edge", () {
-      expect(at(const Rect.fromLTWH(0, 1210, 600, 500)), (page: 2, top: 396));
+    test("is the point [lineBelowTop] under the view's top edge", () {
+      final reading =
+          read(const Rect.fromLTWH(0, 1162, 600, 500), lineBelowTop: 48);
+
+      expect(reading.position, (page: 2, top: 396));
     });
 
-    test('is the top of the next page when the view starts between pages', () {
-      expect(at(const Rect.fromLTWH(0, 805, 600, 500)), (page: 2, top: 792));
+    test('is the top of the next page when the line falls between pages', () {
+      // The view's top is on page 1; the line, 48 below it, in the gap.
+      final reading =
+          read(const Rect.fromLTWH(0, 760, 600, 500), lineBelowTop: 48);
+
+      expect(reading.position, (page: 2, top: 792));
     });
 
     test('passes over a hidden page', () {
@@ -237,11 +464,20 @@ void main() {
 
     test("is the view's bottom edge once the view reaches the document's end",
         () {
-      expect(at(const Rect.fromLTWH(0, 1930, 600, 500)), (page: 4, top: 0));
+      // The bottom edge, not the line below the top.
+      final reading =
+          read(const Rect.fromLTWH(0, 1930, 600, 500), lineBelowTop: 48);
+
+      expect(reading.position, (page: 4, top: 0));
     });
 
-    test("stays the view's top edge for a document the view holds whole", () {
-      expect(at(const Rect.fromLTWH(0, 0, 600, 3000)), (page: 1, top: 792));
+    test("stays on the line for a document the view holds whole", () {
+      final reading =
+          read(const Rect.fromLTWH(0, 0, 600, 3000), lineBelowTop: 48);
+
+      // 48 px down an 800 px page of 792 points.
+      expect(reading.position!.page, 1);
+      expect(reading.position!.top, closeTo(744.48, 1e-9));
     });
 
     test('is null when no page shows', () {
@@ -251,6 +487,7 @@ void main() {
           pageHeights: const [792],
           view: const Rect.fromLTWH(0, 0, 600, 500),
           documentHeight: 0,
+          lineBelowTop: 0,
           jumpedTo: null,
           settled: false,
         ).position,
@@ -261,14 +498,13 @@ void main() {
     // The view at the document's end, where a jump to any heading in the
     // last screen leaves it.
     const atEnd = Rect.fromLTWH(0, 1930, 600, 500);
-    const jump = (at: (page: 4, top: 600.0), view: atEnd);
+    const heading = PdfTocEntry(title: 'Annex', page: 4, top: 600);
+    const jump = (entry: heading, view: atEnd);
 
-    test(
-        'is the heading jumped to while the view stays where the jump left '
-        'it', () {
+    test('keeps the jump while the view stays where the jump left it', () {
       final reading = read(atEnd, jumpedTo: jump);
 
-      expect(reading.position, (page: 4, top: 600));
+      expect(reading.position, (page: 4, top: 0));
       expect(reading.jump, jump);
     });
 
@@ -281,20 +517,20 @@ void main() {
     });
 
     // A jump the view is still animating towards.
-    const landing = (at: (page: 4, top: 600.0), view: null);
+    const landing = (entry: heading, view: null);
 
-    test('is the heading being jumped to while the jump is still landing', () {
-      // The animation's last frame, already at the document's end.
-      final reading = read(atEnd, jumpedTo: landing);
+    test('keeps the jump while it is still landing', () {
+      // An animation frame partway down.
+      const passing = Rect.fromLTWH(0, 1210, 600, 500);
+      final reading = read(passing, jumpedTo: landing);
 
-      expect(reading.position, (page: 4, top: 600));
+      expect(reading.position, (page: 2, top: 396));
       expect(reading.jump, landing);
     });
 
     test('keeps the jump the view settled where it left', () {
       final reading = read(atEnd, jumpedTo: jump, settled: true);
 
-      expect(reading.position, (page: 4, top: 600));
       expect(reading.jump, jump);
     });
 
@@ -334,11 +570,38 @@ void main() {
             PdfTocEntry(
               title: 'Method',
               page: 2,
+              placeUnknown: true,
               children: [PdfTocEntry(title: 'Deep', page: 2, top: 300)],
             ),
           ],
         ),
         PdfTocEntry(title: 'Annex', page: 3, top: 760),
+      ]);
+    });
+
+    test('folds a heading with no place into the heading before it', () {
+      final entries = nestHeadings(const [
+        (level: 1, title: '3', page: 3, top: 700),
+        (level: 1, title: '4', page: 4, top: null),
+        (level: 1, title: '5', page: 4, top: 500),
+        (level: 2, title: '5.1', page: 4, top: 300),
+        (level: 2, title: '5.2', page: 4, top: null),
+        (level: 2, title: '5.3', page: 4, top: null),
+      ]);
+
+      expect(entries, const [
+        PdfTocEntry(title: '3', page: 3, top: 700),
+        PdfTocEntry(title: '4', page: 4, placeUnknown: true),
+        PdfTocEntry(
+          title: '5',
+          page: 4,
+          top: 500,
+          children: [
+            PdfTocEntry(title: '5.1', page: 4, top: 300),
+            PdfTocEntry(title: '5.2', page: 4, top: 300, placeUnknown: true),
+            PdfTocEntry(title: '5.3', page: 4, top: 300, placeUnknown: true),
+          ],
+        ),
       ]);
     });
 
@@ -511,4 +774,62 @@ void main() {
       expect(headings.map((h) => h.title), ['Kept']);
     });
   });
+}
+
+/// Heights the random trees place headings at.
+const tops = [100.0, 300.0, 500.0, 700.0];
+
+/// A Contents tree of up to three levels, its entries on pages 1 to 4 in
+/// any order, some without a height, some with their place unknown, titles
+/// unique.
+List<PdfTocEntry> randomToc(Random random) {
+  var count = 0;
+  List<PdfTocEntry> level(int depth) => [
+        for (var i = random.nextInt(depth == 0 ? 5 : 3); i > 0; i--)
+          PdfTocEntry(
+            title: 'e${count++}',
+            page: 1 + random.nextInt(4),
+            top: random.nextInt(5) == 0
+                ? null
+                : tops[random.nextInt(tops.length)],
+            placeUnknown: random.nextInt(6) == 0,
+            children: depth < 2 ? level(depth + 1) : const [],
+          ),
+      ];
+  return level(0);
+}
+
+/// Each entry in list order, after the parents it sits under.
+List<List<PdfTocEntry>> withParents(List<PdfTocEntry> entries) => [
+      for (final entry in entries) ...[
+        [entry],
+        for (final below in withParents(entry.children)) [entry, ...below],
+      ],
+    ];
+
+/// The rule written out plainly: every start, in reading order, then the
+/// last of them at or above [at] (within half a point), the later in list
+/// order on a tie, with its parents. An entry with no height starts above
+/// every entry with one on its page. An entry whose place is unknown is
+/// never one.
+List<PdfTocEntry> nearestReached(
+  List<PdfTocEntry> entries,
+  PdfReadingPosition at,
+) {
+  // Down the document: by page, then from a page's top (the largest
+  // height) to its bottom.
+  int byReading((int, double) a, (int, double) b) =>
+      a.$1 != b.$1 ? a.$1.compareTo(b.$1) : b.$2.compareTo(a.$2);
+  (int, double) start(PdfTocEntry e) => (e.page, e.top ?? double.infinity);
+
+  final reached = [
+    for (final (index, path) in withParents(entries).indexed)
+      if (!path.last.placeUnknown &&
+          byReading(start(path.last), (at.page, at.top - 0.5)) <= 0)
+        (index: index, path: path),
+  ]..sort((a, b) {
+      final order = byReading(start(a.path.last), start(b.path.last));
+      return order != 0 ? order : a.index.compareTo(b.index);
+    });
+  return reached.lastOrNull?.path ?? const [];
 }

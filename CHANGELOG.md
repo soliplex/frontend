@@ -29,10 +29,28 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 - **Contents** for a tagged PDF without a readable outline, from the headings its
   structure tags mark (H1 to H6), nested by their level. Tried after the
   outline and before headings detected in the indexed text, so it also
-  serves a PDF that isn't indexed.
+  serves a PDF that isn't indexed. A heading whose place on its page can't
+  be found goes where the heading before it on that page starts, or with
+  none there to the page's top; the Contents marks the last heading before
+  it whose place is known instead.
+- A bar along the top of the PDF viewer shows how far down the pages shown
+  you have scrolled.
 
 ### Changed
 
+- The PDF viewer opens a citation on the whole document: *Only cited
+  pages* starts off, and is in the View menu to turn on.
+- The PDF viewer keeps the reader's zoom when it goes to a citation or a
+  link in the document. A citation, a Contents entry or a link puts its
+  place a little below and in from the view's top-left corner, or its
+  page's edge at the view's edge when the place is nearer that edge. A
+  page, Page Up and Page Down put the page's top at the view's top.
+- The PDF viewer reads where you are on a line a little below the view's
+  top, or on its bottom edge at the document's end. The page number shown
+  is the page there, and the Contents marks the entry jumped to until the
+  view moves, then the heading that starts nearest at or above it. Page Up
+  and Page Down step from the page on the line, and the view keeps its
+  place on that page when *Only cited pages* changes.
 - `soliplex_a2ui`: a surface id belongs to the first activity the app
   receives that creates it, as A2UI refuses a second `createSurface` for a
   surface that exists. A later activity creating the same id is refused: it
@@ -52,6 +70,11 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 
 ### Fixed
 
+- The PDF viewer's Contents leaves out an outline entry whose destination
+  names no page of the document, keeping the entries under it, and a
+  heading detected in indexed text on a page the file lacks, and logs
+  their pages. A link in the document to no page of it is logged and goes
+  nowhere.
 - The PDF viewer reads an encrypted PDF's copy permission from its copy
   bit, not its print bit (pdfrx #908), on iOS, macOS, Android, Windows and
   Linux. A PDF that allows printing but forbids copying is no longer

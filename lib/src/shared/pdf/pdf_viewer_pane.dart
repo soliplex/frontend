@@ -116,7 +116,7 @@ class PdfViewerPane extends StatefulWidget {
   final Future<List<PdfTextBlock>> Function()? loadIndexedText;
 
   /// The pages the document's citations come from, 1-based: *Only cited
-  /// pages*, on by default, shows just these. Null — not opened from a
+  /// pages*, off by default, shows just these. Null — not opened from a
   /// citation — offers no such option.
   final Set<int>? citedPages;
 
@@ -175,10 +175,11 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
   final _query = TextEditingController();
   final _searchFocus = FocusNode(debugLabel: 'PDF search');
 
-  /// The View menu's options. Only cited pages starts on; it goes off when
-  /// the reader turns it off, or when a search match or a Contents heading
-  /// on a hidden page shows every page.
-  var _onlyCited = true;
+  /// The View menu's options. Only cited pages starts off, so a citation
+  /// opens on the whole document. Once on, it goes off when the reader turns
+  /// it off, or when a search match or a Contents heading on a hidden page
+  /// shows every page.
+  var _onlyCited = false;
   var _showContext = false;
   var _showIndexed = false;
 
@@ -236,7 +237,7 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.source.cacheKey != widget.source.cacheKey) {
       _closeSearch();
-      _onlyCited = true;
+      _onlyCited = false;
       _showIndexed = false;
       _blocks = null;
       _fetchingBlocks = null;
@@ -472,11 +473,35 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
     // Fetched unasked, so a failure is only logged, by the fetch.
     final blocks = await _loadBlocks();
     if (blocks == null || !mounted || !identical(_document, document)) return;
-    final inferred = inferHeadings(blocks);
+    final inferred = inferHeadings(_blocksInDocument(blocks));
     if (inferred.isEmpty) return;
     setState(
       () => _toc = PdfToc(source: PdfTocSource.inferred, entries: inferred),
     );
+  }
+
+  /// [blocks] on pages the document has, logging the pages of the rest: the
+  /// index and the file disagree, and a heading there would lead to no page.
+  List<PdfTextBlock> _blocksInDocument(List<PdfTextBlock> blocks) {
+    final pageCount = _pageCount;
+    bool inDocument(int page) => pageInDocument(page, pageCount: pageCount);
+    final missing = {
+      for (final block in blocks)
+        if (!inDocument(block.box.page)) block.box.page,
+    };
+    if (missing.isEmpty) return blocks;
+    _logger.warning(
+      'Indexed text falls on pages the document lacks',
+      attributes: {
+        'source': widget.source.cacheKey,
+        'pages': missing.toList()..sort(),
+        'pageCount': pageCount,
+      },
+    );
+    return [
+      for (final block in blocks)
+        if (inDocument(block.box.page)) block,
+    ];
   }
 
   void _logContentsFailure(
@@ -895,7 +920,22 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
                     ],
                     Expanded(
                       key: const ValueKey('pdf-body'),
-                      child: _buildBody(context),
+                      // The progress bar lies over the view's top rather
+                      // than above it, so nothing moves when it shows. It
+                      // comes after the body, so it paints over it.
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          _buildBody(context),
+                          if (document != null)
+                            Positioned(
+                              top: 0,
+                              left: 0,
+                              right: 0,
+                              child: _ScrollProgress(status: document.status),
+                            ),
+                        ],
+                      ),
                     ),
                   ],
                 );
@@ -1102,6 +1142,38 @@ class _OcrHint extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A bar along the top of the view, filled as far as the view has scrolled
+/// down the pages shown. Nothing shows while they all fit in the view.
+class _ScrollProgress extends StatelessWidget {
+  const _ScrollProgress({required this.status});
+
+  final ReadonlySignal<PdfViewStatus> status;
+
+  @override
+  Widget build(BuildContext context) => Watch((context) {
+        final progress = status.value.scrollProgress;
+        if (progress == null) return const SizedBox.shrink();
+        return IgnorePointer(
+          child: Semantics(
+            label: 'Reading progress',
+            value: '${(progress * 100).round()}%',
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: FractionallySizedBox(
+                widthFactor: progress,
+                child: SizedBox(
+                  height: SoliplexSpacing.s1,
+                  child: ColoredBox(
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      });
 }
 
 class _Header extends StatelessWidget {

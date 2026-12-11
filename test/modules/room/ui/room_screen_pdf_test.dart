@@ -1546,7 +1546,8 @@ void main() {
       });
     });
 
-    testWidgets('shows only the pages its citations come from', (tester) async {
+    testWidgets('can show only the pages its citations come from',
+        (tester) async {
       setWindow(tester, const Size(1600, 900));
       seedCitations();
       await pump(tester);
@@ -1554,13 +1555,22 @@ void main() {
       views.ready();
       await tester.pump();
 
+      await tester.tap(find.byTooltip('View'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.ancestor(
+          of: find.text('Only cited pages'),
+          matching: find.byType(CheckedPopupMenuItem<VoidCallback?>),
+        ),
+      );
+      await tester.pumpAndSettle();
+
       // Citations c2 and c4: their pages, with no request for them beyond
       // the shown citation's passage.
       expect(views.document.onlyPages.last, {2, 4});
       expect(api.boxesAsked.map((asked) => asked.$1), [
         ['c2'],
       ]);
-      expect(find.byTooltip('View'), findsOneWidget);
     });
 
     testWidgets('makes the OCR text of its scanned pages tappable',
