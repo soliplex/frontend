@@ -135,30 +135,17 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
   void _readPosition({required bool settled}) {
     if (!_viewer.isReady) return;
     final layout = _viewer.layout;
-    final view = _viewer.visibleRect;
-    final (:position, :jump) = readingPositionIn(
+    final read = readView(
       pageLayouts: layout.pageLayouts,
       pageHeights: [for (final page in _viewer.document.pages) page.height],
-      view: view,
+      view: _viewer.visibleRect,
       documentHeight: layout.documentSize.height,
       lineBelowTop: _readingLineBelowTop,
       jumpedTo: _jumpedTo,
       settled: settled,
     );
-    _jumpedTo = jump;
-    final page = pageBeingRead(layout.pageLayouts, view);
-    final progress = scrollProgressIn(
-      view: view,
-      documentHeight: layout.documentSize.height,
-    );
-    _update(
-      (s) => s.copyWith(
-        pageNumber: page,
-        readingPosition: position,
-        jumpedTo: () => jump?.entry,
-        scrollProgress: () => progress,
-      ),
-    );
+    _jumpedTo = read.jump;
+    _update(read.update);
   }
 
   void _onSearchChanged() => _update(
@@ -335,25 +322,19 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     double? left,
     Duration duration = const Duration(milliseconds: 200),
   }) async {
-    final number = page.clamp(1, _viewer.pageCount);
-    final pdfPage = _viewer.document.pages[number - 1];
-    final laidOut = _viewer.layout.pageLayouts[number - 1];
-    // The reading line's depth in points: PDF y runs up the page.
-    final inset = _readingLineBelowTop * pdfPage.width / laidOut.width;
-    return _viewer.goToDest(
-      PdfDest(number, PdfDestCommand.xyz, [
-        (left ?? 0) - inset,
-        (top ?? pdfPage.height) + inset,
-        null,
-      ]),
-      duration: duration,
+    final dest = readingLineDest(
+      page,
+      top,
+      left: left,
+      pages: _viewer.document.pages,
+      pageLayouts: _viewer.layout.pageLayouts,
+      lineBelowTop: _readingLineBelowTop,
     );
+    return _viewer.goToDest(dest, duration: duration);
   }
 
-  /// How far below the view's top the reading line runs, in the layout's
-  /// units, which the view's zoom scales.
   double get _readingLineBelowTop =>
-      readingLineBelowTop(_viewer.viewSize) / _viewer.currentZoom;
+      readingLineBelowTop(_viewer.viewSize, zoom: _viewer.currentZoom);
 
   /// Copies the selected text, its pages joined as [copyPageTexts] joins
   /// them: pdfrx's own copy runs the last word of one page into the first
@@ -929,12 +910,40 @@ double? scrollProgressIn({required Rect view, required double documentHeight}) {
   return (view.top / travel).clamp(0.0, 1.0);
 }
 
-/// How far below the view's top, in logical pixels, the reading line runs:
-/// where a jump puts its place, and where the reader's position is read.
-/// Never more than a quarter of the view's shorter side.
+/// How far below the view's top the reading line runs: where a jump puts
+/// its place, and where the reader's position is read. 48 logical pixels,
+/// never more than a quarter of the view's shorter side, given in the
+/// layout's units, which the view's [zoom] scales.
 @visibleForTesting
-double readingLineBelowTop(Size viewSize) =>
-    min(SoliplexSpacing.s6 * 2, viewSize.shortestSide / 4);
+double readingLineBelowTop(Size viewSize, {required double zoom}) =>
+    min(SoliplexSpacing.s6 * 2, viewSize.shortestSide / 4) / zoom;
+
+/// The XYZ destination that puts the place at [left] and [top] on [page] at
+/// the start of the reading line, [lineBelowTop] layout units below the
+/// view's top and as far in from its left, keeping the zoom. [left] and
+/// [top] are in points from the left and bottom edges of the page as
+/// shown; a null [top] is the page's top, a null [left] its left edge. A
+/// page outside [pages] is the nearest one in it. [pageLayouts] give each
+/// page's scale, its width: a hidden page has no height.
+@visibleForTesting
+PdfDest readingLineDest(
+  int page,
+  double? top, {
+  required double? left,
+  required List<PdfPage> pages,
+  required List<Rect> pageLayouts,
+  required double lineBelowTop,
+}) {
+  final number = page.clamp(1, pages.length);
+  final pdfPage = pages[number - 1];
+  // The line's depth in points: PDF y runs up the page.
+  final inset = lineBelowTop * pdfPage.width / pageLayouts[number - 1].width;
+  return PdfDest(number, PdfDestCommand.xyz, [
+    (left ?? 0) - inset,
+    (top ?? pdfPage.height) + inset,
+    null,
+  ]);
+}
 
 /// Where on its page [dest] points, in points from the page's left and
 /// bottom edges: each null where its command names none.
@@ -1000,6 +1009,43 @@ typedef PdfTocJump = ({PdfTocEntry entry, Rect? view});
     last = position;
   }
   return (position: last, jump: jump);
+}
+
+/// What [view] of the document says of the reader, as the change to make
+/// to the view's status: the page being read ([pageBeingRead]), the reading
+/// position and the jump that stands ([readingPositionIn], whose arguments
+/// these are), and how far the view has scrolled ([scrollProgressIn]). Also
+/// the jump to keep for the next view.
+@visibleForTesting
+({PdfViewStatus Function(PdfViewStatus) update, PdfTocJump? jump}) readView({
+  required List<Rect> pageLayouts,
+  required List<double> pageHeights,
+  required Rect view,
+  required double documentHeight,
+  required double lineBelowTop,
+  required PdfTocJump? jumpedTo,
+  required bool settled,
+}) {
+  final (:position, :jump) = readingPositionIn(
+    pageLayouts: pageLayouts,
+    pageHeights: pageHeights,
+    view: view,
+    documentHeight: documentHeight,
+    lineBelowTop: lineBelowTop,
+    jumpedTo: jumpedTo,
+    settled: settled,
+  );
+  final page = pageBeingRead(pageLayouts, view);
+  final progress = scrollProgressIn(view: view, documentHeight: documentHeight);
+  return (
+    update: (status) => status.copyWith(
+          pageNumber: page,
+          readingPosition: position,
+          jumpedTo: () => jump?.entry,
+          scrollProgress: () => progress,
+        ),
+    jump: jump,
+  );
 }
 
 /// The match after [current] of [count]: the first when none is chosen,

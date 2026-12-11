@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pdfrx/pdfrx.dart'
     show PdfDest, PdfDestCommand, PdfPage, PdfPageRotation;
 import 'package:soliplex_frontend/src/shared/pdf/pdf_document_view.dart';
+import 'package:soliplex_frontend/src/shared/pdf/pdf_toc.dart';
 import 'package:soliplex_frontend/src/shared/pdf/pdfrx_document_view.dart';
 import 'package:soliplex_logging/soliplex_logging.dart';
 
@@ -82,11 +83,111 @@ void main() {
 
   group('readingLineBelowTop', () {
     test('is 48 pixels in a view with room for them', () {
-      expect(readingLineBelowTop(const Size(800, 600)), 48);
+      expect(readingLineBelowTop(const Size(800, 600), zoom: 1), 48);
     });
 
     test('is a quarter of the shorter side in a small view', () {
-      expect(readingLineBelowTop(const Size(300, 120)), 30);
+      expect(readingLineBelowTop(const Size(300, 120), zoom: 1), 30);
+    });
+
+    test('is in layout units, which the zoom scales', () {
+      expect(readingLineBelowTop(const Size(800, 600), zoom: 2), 24);
+    });
+  });
+
+  group('readingLineDest', () {
+    // A US Letter page laid out 1224 units wide: 2 units a point.
+    final pages = [_Page(612, 792), _Page(612, 792), _Page(306, 396)];
+    const layouts = [
+      Rect.fromLTWH(0, 0, 1224, 1584),
+      Rect.fromLTWH(0, 1600, 1224, 1584),
+      // Half the size in points, laid out as wide: 4 units a point.
+      Rect.fromLTWH(0, 3200, 1224, 1584),
+    ];
+
+    PdfDest dest(int page, double? top, {double? left}) => readingLineDest(
+          page,
+          top,
+          left: left,
+          pages: pages,
+          pageLayouts: layouts,
+          lineBelowTop: 48,
+        );
+
+    test('puts the place the line in from the left and down from the top', () {
+      // 48 units at 2 units a point is 24 points; PDF y runs up the page.
+      final at = dest(2, 700, left: 72);
+      expect(at.pageNumber, 2);
+      expect(at.command, PdfDestCommand.xyz);
+      expect(at.params, [48, 724, null]);
+    });
+
+    test("measures the line at the page's own scale", () {
+      expect(dest(3, 300, left: 100).params, [88, 312, null]);
+    });
+
+    test("takes a null top as the page's top and a null left as its edge", () {
+      expect(dest(2, null).params, [-24, 816, null]);
+    });
+
+    test('goes to the nearest page of the document from one outside it', () {
+      final past = dest(9, null);
+      expect(past.pageNumber, 3);
+      expect(past.params, [-12, 408, null]);
+      expect(dest(0, null).pageNumber, 1);
+    });
+  });
+
+  group('readView', () {
+    // Three pages 800 tall, 792 points each, 20 apart; a view 500 tall.
+    const layouts = [
+      Rect.fromLTWH(0, 0, 600, 800),
+      Rect.fromLTWH(0, 820, 600, 800),
+      Rect.fromLTWH(0, 1640, 600, 800),
+    ];
+    const entry = PdfTocEntry(title: '2 Method', page: 2, top: 400);
+
+    ({PdfViewStatus status, PdfTocJump? jump}) read(
+      Rect view, {
+      PdfTocJump? jumpedTo,
+    }) {
+      final read = readView(
+        pageLayouts: layouts,
+        pageHeights: const [792, 792, 792],
+        view: view,
+        documentHeight: 2440,
+        lineBelowTop: 48,
+        jumpedTo: jumpedTo,
+        settled: false,
+      );
+      return (
+        status: read.update(const PdfViewStatus(pageCount: 3)),
+        jump: read.jump,
+      );
+    }
+
+    test('reads the page, the position on the line and the progress', () {
+      final after = read(const Rect.fromLTWH(0, 970, 600, 500));
+
+      expect(after.status.pageNumber, 2);
+      expect(after.status.pageCount, 3);
+      // The line, 48 below the view's top at 970, is 198 down page 2.
+      expect(after.status.readingPosition!.page, 2);
+      expect(
+          after.status.readingPosition!.top, closeTo(792 - 198 * 0.99, 1e-9));
+      expect(after.status.scrollProgress, closeTo(970 / 1940, 1e-9));
+      expect(after.status.jumpedTo, isNull);
+      expect(after.jump, isNull);
+    });
+
+    test('names the entry of a jump still landing', () {
+      final after = read(
+        const Rect.fromLTWH(0, 970, 600, 500),
+        jumpedTo: (entry: entry, view: null),
+      );
+
+      expect(after.status.jumpedTo, same(entry));
+      expect(after.jump?.entry, same(entry));
     });
   });
 
