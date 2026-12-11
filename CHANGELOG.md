@@ -35,6 +35,10 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   it whose place is known instead.
 - A bar along the top of the PDF viewer shows how far down the pages shown
   you have scrolled.
+- While the PDF viewer reads a document's contents, a dimmed, shimmering
+  contents icon, labelled "Reading contents", holds the Contents button's
+  place in the header. It turns into the Contents button when the document
+  has contents, or into the PDF icon when it has none or they can't be read.
 
 ### Changed
 

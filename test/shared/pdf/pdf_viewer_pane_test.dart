@@ -1893,7 +1893,15 @@ void main() {
       final fetch = Completer<List<PdfTextBlock>>();
       await open(tester, load: () => fetch.future);
 
-      await toggleView(tester, 'Show indexed text');
+      // The contents also wait on the pending fetch, and their shimmer
+      // repeats until it ends, so pumpAndSettle would time out: the menu is
+      // pumped through instead.
+      await tester.tap(find.byTooltip('View'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(menuItem('Show indexed text'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
       fetch.completeError(
         const ApiException(message: 'boom', statusCode: 500),
       );
@@ -2845,6 +2853,119 @@ void main() {
       await tester.pump();
 
       expect(find.byTooltip('Contents'), findsNothing);
+    });
+
+    group('while reading', () {
+      Future<void> openReading(
+        WidgetTester tester, {
+        Future<List<PdfTextBlock>> Function()? loadIndexedText,
+        String key = 'thread-upload:r/t/report.pdf',
+      }) async {
+        await pump(
+          tester,
+          bytesSource(key: key),
+          loadIndexedText: loadIndexedText,
+        );
+        await tester.pump();
+        views.ready();
+        await tester.pump();
+      }
+
+      testWidgets('says so in place of the file icon until the outline is read',
+          (tester) async {
+        final outline = Completer<List<PdfTocEntry>>();
+        views.document.outlineLater = outline.future;
+        await openReading(tester);
+
+        expect(find.byTooltip('Reading contents'), findsOneWidget);
+        expect(find.byIcon(Icons.picture_as_pdf_outlined), findsNothing);
+
+        outline.complete(const [intro, method]);
+        await tester.pump();
+
+        expect(find.byTooltip('Reading contents'), findsNothing);
+        expect(find.byTooltip('Contents'), findsOneWidget);
+      });
+
+      testWidgets('turns to the file icon when the document has no contents',
+          (tester) async {
+        final outline = Completer<List<PdfTocEntry>>();
+        views.document.outlineLater = outline.future;
+        await openReading(tester);
+        expect(find.byTooltip('Reading contents'), findsOneWidget);
+
+        outline.complete(const []);
+        await tester.pump();
+
+        expect(find.byTooltip('Reading contents'), findsNothing);
+        expect(find.byTooltip('Contents'), findsNothing);
+        expect(find.byIcon(Icons.picture_as_pdf_outlined), findsOneWidget);
+      });
+
+      testWidgets('lasts while the indexed text is fetched for headings',
+          (tester) async {
+        final fetch = Completer<List<PdfTextBlock>>();
+        await openReading(tester, loadIndexedText: () => fetch.future);
+
+        expect(find.byTooltip('Reading contents'), findsOneWidget);
+
+        fetch.complete([heading('1 Scope'), heading('2 Method')]);
+        await tester.pump();
+
+        expect(find.byTooltip('Reading contents'), findsNothing);
+        expect(find.byTooltip('Contents'), findsOneWidget);
+      });
+
+      testWidgets('reads to a screen reader as a disabled button',
+          (tester) async {
+        final semantics = tester.ensureSemantics();
+        try {
+          views.document.outlineLater = Completer<List<PdfTocEntry>>().future;
+          await openReading(tester);
+
+          expect(
+            tester.getSemantics(find.byTooltip('Reading contents')),
+            containsSemantics(
+              tooltip: 'Reading contents',
+              isButton: true,
+              hasEnabledState: true,
+              isEnabled: false,
+            ),
+          );
+        } finally {
+          semantics.dispose();
+        }
+      });
+
+      testWidgets('stops when another document replaces the one being read',
+          (tester) async {
+        views.document.outlineLater = Completer<List<PdfTocEntry>>().future;
+        await openReading(tester);
+        expect(find.byTooltip('Reading contents'), findsOneWidget);
+
+        views.document = FakePdfDocument();
+        await pump(tester, bytesSource(key: 'thread-upload:r/t/other.pdf'));
+        await tester.pump();
+
+        expect(find.byTooltip('Reading contents'), findsNothing);
+        expect(find.byIcon(Icons.picture_as_pdf_outlined), findsOneWidget);
+      });
+
+      testWidgets(
+          "a replaced document's outline arriving leaves the next one reading",
+          (tester) async {
+        final first = Completer<List<PdfTocEntry>>();
+        views.document.outlineLater = first.future;
+        await openReading(tester);
+
+        views.document = FakePdfDocument()
+          ..outlineLater = Completer<List<PdfTocEntry>>().future;
+        await openReading(tester, key: 'thread-upload:r/t/other.pdf');
+        first.complete(const []);
+        await tester.pump();
+
+        expect(find.byTooltip('Reading contents'), findsOneWidget);
+      });
     });
   });
 }

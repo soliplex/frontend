@@ -13,8 +13,9 @@ import 'package:soliplex_design/src/theme/theme_extensions.dart';
 /// this out for a plain [Text] on completion the color does not jump — the row
 /// simply stops shimmering.
 ///
-/// The [child] is masked (its own color is irrelevant; the sweep supplies the
-/// paint), so pass a `Text` styled from the text theme and let this widget
+/// The [child] is masked: the sweep supplies the color, and the child's alpha
+/// says only where it paints. So pass a `Text` styled from the text theme in
+/// an opaque color (a translucent one dims the sweep), and let this widget
 /// drive the color.
 class SoliplexShimmerText extends StatefulWidget {
   const SoliplexShimmerText({
@@ -27,8 +28,9 @@ class SoliplexShimmerText extends StatefulWidget {
     this.pauseFraction = 0.35,
   });
 
-  /// The widget to mask — typically a [Text]. Its intrinsic color is replaced
-  /// by the sweep, so style everything except the color as usual.
+  /// The widget to mask — typically a [Text]. Its color is replaced by the
+  /// sweep's but its alpha is kept, so keep it opaque and style the rest as
+  /// usual.
   final Widget child;
 
   /// Resting color of the text between sweeps. Defaults to the theme's muted

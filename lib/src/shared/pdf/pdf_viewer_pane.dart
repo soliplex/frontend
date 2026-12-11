@@ -204,6 +204,9 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
   /// and when the document has none.
   PdfToc? _toc;
 
+  /// Whether the open document's table of contents is still being read.
+  var _readingContents = false;
+
   /// Whether the table of contents shows beside the document, which it
   /// does only where the pane is wide enough; narrower, it opens in a
   /// sheet.
@@ -244,6 +247,7 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
       _blocksFailed = false;
       _loggedScansWithoutParagraphs = false;
       _toc = null;
+      _readingContents = false;
       _contentsOpen = false;
       unawaited(_load());
     } else {
@@ -436,11 +440,25 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
     unawaited(_loadContents(document));
   }
 
+  /// Marks the contents as being read while [_readContents] runs, however
+  /// it ends. A document that has replaced this one by then stays marked
+  /// for its own read.
+  Future<void> _loadContents(PdfDocumentController document) async {
+    setState(() => _readingContents = true);
+    try {
+      await _readContents(document);
+    } finally {
+      if (mounted && identical(_document, document)) {
+        setState(() => _readingContents = false);
+      }
+    }
+  }
+
   /// Reads the document's table of contents: its outline; else the
   /// headings it tags; else, for an indexed document, the headings its
   /// indexed text shows. An outline or tags that can't be read count as
   /// none.
-  Future<void> _loadContents(PdfDocumentController document) async {
+  Future<void> _readContents(PdfDocumentController document) async {
     var entries = const <PdfTocEntry>[];
     try {
       entries = await document.loadOutline();
@@ -851,6 +869,7 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
             searching: _searching,
             canSearch: document != null,
             onContents: _toc == null ? null : _toggleContents,
+            readingContents: _readingContents,
             contentsOpen: _contentsOpen && _wide,
             onSearch: _toggleSearch,
             viewOptions: document == null || _viewOptions(document).isEmpty
@@ -1184,6 +1203,7 @@ class _Header extends StatelessWidget {
     required this.canSearch,
     required this.onSearch,
     required this.onContents,
+    required this.readingContents,
     required this.contentsOpen,
     required this.viewOptions,
     required this.onZoomIn,
@@ -1199,9 +1219,15 @@ class _Header extends StatelessWidget {
   final bool canSearch;
   final VoidCallback onSearch;
 
-  /// Opens or closes the table of contents; null — the document has none —
-  /// hides its button.
+  /// Opens or closes the table of contents; null hides its button, while
+  /// the contents are read ([readingContents]) or when the document has
+  /// none.
   final VoidCallback? onContents;
+
+  /// Whether the contents are still being read: while they are and
+  /// [onContents] is null, a disabled, shimmering contents icon holds the
+  /// button's place; once read with none found, the file icon does.
+  final bool readingContents;
   final bool contentsOpen;
 
   /// The View menu's entries, read as it opens; null hides the menu.
@@ -1242,6 +1268,18 @@ class _Header extends StatelessWidget {
               isSelected: contentsOpen,
               icon: const Icon(Icons.toc),
               onPressed: toggle,
+            )
+          else if (readingContents)
+            IconButton(
+              tooltip: 'Reading contents',
+              icon: SoliplexShimmerText(
+                baseColor: theme.disabledColor,
+                // The sweep paints through the icon's alpha, so the icon is
+                // kept opaque: the disabled button's dimmed icon colour
+                // would dim the sweep a second time.
+                child: Icon(Icons.toc, color: theme.colorScheme.onSurface),
+              ),
+              onPressed: null,
             )
           else ...[
             Icon(
