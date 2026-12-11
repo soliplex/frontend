@@ -65,6 +65,10 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
   /// where it left it.
   PdfTocJump? _jumpedTo;
 
+  /// How many Contents jumps have started, so a jump that lands can tell
+  /// whether another started since. Equal entries make equal jumps.
+  var _jumps = 0;
+
   /// The page a paging key last went to, until the view comes to rest; the
   /// next press steps on from it, as pdfrx's own paging does.
   int? _pagedTo;
@@ -282,36 +286,41 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
 
   @override
   Future<void> goToEntry(PdfTocEntry entry) async {
+    // Nowhere to go once the view is gone or its document is not open.
     if (!await _reveal(entry.page) || !_viewer.isReady) return;
+    final jump = ++_jumps;
     // Recorded before the animation, whose frames pass other headings.
-    final landing = (entry: entry, view: null);
-    _jumpedTo = landing;
+    _jumpedTo = (entry: entry, view: null);
     _onViewChanged();
     final went = await _goToPlace(entry.page, entry.top);
-    if (!mounted || _jumpedTo != landing) return;
+    if (!mounted || jump != _jumps) return;
     _jumpedTo = went ? (entry: entry, view: _viewer.visibleRect) : null;
     _onViewChanged();
   }
 
-  /// Puts the height [top] on [page], in points from its bottom, on the
-  /// reading line at the current zoom, as [readingLineDestTop] says. A null
-  /// [top] is the page's top. The view moves to the page's left edge. False
-  /// when another move cancelled it.
+  /// Puts the place at [left] and [top] on [page], in points from the
+  /// page's left and bottom edges, at the start of the reading line, at the
+  /// current zoom, as [readingLineDest] says. A null [top] is the page's
+  /// top, a null [left] its left edge. A page outside the document is the
+  /// nearest one in it: citations and links can name a page the file lacks.
+  /// False when another move cancelled it.
   Future<bool> _goToPlace(
     int page,
     double? top, {
+    double? left,
     Duration duration = const Duration(milliseconds: 200),
   }) {
-    final pdfPage = _viewer.document.pages[page - 1];
-    final laidOut = _viewer.layout.pageLayouts[page - 1];
-    final destTop = readingLineDestTop(
+    final number = page.clamp(1, _viewer.pageCount);
+    final pdfPage = _viewer.document.pages[number - 1];
+    final laidOut = _viewer.layout.pageLayouts[number - 1];
+    final dest = readingLineDest(
+      left: left ?? 0,
       top: top ?? pdfPage.height,
-      pageHeight: pdfPage.height,
       pixelsPerPoint: _viewer.currentZoom * laidOut.width / pdfPage.width,
       margin: readingLineBelowTop(_viewer.viewSize),
     );
     return _viewer.goToDest(
-      PdfDest(page, PdfDestCommand.xyz, [null, destTop, null]),
+      PdfDest(number, PdfDestCommand.xyz, [dest.left, dest.top, null]),
       duration: duration,
     );
   }
@@ -360,7 +369,8 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     }
     final focus = _passageFocus();
     if (focus == null) return;
-    await _goToPlace(focus.page, focus.rect.top);
+    // A move the reader cancels needs no word: they moved the view.
+    await _goToPlace(focus.page, focus.rect.top, left: focus.rect.left);
   }
 
   /// Where the passage is: its first page's anchor, or that page's context
@@ -597,7 +607,9 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     if (url != null) {
       unawaited(launchMarkdownLink(url.toString()));
     } else if (link.dest case final dest?) {
-      unawaited(_goToPlace(dest.pageNumber, _destTop(dest)));
+      unawaited(
+        _goToPlace(dest.pageNumber, _destTop(dest), left: _destLeft(dest)),
+      );
     }
   }
 
@@ -809,21 +821,26 @@ double? scrollProgressIn({required Rect view, required double documentHeight}) {
 }
 
 /// How far below the view's top, in logical pixels, the reading line runs:
-/// where a jump puts its place, and where the reader's position is read. Less in a
-/// small view, which keeps the line in the top quarter of its shorter side.
+/// where a jump puts its place, and where the reader's position is read.
+/// Never more than a quarter of the view's shorter side.
 double readingLineBelowTop(Size viewSize) =>
     min(SoliplexSpacing.s6 * 2, viewSize.shortestSide / 4);
 
-/// The height, in points from the page's bottom, to put at the view's top
-/// edge so the height [top] lands [margin] logical pixels below it, on the
-/// reading line, at [pixelsPerPoint]. Never higher than the page's top.
-double readingLineDestTop({
+/// The point, in points from a page's left and bottom edges, to put at the
+/// view's top-left corner so the place at [left] and [top] lands [margin]
+/// logical pixels right of and below it, at [pixelsPerPoint]: its top on the
+/// reading line. pdfrx keeps the point on the page, so a place nearer the
+/// page's top or left edge than the margin goes with that edge at the
+/// view's.
+({double left, double top}) readingLineDest({
+  required double left,
   required double top,
-  required double pageHeight,
   required double pixelsPerPoint,
   required double margin,
-}) =>
-    min(top + margin / pixelsPerPoint, pageHeight);
+}) {
+  final offset = margin / pixelsPerPoint;
+  return (left: left - offset, top: top + offset);
+}
 
 /// The height on its page [dest] points at, where its command names one.
 double? _destTop(PdfDest dest) {
@@ -832,6 +849,19 @@ double? _destTop(PdfDest dest) {
     PdfDestCommand.xyz when params != null && params.length >= 2 => params[1],
     PdfDestCommand.fitH ||
     PdfDestCommand.fitBH when params != null && params.isNotEmpty =>
+      params[0],
+    _ => null,
+  };
+}
+
+/// The distance from its page's left edge that [dest] points at, where its
+/// command names one.
+double? _destLeft(PdfDest dest) {
+  final params = dest.params;
+  return switch (dest.command) {
+    PdfDestCommand.xyz ||
+    PdfDestCommand.fitV ||
+    PdfDestCommand.fitBV when params != null && params.isNotEmpty =>
       params[0],
     _ => null,
   };

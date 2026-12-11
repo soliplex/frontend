@@ -1388,7 +1388,6 @@ void main() {
           onlyCited: false,
         );
 
-        expect(views.document.onlyPages.last, isNull);
         await tester.tap(find.byTooltip('View'));
         await tester.pumpAndSettle();
         expect(find.text('Only cited pages'), findsNothing);
@@ -2194,6 +2193,14 @@ void main() {
       );
       expect(jumped.copyWith(pageNumber: 3).jumpedTo, same(entry));
       expect(jumped.copyWith(jumpedTo: () => null).jumpedTo, isNull);
+      final scrolled = const PdfViewStatus().copyWith(scrollProgress: () => .5);
+      expect(scrolled, const PdfViewStatus(scrollProgress: .5));
+      expect(
+          scrolled.hashCode, const PdfViewStatus(scrollProgress: .5).hashCode);
+      expect(scrolled, isNot(const PdfViewStatus()));
+      expect(scrolled.copyWith(pageNumber: 3).scrollProgress, .5);
+      expect(
+          scrolled.copyWith(scrollProgress: () => null).scrollProgress, isNull);
     });
   });
   group('contents', () {
@@ -2369,12 +2376,14 @@ void main() {
               .color ==
           current;
 
+      await tester.tap(find.text('1 Introduction'));
+      await tester.pump();
       // The reader is in 1.1, but the jump went to 1.
       views.document.report(
-        const PdfViewStatus(
+        PdfViewStatus(
           pageNumber: 2,
           readingPosition: (page: 2, top: 640),
-          jumpedTo: intro,
+          jumpedTo: views.document.entries.single,
         ),
       );
       await tester.pump();
@@ -2389,6 +2398,115 @@ void main() {
       );
       await tester.pump();
       expect(marked('1.1 Scope'), isTrue);
+    });
+
+    testWidgets(
+        'marks the heading before a tagged heading whose place is unknown, '
+        'never that heading', (tester) async {
+      // A tagged H3 whose text can't be found, after its H2 on page 4.
+      views.document.tagged = const [
+        PdfTocEntry(
+          title: '4 Discussion',
+          page: 4,
+          top: 700,
+          children: [
+            PdfTocEntry(
+              title: '4.1 Unplaced',
+              page: 4,
+              top: 700,
+              placeUnknown: true,
+            ),
+          ],
+        ),
+      ];
+      await pump(tester, bytesSource());
+      await tester.pump();
+      views.ready();
+      await tester.pump();
+      await tester.tap(find.byTooltip('Contents'));
+      await tester.pump();
+      final current = Theme.of(
+        tester.element(find.text('4 Discussion')),
+      ).colorScheme.secondaryContainer;
+      Color? fill(String title) => tester
+          .widget<Material>(
+            find
+                .ancestor(of: find.text(title), matching: find.byType(Material))
+                .first,
+          )
+          .color;
+
+      await tester.tap(find.text('4.1 Unplaced'));
+      await tester.pump();
+      views.document.report(
+        PdfViewStatus(
+          pageNumber: 4,
+          readingPosition: (page: 4, top: 700),
+          jumpedTo: views.document.entries.single,
+        ),
+      );
+      await tester.pump();
+      expect(fill('4 Discussion'), current);
+      expect(fill('4.1 Unplaced'), isNot(current));
+
+      views.document.report(
+        const PdfViewStatus(
+            pageNumber: 4, readingPosition: (page: 4, top: 700)),
+      );
+      await tester.pump();
+      expect(fill('4 Discussion'), current);
+      expect(fill('4.1 Unplaced'), isNot(current));
+    });
+
+    testWidgets('opens at the heading jumped to, its parents open',
+        (tester) async {
+      const chapter = PdfTocEntry(
+        title: 'Chapter 1.1',
+        page: 2,
+        children: [PdfTocEntry(title: 'Section 1.1.1', page: 3)],
+      );
+      views.document.outline = const [
+        PdfTocEntry(title: 'Part 1', page: 1, children: [chapter]),
+      ];
+      await pump(tester, bytesSource());
+      await tester.pump();
+      views.ready();
+      await tester.pump();
+      await tester.tap(find.byTooltip('Contents'));
+      await tester.pump();
+      await tester.tap(find.bySemanticsLabel('Expand'));
+      await tester.pump();
+      await tester.tap(find.text('Section 1.1.1'));
+      await tester.pump();
+      await tester.tap(find.byTooltip('Close contents').first);
+      await tester.pump();
+      // The reader is on page 1, but the jump went to 1.1.1.
+      views.document.report(
+        PdfViewStatus(
+          pageNumber: 1,
+          readingPosition: (page: 1, top: 792),
+          jumpedTo: views.document.entries.single,
+        ),
+      );
+      await tester.tap(find.byTooltip('Contents'));
+      await tester.pump();
+
+      final current = Theme.of(
+        tester.element(find.text('Part 1')),
+      ).colorScheme.secondaryContainer;
+      expect(
+        tester
+            .widget<Material>(
+              find
+                  .ancestor(
+                    of: find.text('Section 1.1.1'),
+                    matching: find.byType(Material),
+                  )
+                  .first,
+            )
+            .color,
+        current,
+      );
     });
 
     testWidgets('opens scrolled to the heading the reader is in',

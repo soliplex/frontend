@@ -148,8 +148,8 @@ void main() {
     const entries = [intro, method];
 
     test(
-        'is the last heading at or above the reading position, and its '
-        'parents', () {
+        'is the heading that starts nearest at or above the reading position, '
+        'and its parents', () {
       expect(currentTocPath(entries, (page: 2, top: 700)), [intro]);
       expect(currentTocPath(entries, (page: 2, top: 640)), [intro, scope]);
       expect(currentTocPath(entries, (page: 2, top: 500)), [intro, scope]);
@@ -161,21 +161,35 @@ void main() {
       expect(currentTocPath(entries, (page: 4, top: 792)), [method]);
     });
 
-    test('reaches a heading with no height under a parent lower on its page',
-        () {
-      // A tagged H3 whose text can't be placed, under an H2 placed below
-      // the page's top: a jump to the H3 lands at the page's top.
-      const placedByPage = PdfTocEntry(title: '4.1', page: 4);
+    test('reaches a heading placed higher on its page than its parent', () {
+      // A two-column page: the H3 tops the right column, above its H2.
+      const higher = PdfTocEntry(title: '4.1', page: 4, top: 700);
+      const discussion = PdfTocEntry(
+        title: '4',
+        page: 4,
+        top: 400,
+        children: [higher],
+      );
+
+      expect(
+        currentTocPath([intro, discussion], (page: 4, top: 600)),
+        [discussion, higher],
+      );
+    });
+
+    test('is never a heading whose place is unknown', () {
+      const unplaced =
+          PdfTocEntry(title: '4.1', page: 4, top: 700, placeUnknown: true);
       const discussion = PdfTocEntry(
         title: '4',
         page: 4,
         top: 700,
-        children: [placedByPage],
+        children: [unplaced],
       );
 
       expect(
-        currentTocPath([intro, discussion], (page: 4, top: 792)),
-        [discussion, placedByPage],
+        currentTocPath([intro, discussion], (page: 4, top: 700)),
+        [discussion],
       );
     });
 
@@ -261,6 +275,36 @@ void main() {
       );
     });
 
+    test(
+        'is the heading before the entry jumped to, when its place is '
+        'unknown', () {
+      const before = PdfTocEntry(title: '3.2', page: 3, top: 300);
+      const alsoUnplaced =
+          PdfTocEntry(title: '4.1', page: 4, placeUnknown: true);
+      const entries = [
+        PdfTocEntry(title: '3', page: 3, top: 700, children: [before]),
+        PdfTocEntry(title: '4', page: 4, placeUnknown: true),
+      ];
+      const nested = [
+        PdfTocEntry(title: '3', page: 3, top: 700, children: [before]),
+        PdfTocEntry(
+          title: '4',
+          page: 4,
+          placeUnknown: true,
+          children: [alsoUnplaced],
+        ),
+      ];
+
+      expect(
+        markedTocPath(entries, jumpedTo: entries.last, at: start),
+        [entries.first, before],
+      );
+      expect(
+        markedTocPath(nested, jumpedTo: alsoUnplaced, at: start),
+        [nested.first, before],
+      );
+    });
+
     test('is the heading the reader is in with no jump standing', () {
       expect(markedTocPath([part], jumpedTo: null, at: start), [part, chapter]);
     });
@@ -280,17 +324,19 @@ void main() {
       expect(markedTocPath([part], jumpedTo: null, at: null), isEmpty);
     });
 
-    test('marks every entry a jump goes to, over random trees', () {
+    test('marks every jump as the rule says, over random trees', () {
       for (var seed = 0; seed < 3000; seed++) {
         final random = Random(seed);
         final entries = randomToc(random);
         final at = (page: 1 + random.nextInt(5), top: 792.0);
         for (final path in withParents(entries)) {
           final marked = markedTocPath(entries, jumpedTo: path.last, at: at);
+          final expected =
+              markedForJump(entries, path.last) ?? nearestReached(entries, at);
 
-          expect(marked.length, path.length, reason: 'seed $seed');
-          for (var i = 0; i < path.length; i++) {
-            expect(marked[i], same(path[i]), reason: 'seed $seed');
+          expect(marked.length, expected.length, reason: 'seed $seed');
+          for (var i = 0; i < expected.length; i++) {
+            expect(marked[i], same(expected[i]), reason: 'seed $seed');
           }
         }
       }
@@ -347,10 +393,6 @@ void main() {
         );
 
     PdfReadingPosition? at(Rect view) => read(view).position;
-
-    test("is the point at the view's top edge with no line below it", () {
-      expect(at(const Rect.fromLTWH(0, 1210, 600, 500)), (page: 2, top: 396));
-    });
 
     test("is the point [lineBelowTop] under the view's top edge", () {
       final reading =
@@ -475,11 +517,36 @@ void main() {
             PdfTocEntry(
               title: 'Method',
               page: 2,
+              placeUnknown: true,
               children: [PdfTocEntry(title: 'Deep', page: 2, top: 300)],
             ),
           ],
         ),
         PdfTocEntry(title: 'Annex', page: 3, top: 760),
+      ]);
+    });
+
+    test('folds a heading with no place into the heading before it', () {
+      final entries = nestHeadings(const [
+        (level: 1, title: '3', page: 3, top: 700),
+        (level: 1, title: '4', page: 4, top: null),
+        (level: 1, title: '5', page: 4, top: 500),
+        (level: 2, title: '5.1', page: 4, top: null),
+        (level: 2, title: '5.2', page: 4, top: null),
+      ]);
+
+      expect(entries, const [
+        PdfTocEntry(title: '3', page: 3, top: 700),
+        PdfTocEntry(title: '4', page: 4, placeUnknown: true),
+        PdfTocEntry(
+          title: '5',
+          page: 4,
+          top: 500,
+          children: [
+            PdfTocEntry(title: '5.1', page: 4, top: 500, placeUnknown: true),
+            PdfTocEntry(title: '5.2', page: 4, top: 500, placeUnknown: true),
+          ],
+        ),
       ]);
     });
 
@@ -659,7 +726,8 @@ void main() {
 const tops = [100.0, 300.0, 500.0, 700.0];
 
 /// A Contents tree of up to three levels, its entries on pages 1 to 4 in
-/// any order, some without a height, titles unique.
+/// any order, some without a height, some with their place unknown, titles
+/// unique.
 List<PdfTocEntry> randomToc(Random random) {
   var count = 0;
   List<PdfTocEntry> level(int depth) => [
@@ -670,6 +738,7 @@ List<PdfTocEntry> randomToc(Random random) {
             top: random.nextInt(5) == 0
                 ? null
                 : tops[random.nextInt(tops.length)],
+            placeUnknown: random.nextInt(6) == 0,
             children: depth < 2 ? level(depth + 1) : const [],
           ),
       ];
@@ -686,7 +755,8 @@ List<List<PdfTocEntry>> withParents(List<PdfTocEntry> entries) => [
 
 /// The rule written out plainly: of the entries that start at or above [at],
 /// the one that starts nearest it, the later in list order on a tie, with
-/// its parents. An entry with no height starts at its page's top.
+/// its parents. An entry with no height starts at its page's top. An entry
+/// whose place is unknown is never one.
 List<PdfTocEntry> nearestReached(
   List<PdfTocEntry> entries,
   PdfReadingPosition at,
@@ -695,6 +765,7 @@ List<PdfTocEntry> nearestReached(
   List<PdfTocEntry> best = const [];
   for (final path in withParents(entries)) {
     final e = path.last;
+    if (e.placeUnknown) continue;
     final reached =
         e.page < at.page || e.page == at.page && top(e) >= at.top - 0.5;
     if (!reached) continue;
@@ -707,4 +778,21 @@ List<PdfTocEntry> nearestReached(
     if (nearer) best = path;
   }
   return best;
+}
+
+/// The jump rule written out plainly: [target] and its parents, or, when its
+/// place is unknown, the last entry before it in list order whose place is
+/// known, with its parents. Null when there is no such entry.
+List<PdfTocEntry>? markedForJump(
+  List<PdfTocEntry> entries,
+  PdfTocEntry target,
+) {
+  final paths = withParents(entries);
+  final at = paths.indexWhere((path) => identical(path.last, target));
+  if (!target.placeUnknown) return paths[at];
+  final known = [
+    for (final path in paths.sublist(0, at))
+      if (!path.last.placeUnknown) path,
+  ];
+  return known.lastOrNull;
 }

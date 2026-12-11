@@ -897,9 +897,8 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
                     Expanded(
                       key: const ValueKey('pdf-body'),
                       // The progress bar lies over the view's top rather
-                      // than above it, so nothing moves when it shows. The
-                      // body stays the Stack's first child, so it keeps its
-                      // state when the bar comes.
+                      // than above it, so nothing moves when it shows. It
+                      // comes after the body, so it paints over it.
                       child: Stack(
                         fit: StackFit.expand,
                         children: [
@@ -1122,8 +1121,7 @@ class _OcrHint extends StatelessWidget {
 }
 
 /// A bar along the top of the view, filled as far as the view has scrolled
-/// down the document. Nothing shows while the whole document fits in the
-/// view.
+/// down the pages shown. Nothing shows while they all fit in the view.
 class _ScrollProgress extends StatelessWidget {
   const _ScrollProgress({required this.status});
 

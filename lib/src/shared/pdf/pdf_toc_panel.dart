@@ -38,7 +38,7 @@ class _PdfTocPanelState extends State<PdfTocPanel> {
   /// may share a title and a page.
   final _expanded = Set<PdfTocEntry>.identity();
 
-  /// The row the reader was in when the contents opened, scrolled to then.
+  /// The row the contents marked when they opened, scrolled to then.
   /// The key stays on it as the mark moves: a row the key moves onto or off
   /// is built anew.
   PdfTocEntry? _openedAt;
@@ -59,8 +59,8 @@ class _PdfTocPanelState extends State<PdfTocPanel> {
     }
   }
 
-  /// Top-level headings open, and every heading above the one the reader is
-  /// in, which is then scrolled to.
+  /// Top-level headings open, and every heading above the one the contents
+  /// mark, which is then scrolled to.
   void _expandInitially() {
     _expanded.addAll(widget.toc.entries.where((e) => e.children.isNotEmpty));
     final path = _markedPath();
@@ -262,8 +262,9 @@ class _EntryRow extends StatelessWidget {
 }
 
 /// The headings, outermost first, that the Contents marks: the entry
-/// [jumpedTo] and its parents, while it is in [entries]; otherwise
-/// [currentTocPath] at [at]. Empty with neither.
+/// [jumpedTo] and its parents, while it is in [entries]. When its place is
+/// unknown, the last entry before it whose place is known stands in for
+/// it. Otherwise [currentTocPath] at [at]. Empty with none of these.
 @visibleForTesting
 List<PdfTocEntry> markedTocPath(
   List<PdfTocEntry> entries, {
@@ -271,21 +272,30 @@ List<PdfTocEntry> markedTocPath(
   required PdfReadingPosition? at,
 }) {
   if (jumpedTo != null) {
-    final path = _pathTo(entries, jumpedTo);
-    if (path != null) return path;
+    List<PdfTocEntry>? known;
+    for (final path in _paths(entries, const [])) {
+      if (identical(path.last, jumpedTo)) {
+        if (!jumpedTo.placeUnknown) return path;
+        if (known != null) return known;
+        break;
+      }
+      if (!path.last.placeUnknown) known = path;
+    }
   }
   return at == null ? const [] : currentTocPath(entries, at);
 }
 
-/// The path from [entries] down to the very object [target], outermost
-/// first; null when it isn't there.
-List<PdfTocEntry>? _pathTo(List<PdfTocEntry> entries, PdfTocEntry target) {
+/// Each entry in list order, after the parents it sits under, as the path
+/// from [above] down to it.
+Iterable<List<PdfTocEntry>> _paths(
+  List<PdfTocEntry> entries,
+  List<PdfTocEntry> above,
+) sync* {
   for (final entry in entries) {
-    if (identical(entry, target)) return [entry];
-    final below = _pathTo(entry.children, target);
-    if (below != null) return [entry, ...below];
+    final here = [...above, entry];
+    yield here;
+    yield* _paths(entry.children, here);
   }
-  return null;
 }
 
 /// How far, in PDF points, the view may stop short of a heading and still
@@ -297,8 +307,10 @@ const _reachedWithin = 0.5;
 /// headings that start at or above it, the one that starts nearest it, and
 /// its parents. Of two that start at the same place, the later in the list.
 /// Positions decide, not the list's order or nesting: an outline can list
-/// its headings out of page order, and a heading with no height starts its
-/// page, above a parent placed lower on it. Empty before the first heading.
+/// its headings out of page order, and a heading can sit higher on its page
+/// than the heading it is nested under. A heading with no height starts at
+/// its page's top. A heading whose place is unknown is never one. Empty
+/// before the first heading.
 @visibleForTesting
 List<PdfTocEntry> currentTocPath(
   List<PdfTocEntry> entries,
@@ -312,18 +324,15 @@ List<PdfTocEntry> currentTocPath(
       entry.page > other.page ||
       entry.page == other.page && top(entry) <= top(other);
 
-  var path = <PdfTocEntry>[];
-  void visit(List<PdfTocEntry> level, List<PdfTocEntry> above) {
-    for (final entry in level) {
-      final here = [...above, entry];
-      if (reached(entry) && (path.isEmpty || notAbove(entry, path.last))) {
-        path = here;
-      }
-      visit(entry.children, here);
+  var path = const <PdfTocEntry>[];
+  for (final here in _paths(entries, const [])) {
+    final entry = here.last;
+    if (!entry.placeUnknown &&
+        reached(entry) &&
+        (path.isEmpty || notAbove(entry, path.last))) {
+      path = here;
     }
   }
-
-  visit(entries, const []);
   return path;
 }
 

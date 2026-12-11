@@ -252,11 +252,13 @@ class PdfTextBlock {
 /// PDFium.
 ///
 /// Going to a place in the document (a page, a Contents entry, a passage, a
-/// link in the PDF) keeps the zoom and puts the place on the reading line, a
-/// short way below the view's top, as near as the document's end allows. A
-/// place nearer its page's top than the line is goes with the page's top at
-/// the view's top, so it lands above the line. None of these moves changes
-/// the zoom, and a search only scrolls its match into view.
+/// link in the PDF) keeps the zoom. It puts the place's top-left corner at
+/// the start of the reading line: a short way below the view's top, and the
+/// same way in from its left edge, as near as the document's edges allow. A
+/// place nearer its page's top or left edge than that goes with the page's
+/// edge at the view's. A place with no left starts at its page's left edge,
+/// and a page outside the document is the nearest one in it. A search
+/// scrolls its match into view as pdfrx's `ensureVisible` does.
 abstract interface class PdfDocumentController {
   ReadonlySignal<PdfViewStatus> get status;
 
@@ -278,7 +280,8 @@ abstract interface class PdfDocumentController {
 
   /// Marks [passage] in the document, replacing any passage marked before;
   /// null clears the marks. With [reveal], it also goes to its first page's
-  /// anchor; without, the view stays where it is.
+  /// anchor, or that page's context when the anchor is elsewhere; without,
+  /// the view stays where it is.
   Future<void> showPassage(PdfPassage? passage, {bool reveal = true});
 
   /// Takes [blocks] — the document's text as it was indexed — and makes
@@ -306,7 +309,8 @@ abstract interface class PdfDocumentController {
   /// fails.
   Future<List<PdfTocEntry>> loadTaggedHeadings();
 
-  /// Goes to [entry]'s heading, or to its page's top when it has no height.
+  /// Goes to where [entry] starts, or to its page's top when it has no
+  /// height.
   /// Shows every page first when its page is hidden.
   Future<void> goToEntry(PdfTocEntry entry);
 }

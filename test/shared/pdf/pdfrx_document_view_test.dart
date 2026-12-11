@@ -66,34 +66,17 @@ void main() {
       expect(readingLineBelowTop(const Size(800, 600)), 48);
     });
 
-    test('stays in the top quarter of the shorter side in a small view', () {
+    test('is a quarter of the shorter side in a small view', () {
       expect(readingLineBelowTop(const Size(300, 120)), 30);
     });
   });
 
-  group('readingLineDestTop', () {
-    test('lands the place the margin below the view top', () {
-      // 2 pixels a point: 48 pixels is 24 points above the heading.
+  group('readingLineDest', () {
+    test('puts the place the margin right of and below the view top-left', () {
+      // 2 pixels a point: 48 pixels is 24 points.
       expect(
-        readingLineDestTop(
-          top: 700,
-          pageHeight: 792,
-          pixelsPerPoint: 2,
-          margin: 48,
-        ),
-        724,
-      );
-    });
-
-    test('goes no higher than the top of the page', () {
-      expect(
-        readingLineDestTop(
-          top: 780,
-          pageHeight: 792,
-          pixelsPerPoint: 2,
-          margin: 48,
-        ),
-        792,
+        readingLineDest(left: 72, top: 700, pixelsPerPoint: 2, margin: 48),
+        (left: 48, top: 724),
       );
     });
   });
