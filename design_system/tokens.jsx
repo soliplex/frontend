@@ -25,7 +25,7 @@ const SP_DARK = {
   primaryContainer:'#2A2A2A', onPrimaryContainer:'#FAFAFA',
   secondary:'#2A2A2A', tertiary:'#9CA3AF',
   accent:'#2A2A2A', muted:'#444444', mutedFg:'#AAAAAA',
-  destructive:'#D4183D', errorContainer:'#3D1A1A', onErrorContainer:'#FCA5A5',
+  destructive:'#F87171', errorContainer:'#3D1A1A', onErrorContainer:'#FCA5A5',
   successContainer:'#1A3D1A', onSuccessContainer:'#86EFAC',
   warningContainer:'#3D2E12', onWarningContainer:'#FCD34D',
   infoContainer:'#1A1A3D', onInfoContainer:'#93C5FD',

@@ -256,6 +256,13 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   `FileSource` are exported as `AguiTextPart`, `AguiImagePart` and
   `AguiFileSource`.
 
+### Fixed
+
+- Error text, error borders and destructive actions are legible in dark
+  mode. The dark palette reused the light palette's crimson, which reached
+  only 3.3:1 against a card; it now uses a lighter red (6.3:1), with dark
+  text on solid destructive buttons, as Material's dark themes do.
+
 ## [0.120.0+110] - 2026-11-24
 
 ### Added
