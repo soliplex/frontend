@@ -69,21 +69,6 @@ an anchor click and returns null unconditionally, with no cancellation concept
 and no way to observe whether the browser delivered the download. The screen
 therefore claims only that a download started.
 
-## iOS keeps a copy of every save until the next launch
-
-`file_picker`'s iOS plugin writes the bytes to a file before presenting the
-export picker, exports a copy of it, and never deletes the original, whether
-the user saves or cancels. Each save leaves a complete report — hostnames,
-discovery URLs, log records — on disk, outside the reasoning at
-`_publicPaths`.
-
-With `file_picker_darwin` 2.5.1 that file sits in the plugin's own directory
-under the temporary directory, which the shell's boot-time
-`clearTemporaryFiles()` sweeps (and the system may purge sooner), so it
-outlives the session but not the next launch.
-
-Read from the plugin's Swift (`file_picker_darwin` 2.5.1), not exercised.
-
 ## Smaller, recorded rather than fixed
 
 - The report's `Requests captured: N` counts the groups it renders.

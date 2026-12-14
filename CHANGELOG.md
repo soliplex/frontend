@@ -6,6 +6,33 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 `dart run tool/bump_version.dart`.
 
+## [Unreleased]
+
+### Changed
+
+- Dependencies are upgraded to the newest versions the existing constraints
+  allow, among them `file_picker` 13.6.3 (`file_picker_darwin` 2.7.1),
+  `flutter_svg` 2.5.1, `crypto` 3.0.8, `flutter_markdown_plus` 1.1.0 and
+  `flutter_riverpod` 3.5.0.
+- The Docker image's base images move to newer builds of the same tags:
+  nginx 1.31.10 (from 1.31.7) and a November rebuild of Ubuntu 24.04 for the
+  builder.
+- **Library consumers:** `file_picker` now needs 13.6.1 or newer, which brings
+  `file_picker_darwin` 2.7.0 or newer and Flutter 3.41. The direct
+  `file_picker_darwin` dependency is gone, since `file_picker` now requires a
+  version that keeps its temporary files in a directory of its own.
+- **Library consumers:** `better_player_web` is held below 1.7.0. On 1.7.0 a
+  video's expanded and fullscreen views show their controls over no picture
+  on the web.
+
+### Fixed
+
+- On iOS, saving a file or a diagnostics report no longer leaves a temporary
+  copy of it on the device until the next launch.
+- On Android, saving over an existing file no longer leaves the end of its
+  old content behind when the new file is shorter.
+- On the web, a picked file the browser hands over late is no longer lost.
+
 ## [0.123.0+114] - 2026-12-11
 
 ### Added
