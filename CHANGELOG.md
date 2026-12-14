@@ -8,6 +8,15 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 
 ## [Unreleased]
 
+### Added
+
+- **Hide the thread list:** on tablet and desktop widths, a button at the
+  left of the room header hides the thread list beside the chat and shows it
+  again, giving the conversation the room. The choice is kept across
+  restarts. The rooms rail stays, and its dot still marks the room when
+  another of its threads is unread. Hiding and showing keeps what you typed
+  and where you had scrolled.
+
 ### Changed
 
 - Dependencies are upgraded to the newest versions the existing constraints
