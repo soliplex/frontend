@@ -5,6 +5,7 @@ import 'package:signals_flutter/signals_flutter.dart' show batch, effect;
 import 'package:soliplex_agent/soliplex_agent.dart';
 import 'package:soliplex_logging/soliplex_logging.dart';
 
+import '../../core/stored_flag.dart';
 import '../auth/server_entry.dart';
 
 final Logger _logger =
@@ -22,48 +23,20 @@ final Logger _logger =
 /// The value is not sensitive, so it lives in shared_preferences.
 class BandwidthPreference {
   BandwidthPreference({Future<SharedPreferences> Function()? prefsFactory})
-      : _prefsFactory = prefsFactory ?? SharedPreferences.getInstance;
+      : _lowBandwidth = StoredFlag(
+          key: 'soliplex_low_bandwidth_mode',
+          label: 'low bandwidth mode',
+          logger: _logger,
+          prefsFactory: prefsFactory,
+        );
 
-  final Future<SharedPreferences> Function() _prefsFactory;
+  final StoredFlag _lowBandwidth;
+  ReadonlySignal<bool> get lowBandwidth => _lowBandwidth.isOn;
 
-  static const _key = 'soliplex_low_bandwidth_mode';
-
-  final Signal<bool> _lowBandwidth = Signal<bool>(false);
-  ReadonlySignal<bool> get lowBandwidth => _lowBandwidth;
-
-  Future<void> load() async {
-    try {
-      final prefs = await _prefsFactory();
-      _lowBandwidth.value = prefs.getBool(_key) ?? false;
-    } catch (e, st) {
-      // A shared_preferences failure carries no user or backend value.
-      _logger.error(
-        'Failed to read low bandwidth mode; defaulting to off',
-        error: e,
-        stackTrace: st,
-      );
-    }
-  }
+  Future<void> load() => _lowBandwidth.load();
 
   /// Applies [value] at once; returns whether it was saved.
-  Future<bool> setLowBandwidth(bool value) async {
-    _lowBandwidth.value = value;
-    try {
-      final prefs = await _prefsFactory();
-      // Android reports a failed commit by returning false, not by throwing.
-      final saved = await prefs.setBool(_key, value);
-      if (!saved) _logger.error('Failed to save low bandwidth mode');
-      return saved;
-    } catch (e, st) {
-      // A shared_preferences failure carries no user or backend value.
-      _logger.error(
-        'Failed to save low bandwidth mode',
-        error: e,
-        stackTrace: st,
-      );
-      return false;
-    }
-  }
+  Future<bool> setLowBandwidth(bool value) => _lowBandwidth.set(value);
 
   /// What each server offers this setting, by server id, as last answered.
   /// A re-check leaves the answer in place until its own arrives.
@@ -87,7 +60,7 @@ class BandwidthPreference {
   /// one that could not check, looks the server up for the next turn unless
   /// a lookup is already in flight.
   ForwardedPropsResolver forwardedPropsFor(ServerConnection connection) => () {
-        if (!_lowBandwidth.value) return const {};
+        if (!lowBandwidth.value) return const {};
         final serverId = connection.serverId;
         final lookup = _profileLookups.value[serverId];
         if (lookup is ProfileOffered) return {'agui_sse_delivery': lookup.name};
@@ -110,7 +83,7 @@ class BandwidthPreference {
   ) {
     var wasOn = false;
     return effect(() {
-      final on = _lowBandwidth.value;
+      final on = lowBandwidth.value;
       final entries = servers.value.values;
       final turnedOn = on && !wasOn;
       wasOn = on;
