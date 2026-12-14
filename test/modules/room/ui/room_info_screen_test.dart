@@ -311,6 +311,26 @@ void main() {
         expect(find.byType(FilePreviewPage), findsNothing);
       });
 
+      testWidgets('the PDF viewer offers no Expand: no chat is beside it',
+          (tester) async {
+        final views = FakePdfDocumentViews();
+        final api = FakeSoliplexApi()
+          ..nextRoomUploads = [
+            FileUpload(
+              filename: 'shared.pdf',
+              url: Uri.parse('https://example.com/shared.pdf'),
+            ),
+          ];
+        await pumpAs(tester, api, pdfDocumentViewFactory: views.call);
+
+        await tester.tap(find.text('shared.pdf'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(PdfViewerPane), findsOneWidget);
+        expect(find.byIcon(Icons.open_in_full), findsNothing);
+        expect(find.byIcon(Icons.close_fullscreen), findsNothing);
+      });
+
       testWidgets("the PDF viewer offers the upload's download",
           (tester) async {
         final views = FakePdfDocumentViews(readyOnBuild: true);

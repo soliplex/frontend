@@ -77,6 +77,7 @@ void main() {
     bool canDownload = true,
     Future<List<PdfTextBlock>> Function()? loadIndexedText,
     Set<int>? citedPages,
+    PdfExpand? expand,
   }) =>
       tester.pumpWidget(
         MaterialApp(
@@ -102,6 +103,7 @@ void main() {
                   : null,
               loadIndexedText: loadIndexedText,
               citedPages: citedPages,
+              expand: expand,
             ),
           ),
         ),
@@ -964,6 +966,38 @@ void main() {
 
       expect(find.text('Ask about this'), findsNothing);
       expect(views.last.onAskAbout, isNull);
+    });
+  });
+
+  group('Expand', () {
+    IconButton button(WidgetTester tester, String tooltip) =>
+        tester.widget<IconButton>(
+          find.ancestor(
+            of: find.byTooltip(tooltip),
+            matching: find.byType(IconButton),
+          ),
+        );
+
+    testWidgets('offers to expand, then to reset', (tester) async {
+      await pump(
+        tester,
+        bytesSource(),
+        expand: PdfExpand(reset: false, onPressed: () {}),
+      );
+      expect(
+        (button(tester, 'Expand viewer').icon as Icon).icon,
+        Icons.open_in_full,
+      );
+
+      await pump(
+        tester,
+        bytesSource(),
+        expand: PdfExpand(reset: true, onPressed: () {}),
+      );
+      expect(
+        (button(tester, 'Reset layout').icon as Icon).icon,
+        Icons.close_fullscreen,
+      );
     });
   });
 

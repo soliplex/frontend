@@ -51,6 +51,18 @@ class PdfDownload {
   final void Function(BuildContext context) start;
 }
 
+/// What the viewer's Expand control shows and does: widening the viewer
+/// beside the conversation, or resetting the layout.
+class PdfExpand {
+  const PdfExpand({required this.reset, required this.onPressed});
+
+  /// Whether the control offers to reset the layout rather than to expand
+  /// the viewer.
+  final bool reset;
+
+  final VoidCallback onPressed;
+}
+
 /// A PDF viewer: a header with the file's name, page, search, zoom and
 /// download controls, the document, and — while text is selected —
 /// *Ask about this*.
@@ -74,6 +86,7 @@ class PdfViewerPane extends StatefulWidget {
     this.loadIndexedText,
     this.citedPages,
     this.onPageCount,
+    this.expand,
   });
 
   /// Narrower than this, the header's controls stop fitting.
@@ -123,6 +136,10 @@ class PdfViewerPane extends StatefulWidget {
   /// Told the document's page count once it opens, so whoever supplies the
   /// [passage] can tell one the document has no page of.
   final void Function(int pageCount)? onPageCount;
+
+  /// The header's Expand / Reset layout control. Null hides it, where the
+  /// viewer has nothing beside it to take room from.
+  final PdfExpand? expand;
 
   @override
   State<PdfViewerPane> createState() => _PdfViewerPaneState();
@@ -886,6 +903,7 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
             onZoomOut: document == null ? null : () => document.zoomOut(),
             download: _download,
             onOpenExternally: _canOpenExternally ? _openExternally : null,
+            expand: widget.expand,
             onClose: widget.onClose,
           ),
           if (_blocks case final blocks? when document != null)
@@ -1217,6 +1235,7 @@ class _Header extends StatelessWidget {
     required this.onZoomOut,
     required this.download,
     required this.onOpenExternally,
+    required this.expand,
     required this.onClose,
   });
 
@@ -1243,6 +1262,7 @@ class _Header extends StatelessWidget {
   final VoidCallback? onZoomOut;
   final PdfDownload? download;
   final VoidCallback? onOpenExternally;
+  final PdfExpand? expand;
   final VoidCallback onClose;
 
   @override
@@ -1403,6 +1423,14 @@ class _Header extends StatelessWidget {
                     ),
                   ),
               ],
+            ),
+          if (expand case final expand?)
+            IconButton(
+              tooltip: expand.reset ? 'Reset layout' : 'Expand viewer',
+              icon: Icon(
+                expand.reset ? Icons.close_fullscreen : Icons.open_in_full,
+              ),
+              onPressed: expand.onPressed,
             ),
           IconButton(
             tooltip: 'Close',
