@@ -1133,6 +1133,89 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(PdfViewerPane), findsNothing);
     });
+
+    ScrollableState timeline(WidgetTester tester) =>
+        tester.state<ScrollableState>(
+          find
+              .descendant(
+                of: find.byType(MessageTimeline),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+
+    testWidgets(
+        'widening the window puts the dialog\'s PDF back beside the '
+        'chat, keeping the chat mounted', (tester) async {
+      setWindow(tester, const Size(900, 800));
+      api.nextThreadHistory = ThreadHistory(
+        messages: [
+          TextMessage(
+            id: 'a1',
+            user: ChatUser.assistant,
+            createdAt: DateTime(2026, 3, 1),
+            text: 'An answer.',
+          ),
+        ],
+      );
+      roomQuotes().add('thread-1', _waiting);
+      await pump(tester);
+      await openFromChip(tester);
+      expect(find.byType(Dialog), findsOneWidget);
+      final composer = tester.element(find.byType(ChatInput));
+      final scrollable = timeline(tester);
+
+      setWindow(tester, const Size(1600, 900));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.byType(PdfViewerPane), findsOneWidget);
+      expect(api.fetched.last, 'room-1/brief.pdf');
+      expect(views.last.initialPage, 3);
+      expect(tester.element(find.byType(ChatInput)), same(composer));
+      expect(timeline(tester), same(scrollable));
+    });
+
+    testWidgets('widening a phone puts its page back beside the chat',
+        (tester) async {
+      setWindow(tester, const Size(400, 800));
+      roomQuotes().add('thread-1', _waiting);
+      await pump(tester);
+      await openFromChip(tester);
+      expect(find.byType(ChatInput), findsNothing, reason: 'covered');
+
+      setWindow(tester, const Size(1600, 900));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(PdfViewerPane), findsOneWidget);
+      expect(find.byType(ChatInput), findsOneWidget);
+      expect(api.fetched.last, 'room-1/brief.pdf');
+      expect(views.last.initialPage, 3);
+    });
+
+    testWidgets(
+        'narrowed again, it opens over the chat once more and Close '
+        'closes it', (tester) async {
+      setWindow(tester, const Size(900, 800));
+      roomQuotes().add('thread-1', _waiting);
+      await pump(tester);
+      await openFromChip(tester);
+      setWindow(tester, const Size(1600, 900));
+      await tester.pumpAndSettle();
+
+      setWindow(tester, const Size(900, 800));
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsOneWidget);
+      expect(find.byType(PdfViewerPane), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pumpAndSettle();
+      expect(find.byType(PdfViewerPane), findsNothing);
+
+      setWindow(tester, const Size(1600, 900));
+      await tester.pumpAndSettle();
+      expect(find.byType(PdfViewerPane), findsNothing);
+    });
   });
 
   group('quotes in the conversation', () {
