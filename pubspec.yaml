@@ -37,12 +37,7 @@ dependencies:
   package_info_plus: ^10.2.2
   shared_preferences: ^2.5.5
   signals_flutter: ^6.3.1
-  file_picker: ^13.3.3
-  # Named although file_picker brings it in: 2.4.x, which ^13.3.3 still admits,
-  # clears the whole temporary directory rather than its own, and the room
-  # module's comments describe 2.5.1, which keeps picks and saves in a
-  # directory of its own under the temporary directory.
-  file_picker_darwin: ^2.5.1
+  file_picker: ^13.6.1
   mime: ^2.0.0
   url_launcher: ^6.3.1
   web: ^1.1.1

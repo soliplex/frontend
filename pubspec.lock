@@ -339,7 +339,7 @@ packages:
     source: hosted
     version: "13.6.3"
   file_picker_darwin:
-    dependency: "direct main"
+    dependency: transitive
     description:
       name: file_picker_darwin
       sha256: aaba39cfab1d393faeb2ab1dd7acbf5e7e0ec72d5dda536fced126a3a34a4e18

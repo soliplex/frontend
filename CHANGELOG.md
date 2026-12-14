@@ -17,6 +17,10 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 - The Docker image's base images move to newer builds of the same tags:
   nginx 1.31.10 (from 1.31.7) and a November rebuild of Ubuntu 24.04 for the
   builder.
+- **Library consumers:** `file_picker` now needs 13.6.1 or newer, which brings
+  `file_picker_darwin` 2.7.0 or newer and Flutter 3.41. The direct
+  `file_picker_darwin` dependency is gone, since `file_picker` now requires a
+  version that keeps its temporary files in a directory of its own.
 
 ### Fixed
 
