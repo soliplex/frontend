@@ -41,6 +41,8 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 - On Android, saving over an existing file no longer leaves the end of its
   old content behind when the new file is shorter.
 - On the web, a picked file the browser hands over late is no longer lost.
+- The PDF viewer beside the chat no longer leaves the chat 8 px narrower
+  than its 360 px minimum: the divider between them is now counted.
 
 ## [0.123.0+114] - 2026-12-11
 

@@ -19,6 +19,7 @@ import 'package:soliplex_frontend/src/modules/room/ui/chunk_visualization_page.d
 import 'package:soliplex_frontend/src/modules/room/ui/file_row_download_action.dart';
 import 'package:soliplex_frontend/src/modules/room/ui/room_screen.dart';
 import 'package:soliplex_frontend/src/modules/room/ui/start_download.dart';
+import 'package:soliplex_frontend/src/modules/room/ui/thread_sidebar.dart';
 import 'package:soliplex_frontend/src/modules/room/ui/workspace_files_section.dart';
 import 'package:soliplex_frontend/src/modules/room/upload_tracker_registry.dart';
 import 'package:soliplex_frontend/src/shared/notice_pill.dart';
@@ -405,6 +406,36 @@ void main() {
         greaterThan(before + 60),
         reason: 'dragging toward the chat widens the viewer',
       );
+    });
+
+    testWidgets('the divider leaves the chat at least the minimum width',
+        (tester) async {
+      setWindow(tester, const Size(1280, 900));
+      roomQuotes().add('thread-1', _waiting);
+      await pump(tester);
+      await openFromChip(tester);
+
+      await tester.drag(
+        find.byType(VerticalDivider).last,
+        const Offset(-2000, 0),
+      );
+      await tester.pump();
+
+      final chatLeft = tester.getTopRight(find.byType(ThreadSidebar)).dx + 1;
+      final chatRight = tester.getTopLeft(find.byType(VerticalDivider).last).dx;
+      expect(chatRight - chatLeft, PdfViewerPane.minWidth);
+    });
+
+    testWidgets(
+        'a content area two minimum widths wide, with no room for the '
+        'divider, opens a dialog', (tester) async {
+      // The rail (72 + 1) and the sidebar (300 + 1) leave 724 px.
+      setWindow(tester, const Size(1098, 900));
+      roomQuotes().add('thread-1', _waiting);
+      await pump(tester);
+      await openFromChip(tester);
+
+      expect(find.byType(Dialog), findsOneWidget);
     });
   });
 
