@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 `dart run tool/bump_version.dart`.
 
+## [Unreleased]
+
+### Fixed
+
+- Error text, error borders and destructive actions are legible in dark
+  mode. The dark palette reused the light palette's crimson, which reached
+  only 3.3:1 against a card; it now uses a lighter red (6.3:1), with dark
+  text on solid destructive buttons, as Material's dark themes do.
+
 ## [0.124.0+115] - 2026-12-16
 
 ### Added
@@ -362,13 +371,6 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   is a `Map<String, dynamic>`. AG-UI's new `TextPart`, `ImagePart` and
   `FileSource` are exported as `AguiTextPart`, `AguiImagePart` and
   `AguiFileSource`.
-
-### Fixed
-
-- Error text, error borders and destructive actions are legible in dark
-  mode. The dark palette reused the light palette's crimson, which reached
-  only 3.3:1 against a card; it now uses a lighter red (6.3:1), with dark
-  text on solid destructive buttons, as Material's dark themes do.
 
 ## [0.120.0+110] - 2026-11-24
 

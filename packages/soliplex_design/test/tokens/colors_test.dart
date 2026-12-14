@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:soliplex_design/soliplex_design.dart';
+import 'package:soliplex_design/src/brand/contrast.dart';
 
 void main() {
   group('SoliplexColors', () {
@@ -75,6 +76,28 @@ void main() {
         expect(darkSoliplexColors.warning, Colors.orange.shade300);
         expect(darkSoliplexColors.info, Colors.blue.shade300);
       });
+    });
+
+    group('destructive reads as error text on the surfaces it appears on', () {
+      for (final (name, colors) in [
+        ('light', lightSoliplexColors),
+        ('dark', darkSoliplexColors),
+      ]) {
+        test(name, () {
+          final surfaces = {
+            'background': colors.background,
+            'surfaceContainerLow': colors.surfaceContainerLow,
+            'inputBackground': colors.inputBackground,
+          };
+          for (final MapEntry(key: surface, value: color) in surfaces.entries) {
+            expect(
+              contrastRatio(colors.destructive, color),
+              greaterThanOrEqualTo(minContrast),
+              reason: 'destructive on $surface',
+            );
+          }
+        });
+      }
     });
 
     group('fromAccent', () {
