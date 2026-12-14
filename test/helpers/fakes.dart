@@ -18,6 +18,7 @@ import 'package:soliplex_logging/soliplex_logging.dart' show LoggerFactory;
 
 import 'package:flutter/material.dart';
 import 'package:soliplex_frontend/src/core/app_identity.dart';
+import 'package:soliplex_frontend/src/core/stored_flag.dart';
 import 'package:soliplex_frontend/src/modules/auth/inactivity_logout_storage.dart';
 import 'package:soliplex_frontend/src/modules/auth/platform/auth_flow.dart';
 import 'package:soliplex_frontend/src/modules/auth/pre_auth_state.dart';
@@ -1140,6 +1141,10 @@ class ManualAgentSession implements AgentSession {
 Logger testLogger() {
   return LogManager.instance.getLogger('test');
 }
+
+/// A [StoredFlag] for a test, off until set.
+StoredFlag testStoredFlag() =>
+    StoredFlag(key: 'test_flag', label: 'the test flag', logger: testLogger());
 
 /// PlatformConstraints for tests (native-like behavior).
 class TestPlatformConstraints implements PlatformConstraints {

@@ -39,6 +39,7 @@ import '../../../core/activity_read.dart' show currentUserRoomMarkers;
 import '../../../core/keyed_storage.dart' show storageUser;
 import '../../../core/util/debouncer.dart';
 import '../../../core/routes.dart';
+import '../../../core/stored_flag.dart';
 import '../../../status_message/ui/status_message_banner.dart';
 import '../../auth/return_to_storage.dart';
 import '../../auth/server_entry.dart';
@@ -224,6 +225,7 @@ class RoomScreen extends StatefulWidget {
     required this.uploadRegistry,
     required this.downloadRegistry,
     required this.fileSort,
+    required this.threadSidebarHidden,
     this.enableDocumentFilter = false,
     required this.documentSelections,
     this.databaseSelections,
@@ -249,6 +251,9 @@ class RoomScreen extends StatefulWidget {
 
   /// The order of the files panel's lists, shared with the room info screen.
   final FileSortPreference fileSort;
+
+  /// Whether the wide layout hides the thread sidebar, kept across restarts.
+  final StoredFlag threadSidebarHidden;
   final bool enableDocumentFilter;
   final DocumentSelections documentSelections;
 
@@ -1865,6 +1870,7 @@ class _RoomScreenState extends State<RoomScreen> {
     final roomStatus = _state.room.watch(context);
     final room = roomStatus is RoomLoaded ? roomStatus.room : null;
     final roomName = room?.name ?? widget.roomId;
+    final sidebarHidden = widget.threadSidebarHidden.isOn.watch(context);
 
     return Focus(
       autofocus: true,
@@ -1907,8 +1913,10 @@ class _RoomScreenState extends State<RoomScreen> {
                   children: [
                     SizedBox(width: RoomRail.width, child: _buildRail()),
                     const VerticalDivider(width: 1),
-                    SizedBox(width: _sidebarWidth, child: sidebar),
-                    const VerticalDivider(width: 1),
+                    if (!sidebarHidden) ...[
+                      SizedBox(width: _sidebarWidth, child: sidebar),
+                      const VerticalDivider(width: 1),
+                    ],
                     Expanded(child: content),
                   ],
                 ),
@@ -2526,6 +2534,7 @@ class _RoomScreenState extends State<RoomScreen> {
   ) {
     final theme = Theme.of(context);
     final roomName = room?.name ?? widget.roomId;
+    final sidebarHidden = widget.threadSidebarHidden.isOn.watch(context);
 
     // Measures the pane, not the row inside its padding, so the header goes
     // compact at the same width as the composer. The sidebars can leave the
@@ -2537,6 +2546,15 @@ class _RoomScreenState extends State<RoomScreen> {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
+            IconButton(
+              icon: Icon(sidebarHidden ? Icons.menu : Icons.menu_open),
+              tooltip: sidebarHidden ? 'Show threads' : 'Hide threads',
+              // A failed save is logged by the flag, and the choice still
+              // holds for the session.
+              onPressed: () =>
+                  unawaited(widget.threadSidebarHidden.set(!sidebarHidden)),
+              visualDensity: VisualDensity.compact,
+            ),
             // Expanded (not Flexible + Spacer): the title eats the leading
             // space and pins the trailing buttons to the right edge. A
             // Flexible beside a Spacer would split the free space and leave

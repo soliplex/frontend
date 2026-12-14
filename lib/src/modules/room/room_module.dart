@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/app_module.dart';
+import '../../core/stored_flag.dart';
 import '../auth/require_connected_server.dart';
 import '../auth/server_manager.dart';
 import '../../stores/lobby_read_markers.dart'
@@ -31,6 +32,7 @@ class RoomAppModule extends AppModule {
     required this.databaseSelections,
     required this.appName,
     required this.fileSort,
+    required this.threadSidebarHidden,
     this.logo,
     this.enableDocumentFilter = false,
   })  : _messageExpansions = MessageExpansions(),
@@ -77,6 +79,10 @@ class RoomAppModule extends AppModule {
   /// The order of every file list. Loading it is the caller's to do; until
   /// it loads, the lists show its default.
   final FileSortPreference fileSort;
+
+  /// Whether the room screen's wide layout hides the thread sidebar. Loading
+  /// it is the caller's to do; until it loads, the sidebar shows.
+  final StoredFlag threadSidebarHidden;
   final Widget? logo;
   final bool enableDocumentFilter;
 
@@ -144,6 +150,7 @@ class RoomAppModule extends AppModule {
             uploadRegistry: _uploadRegistry,
             downloadRegistry: _downloadRegistry,
             fileSort: fileSort,
+            threadSidebarHidden: threadSidebarHidden,
             enableDocumentFilter: enableDocumentFilter,
             documentSelections: documentSelections,
             databaseSelections: databaseSelections,
