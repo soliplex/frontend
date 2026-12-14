@@ -2192,13 +2192,14 @@ class _RoomScreenState extends State<RoomScreen> {
             builder: (context, constraints) {
               final total = constraints.maxWidth;
               final target = _pdfTarget;
-              final fits = showHeader && total >= 2 * PdfViewerPane.minWidth;
+              final fits = showHeader &&
+                  total >= 2 * PdfViewerPane.minWidth + _PdfPaneDivider.width;
               final beside = target != null && fits && !_pdfPresented;
               if (target != null && !fits) _presentPdfAfterFrame();
               final paneWidth = beside
                   ? (total * _pdfPaneFraction).clamp(
                       PdfViewerPane.minWidth,
-                      total - PdfViewerPane.minWidth,
+                      total - _PdfPaneDivider.width - PdfViewerPane.minWidth,
                     )
                   : 0.0;
               return Row(
@@ -3678,6 +3679,9 @@ class _PdfPaneDivider extends StatelessWidget {
   /// toward the viewer.
   final void Function(double dx) onDrag;
 
+  /// How much of the row the divider takes between the chat and the pane.
+  static const width = SoliplexSpacing.s2;
+
   /// How far one arrow key press moves the split.
   static const _step = SoliplexSpacing.s6;
 
@@ -3706,8 +3710,8 @@ class _PdfPaneDivider extends StatelessWidget {
               behavior: HitTestBehavior.opaque,
               onHorizontalDragUpdate: (details) => onDrag(details.delta.dx),
               child: const SizedBox(
-                width: SoliplexSpacing.s2,
-                child: VerticalDivider(width: SoliplexSpacing.s2),
+                width: width,
+                child: VerticalDivider(width: width),
               ),
             ),
           ),
