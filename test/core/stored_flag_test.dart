@@ -70,6 +70,9 @@ void main() {
       errors().map((r) => r.message),
       ['Failed to read the test flag; defaulting to off'],
     );
+    expect(errors().map((r) => r.attributes), [
+      {'key': 'test_flag'},
+    ]);
   });
 
   test('a refused write still applies the value and reports it unsaved',
@@ -82,6 +85,9 @@ void main() {
     expect(saved, isFalse);
     expect(flag.isOn.value, isTrue);
     expect(errors().map((r) => r.message), ['Failed to save the test flag']);
+    expect(errors().map((r) => r.attributes), [
+      {'key': 'test_flag', 'value': true},
+    ]);
   });
 
   test('a write failure still applies the value and reports it unsaved',
@@ -94,5 +100,8 @@ void main() {
     expect(saved, isFalse);
     expect(flag.isOn.value, isTrue);
     expect(errors().map((r) => r.message), ['Failed to save the test flag']);
+    expect(errors().map((r) => r.attributes), [
+      {'key': 'test_flag', 'value': true},
+    ]);
   });
 }

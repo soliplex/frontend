@@ -127,6 +127,19 @@ void main() {
     expect(room.fileSort.sort.value, FileSort.smallestFirst);
   });
 
+  test('the room module starts with the stored thread sidebar choice',
+      () async {
+    SharedPreferences.setMockInitialValues({
+      'soliplex_has_launched': true,
+      'soliplex_thread_sidebar_hidden': true,
+    });
+
+    final kit = await buildStandardKit(identity: AppIdentity.soliplex);
+
+    final room = kit.modules.whereType<RoomAppModule>().single;
+    expect(room.threadSidebarHidden.isOn.value, isTrue);
+  });
+
   test('signedOutLandingPath never displaces the auth callback', () async {
     // Winning here would boot past a captured OIDC callback and break sign-in.
     final kit = await buildStandardKit(

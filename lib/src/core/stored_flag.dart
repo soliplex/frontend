@@ -4,9 +4,12 @@ import 'package:soliplex_agent/soliplex_agent.dart';
 /// A device-wide on/off setting kept in shared_preferences.
 ///
 /// Off is the default, and what a failed read leaves. Storage is best-effort:
-/// a failure is logged to the owner's logger, naming the setting by its label,
-/// and never thrown, so a missing setting cannot stop the app starting. Only
-/// for values that are not sensitive.
+/// a failure is logged to the owner's logger, naming the setting by its label
+/// and key, and never thrown, so a missing setting cannot stop the app
+/// starting. Only for values that are not sensitive.
+///
+/// Call [load] once, before any [set]: a read replaces whatever [set] applied,
+/// and its failure log assumes the value is still the default.
 class StoredFlag {
   StoredFlag({
     required String key,
@@ -36,6 +39,7 @@ class StoredFlag {
         'Failed to read $_label; defaulting to off',
         error: e,
         stackTrace: st,
+        attributes: {'key': _key},
       );
     }
   }
@@ -47,11 +51,21 @@ class StoredFlag {
       final prefs = await _prefsFactory();
       // Android reports a failed commit by returning false, not by throwing.
       final saved = await prefs.setBool(_key, value);
-      if (!saved) _logger.error('Failed to save $_label');
+      if (!saved) {
+        _logger.error(
+          'Failed to save $_label',
+          attributes: {'key': _key, 'value': value},
+        );
+      }
       return saved;
     } catch (e, st) {
       // A shared_preferences failure carries no user or backend value.
-      _logger.error('Failed to save $_label', error: e, stackTrace: st);
+      _logger.error(
+        'Failed to save $_label',
+        error: e,
+        stackTrace: st,
+        attributes: {'key': _key, 'value': value},
+      );
       return false;
     }
   }

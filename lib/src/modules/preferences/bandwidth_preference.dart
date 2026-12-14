@@ -18,9 +18,8 @@ final Logger _logger =
 /// so each reply arrives once complete. Off — the default, and what a failed
 /// read leaves — asks for nothing, so the server's own default applies.
 ///
-/// Storage is best-effort: a failure is logged and never thrown, because a
+/// Kept in a [StoredFlag], whose failures are logged and never thrown: a
 /// missing preference must not stop the app starting or a run being sent.
-/// The value is not sensitive, so it lives in shared_preferences.
 class BandwidthPreference {
   BandwidthPreference({Future<SharedPreferences> Function()? prefsFactory})
       : _lowBandwidth = StoredFlag(

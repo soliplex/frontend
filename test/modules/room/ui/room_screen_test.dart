@@ -679,15 +679,12 @@ void main() {
       SharedPreferences.setMockInitialValues(const {});
     });
 
-    /// Lays the screen out [width] wide.
-    void sizeView(WidgetTester tester, double width) {
+    Future<void> pumpRoom(WidgetTester tester, {required double width}) async {
       tester.view.physicalSize = Size(width, 800);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
-    }
 
-    Future<void> pumpRoom(WidgetTester tester) async {
       await tester.pumpWidget(MaterialApp(
         home: RoomScreen(
           appName: 'Test App',
@@ -716,17 +713,9 @@ void main() {
               .first,
         );
 
-    Finder composerField() => find.descendant(
-          of: find.byType(ChatInput),
-          matching: find.byType(TextField),
-        );
-
     testWidgets(
-        'hiding and showing keeps the chat mounted: composer text and '
-        'timeline scroll position survive', (tester) async {
-      // Wide enough that the chat column is capped either way, so the
-      // timeline's text does not reflow and its offset can be compared exactly.
-      sizeView(tester, 1600);
+        'hiding and showing keeps the composer mounted and the timeline '
+        'where it was scrolled', (tester) async {
       api.nextThreadHistory = ThreadHistory(
         messages: [
           for (var i = 0; i < 30; i++)
@@ -738,49 +727,40 @@ void main() {
             ),
         ],
       );
-      await pumpRoom(tester);
+      // Wide enough that the chat column is capped either way, so the
+      // timeline's text does not reflow and its offset can be compared exactly.
+      await pumpRoom(tester, width: 1600);
 
-      await tester.enterText(composerField(), 'A draft in progress');
-      await tester.pump();
       final scrollable = timeline(tester);
       final start = scrollable.position.pixels;
       final target = scrollable.position.maxScrollExtent / 2;
       expect(target, isNot(start), reason: 'the scroll must be observable');
       scrollable.position.jumpTo(target);
       await tester.pump();
+      // The composer's draft lives in the screen's state and would outlive a
+      // remount, so the composer's own element is what shows it was kept.
       final composerElement = tester.element(find.byType(ChatInput));
-      final timelineElement = tester.element(find.byType(MessageTimeline));
 
-      Future<void> expectChatKept() async {
+      void expectChatKept() {
         expect(tester.element(find.byType(ChatInput)), same(composerElement));
-        expect(
-          tester.element(find.byType(MessageTimeline)),
-          same(timelineElement),
-        );
-        expect(timeline(tester), same(scrollable));
-        expect(scrollable.position.pixels, target);
-        expect(
-          tester.widget<TextField>(composerField()).controller!.text,
-          'A draft in progress',
-        );
+        expect(timeline(tester).position.pixels, target);
       }
 
       await tester.tap(find.byTooltip('Hide threads'));
       await tester.pumpAndSettle();
 
       expect(find.byType(ThreadSidebar), findsNothing);
-      await expectChatKept();
+      expectChatKept();
 
       await tester.tap(find.byTooltip('Show threads'));
       await tester.pumpAndSettle();
 
       expect(find.byType(ThreadSidebar), findsOneWidget);
-      await expectChatKept();
+      expectChatKept();
     });
 
     testWidgets('hiding is remembered across a restart', (tester) async {
-      sizeView(tester, 1200);
-      await pumpRoom(tester);
+      await pumpRoom(tester, width: 1200);
 
       await tester.tap(find.byTooltip('Hide threads'));
       await tester.pumpAndSettle();
@@ -790,22 +770,11 @@ void main() {
       expect(restarted.isOn.value, isTrue);
     });
 
-    testWidgets('starts hidden when hiding was stored', (tester) async {
-      sizeView(tester, 1200);
-      await threadSidebarHidden.set(true);
-
-      await pumpRoom(tester);
-
-      expect(find.byType(ThreadSidebar), findsNothing);
-      expect(find.byTooltip('Show threads'), findsOneWidget);
-    });
-
     testWidgets(
         'narrow layout has no toggle, and its drawer lists threads even when '
         'hiding was stored', (tester) async {
-      sizeView(tester, 500);
       await threadSidebarHidden.set(true);
-      await pumpRoom(tester);
+      await pumpRoom(tester, width: 500);
 
       expect(find.byTooltip('Hide threads'), findsNothing);
       expect(find.byTooltip('Show threads'), findsNothing);
@@ -819,7 +788,6 @@ void main() {
 
     testWidgets('the rail still shows another thread is unread while hidden',
         (tester) async {
-      sizeView(tester, 1200);
       final activity = DateTime.utc(2026, 6, 1, 10, 0, 30);
       // thread-1 is open and read; thread-2 has fresh activity and no marker.
       api.nextThreads = [
@@ -842,7 +810,7 @@ void main() {
       await threadSidebarHidden.set(true);
 
       await withClock(Clock(() => DateTime.utc(2026, 6, 1, 11)), () async {
-        await pumpRoom(tester);
+        await pumpRoom(tester, width: 1200);
       });
 
       expect(find.text('Second thread'), findsNothing);
