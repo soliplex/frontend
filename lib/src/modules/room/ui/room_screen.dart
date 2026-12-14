@@ -442,8 +442,23 @@ class _RoomScreenState extends State<RoomScreen> {
   /// the one showing again takes the viewer back to its page and passage.
   var _pdfOpens = 0;
 
+  /// The viewer's share of the content area's width, beside the chat, until
+  /// the reader drags the divider or expands the viewer.
+  static const _pdfDefaultFraction = 0.45;
+
   /// The viewer's share of the content area's width, beside the chat.
-  var _pdfPaneFraction = 0.45;
+  var _pdfPaneFraction = _pdfDefaultFraction;
+
+  /// Whether the reader expanded the viewer: the thread sidebar is hidden,
+  /// without touching the stored choice. Expanding sets the split to
+  /// [_expandedFraction]; moving the divider afterwards adjusts it and keeps
+  /// the viewer expanded. Reset, the thread sidebar toggle, and the viewer
+  /// closing end it, at the default split.
+  var _pdfExpanded = false;
+
+  /// The least share of the content area expanding gives the viewer, where
+  /// the chat's minimum width allows.
+  static const _pdfExpandedFraction = 0.75;
 
   /// Whether the viewer is presented over the conversation rather than
   /// beside it.
@@ -1172,7 +1187,7 @@ class _RoomScreenState extends State<RoomScreen> {
       final pdf = _pdfTarget;
       if (roomChanged ||
           (pdf != null && pdf.isThreadScoped && oldWidget.threadId != null)) {
-        _pdfTarget = null;
+        _clearPdf();
       }
     }
     if (roomChanged) {
@@ -1871,7 +1886,8 @@ class _RoomScreenState extends State<RoomScreen> {
     final roomStatus = _state.room.watch(context);
     final room = roomStatus is RoomLoaded ? roomStatus.room : null;
     final roomName = room?.name ?? widget.roomId;
-    final sidebarHidden = widget.threadSidebarHidden.isOn.watch(context);
+    final sidebarHidden =
+        widget.threadSidebarHidden.isOn.watch(context) || _pdfExpanded;
 
     return Focus(
       autofocus: true,
@@ -2082,8 +2098,9 @@ class _RoomScreenState extends State<RoomScreen> {
   /// inside the column; callers that suppress it show the room title elsewhere
   /// and place [headerActions] beside it. [headerActions] is built either way,
   /// so callers that keep the in-page header can ignore it — the header builds
-  /// its own copy. [sidebarHidden] is the state the header's thread sidebar
-  /// toggle shows, and the one a tap flips.
+  /// its own copy. [sidebarHidden] is whether the thread sidebar is hidden, by
+  /// the stored choice or by an expanded viewer: the state the header's toggle
+  /// shows. A tap stores its opposite and ends an expanded viewer.
   ({Widget content, List<Widget> headerActions}) _buildContent(
     Room? room, {
     required bool showHeader,
@@ -2129,6 +2146,7 @@ class _RoomScreenState extends State<RoomScreen> {
     return (
       content: _withPdfViewer(
         showHeader: showHeader,
+        sidebarHidden: sidebarHidden,
         chat: Column(
           children: [
             StatusMessageBanner(
@@ -2182,7 +2200,13 @@ class _RoomScreenState extends State<RoomScreen> {
   /// [chat] is always the first child of the same row, so opening and closing
   /// the viewer never re-inflates the conversation: the composer keeps its
   /// text input connection and the timeline its scroll position.
-  Widget _withPdfViewer({required bool showHeader, required Widget chat}) =>
+  /// [sidebarHidden] is whether the thread sidebar is hidden, which decides
+  /// whether expanding would widen the viewer.
+  Widget _withPdfViewer({
+    required bool showHeader,
+    required bool sidebarHidden,
+    required Widget chat,
+  }) =>
       RoomPdfScope(
         open: _openPdf,
         openQuote: _openQuote,
@@ -2196,12 +2220,18 @@ class _RoomScreenState extends State<RoomScreen> {
                   total >= 2 * PdfViewerPane.minWidth + _PdfPaneDivider.width;
               final beside = target != null && fits && !_pdfPresented;
               if (target != null && !fits) _presentPdfAfterFrame();
-              final paneWidth = beside
-                  ? (total * _pdfPaneFraction).clamp(
-                      PdfViewerPane.minWidth,
-                      total - _PdfPaneDivider.width - PdfViewerPane.minWidth,
-                    )
-                  : 0.0;
+              double paneAt(double fraction) => (total * fraction).clamp(
+                    PdfViewerPane.minWidth,
+                    total - _PdfPaneDivider.width - PdfViewerPane.minWidth,
+                  );
+              final paneWidth = beside ? paneAt(_pdfPaneFraction) : 0.0;
+              // Expanded, the control offers Reset. Otherwise expanding
+              // hides the sidebar, which widens the pane by itself; with it
+              // already hidden, only a wider split does, and where neither
+              // would change anything the control offers Reset.
+              final canExpand = beside &&
+                  !_pdfExpanded &&
+                  (!sidebarHidden || paneAt(_expandedFraction) > paneWidth);
               return Row(
                 children: [
                   Expanded(child: chat),
@@ -2221,6 +2251,12 @@ class _RoomScreenState extends State<RoomScreen> {
                           target,
                           page: _pdfPage,
                           onClose: _closePdf,
+                          expand: canExpand
+                              ? PdfExpand(reset: false, onPressed: _expandPdf)
+                              : PdfExpand(
+                                  reset: true,
+                                  onPressed: _resetPdfLayout,
+                                ),
                         ),
                       ),
                     ),
@@ -2296,7 +2332,37 @@ class _RoomScreenState extends State<RoomScreen> {
 
   void _closePdf() {
     if (_pdfTarget == null) return;
-    setState(() => _pdfTarget = null);
+    setState(_clearPdf);
+  }
+
+  /// Forgets the open PDF, and with it an expanded layout. Callers rebuild.
+  void _clearPdf() {
+    _pdfTarget = null;
+    _leaveExpanded();
+  }
+
+  /// The split expanding sets: three quarters, or the reader's split if
+  /// wider.
+  double get _expandedFraction =>
+      math.max(_pdfExpandedFraction, _pdfPaneFraction);
+
+  void _expandPdf() => setState(() {
+        _pdfPaneFraction = _expandedFraction;
+        _pdfExpanded = true;
+      });
+
+  void _resetPdfLayout() => setState(_resetSplit);
+
+  /// Leaves expanded mode, if on, for the default split; a split the reader
+  /// dragged without expanding is kept. Callers rebuild.
+  void _leaveExpanded() {
+    if (_pdfExpanded) _resetSplit();
+  }
+
+  /// The default split, out of expanded mode. Callers rebuild.
+  void _resetSplit() {
+    _pdfPaneFraction = _pdfDefaultFraction;
+    _pdfExpanded = false;
   }
 
   /// Reopens the file [quote] came from, at its page. A quote taken this
@@ -2364,6 +2430,7 @@ class _RoomScreenState extends State<RoomScreen> {
     required int page,
     required VoidCallback onClose,
     VoidCallback? onQuoteAdded,
+    PdfExpand? expand,
   }) {
     final api = widget.serverEntry.connection.api;
     if (target is CitationPdfTarget) {
@@ -2390,6 +2457,7 @@ class _RoomScreenState extends State<RoomScreen> {
           onPageCount: onPageCount,
           onClose: onClose,
           onQuoteAdded: onQuoteAdded,
+          expand: expand,
         ),
       );
     }
@@ -2399,6 +2467,7 @@ class _RoomScreenState extends State<RoomScreen> {
       page: page,
       onClose: onClose,
       onQuoteAdded: onQuoteAdded,
+      expand: expand,
     );
   }
 
@@ -2412,6 +2481,7 @@ class _RoomScreenState extends State<RoomScreen> {
     Widget? banner,
     Set<int>? citedPages,
     void Function(int pageCount)? onPageCount,
+    PdfExpand? expand,
   }) =>
       PdfViewerPane(
         source: source,
@@ -2438,6 +2508,7 @@ class _RoomScreenState extends State<RoomScreen> {
           onQuoteAdded?.call();
         },
         download: _pdfDownloadFor(target),
+        expand: expand,
       );
 
   /// [target]'s download, the one its row in the files panel shows when a
@@ -2565,9 +2636,13 @@ class _RoomScreenState extends State<RoomScreen> {
               icon: Icon(sidebarHidden ? Icons.menu : Icons.menu_open),
               tooltip: sidebarHidden ? 'Show threads' : 'Hide threads',
               // A failed save is logged by the flag, and the choice still
-              // holds for the session.
-              onPressed: () =>
-                  unawaited(widget.threadSidebarHidden.set(!sidebarHidden)),
+              // holds for the session. Choosing here also ends an expanded
+              // viewer at the default split: the stored choice takes over
+              // from the sidebar expanding hid.
+              onPressed: () {
+                unawaited(widget.threadSidebarHidden.set(!sidebarHidden));
+                setState(_leaveExpanded);
+              },
               visualDensity: VisualDensity.compact,
             ),
             // Expanded (not Flexible + Spacer): the title takes all the free

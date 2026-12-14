@@ -4,8 +4,10 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:soliplex_agent/soliplex_agent.dart';
 import 'package:soliplex_design/soliplex_design.dart';
+import 'package:soliplex_frontend/src/core/stored_flag.dart';
 import 'package:soliplex_frontend/src/modules/auth/server_entry.dart';
 import 'package:soliplex_frontend/src/modules/room/agent_runtime_manager.dart';
 import 'package:soliplex_frontend/src/modules/room/file_downloads_registry.dart';
@@ -17,6 +19,8 @@ import 'package:soliplex_frontend/src/modules/room/pdf/quoted_context.dart';
 import 'package:soliplex_frontend/src/modules/room/ui/chat_input.dart';
 import 'package:soliplex_frontend/src/modules/room/ui/chunk_visualization_page.dart';
 import 'package:soliplex_frontend/src/modules/room/ui/file_row_download_action.dart';
+import 'package:soliplex_frontend/src/modules/room/ui/message_timeline.dart';
+import 'package:soliplex_frontend/src/modules/room/ui/room_rail.dart';
 import 'package:soliplex_frontend/src/modules/room/ui/room_screen.dart';
 import 'package:soliplex_frontend/src/modules/room/ui/start_download.dart';
 import 'package:soliplex_frontend/src/modules/room/ui/thread_sidebar.dart';
@@ -184,6 +188,7 @@ void main() {
   late FileDownloadsRegistry downloadRegistry;
   late PendingQuotesRegistry quotes;
   late FakePdfDocumentViews views;
+  late StoredFlag threadSidebarHidden;
   late List<String> saved;
 
   /// Whether a save throws, as a platform save dialog can.
@@ -231,6 +236,8 @@ void main() {
     );
     quotes = PendingQuotesRegistry(servers: servers);
     views = FakePdfDocumentViews(readyOnBuild: true);
+    SharedPreferences.setMockInitialValues(const {});
+    threadSidebarHidden = testStoredFlag();
   });
 
   tearDown(() async {
@@ -251,20 +258,21 @@ void main() {
   }
 
   RoomScreen screen({
+    String roomId = 'room-1',
     String? threadId = 'thread-1',
     bool enableDocumentFilter = false,
   }) =>
       RoomScreen(
         appName: 'Test App',
         serverEntry: entry,
-        roomId: 'room-1',
+        roomId: roomId,
         threadId: threadId,
         runtimeManager: runtimeManager,
         registry: registry,
         uploadRegistry: uploadRegistry,
         downloadRegistry: downloadRegistry,
         fileSort: FileSortPreference(),
-        threadSidebarHidden: testStoredFlag(),
+        threadSidebarHidden: threadSidebarHidden,
         documentSelections: DocumentSelections(),
         pendingQuotes: quotes,
         pdfDocumentViewFactory: views.call,
@@ -273,6 +281,7 @@ void main() {
 
   Future<void> pump(
     WidgetTester tester, {
+    String roomId = 'room-1',
     String? threadId = 'thread-1',
     bool enableDocumentFilter = false,
   }) async {
@@ -280,6 +289,7 @@ void main() {
       MaterialApp(
         theme: soliplexLightTheme(),
         home: screen(
+          roomId: roomId,
           threadId: threadId,
           enableDocumentFilter: enableDocumentFilter,
         ),
@@ -298,6 +308,13 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  /// The divider between the chat and the viewer.
+  final pdfDivider = find.byWidgetPredicate(
+    (widget) =>
+        widget is Semantics &&
+        widget.properties.label == 'Resize the PDF viewer',
+  );
 
   group('beside the conversation', () {
     testWidgets(
@@ -394,10 +411,7 @@ void main() {
       await openFromChip(tester);
       final before = tester.getSize(find.byType(PdfViewerPane)).width;
 
-      await tester.drag(
-        find.byType(VerticalDivider).last,
-        const Offset(-120, 0),
-      );
+      await tester.drag(pdfDivider, const Offset(-120, 0));
       await tester.pump();
       // Less than the full 120: the drag spends its first pixels clearing
       // the gesture's slop.
@@ -415,14 +429,11 @@ void main() {
       await pump(tester);
       await openFromChip(tester);
 
-      await tester.drag(
-        find.byType(VerticalDivider).last,
-        const Offset(-2000, 0),
-      );
+      await tester.drag(pdfDivider, const Offset(-2000, 0));
       await tester.pump();
 
       final chatLeft = tester.getTopRight(find.byType(ThreadSidebar)).dx + 1;
-      final chatRight = tester.getTopLeft(find.byType(VerticalDivider).last).dx;
+      final chatRight = tester.getTopLeft(pdfDivider).dx;
       expect(chatRight - chatLeft, PdfViewerPane.minWidth);
     });
 
@@ -436,6 +447,335 @@ void main() {
       await openFromChip(tester);
 
       expect(find.byType(Dialog), findsOneWidget);
+    });
+  });
+
+  group('expand to fit', () {
+    // The rail and its divider.
+    const railWidth = RoomRail.width + 1;
+
+    double paneWidth(WidgetTester tester) =>
+        tester.getSize(find.byType(PdfViewerPane)).width;
+
+    Future<void> tapTooltip(WidgetTester tester, String tooltip) async {
+      await tester.tap(find.byTooltip(tooltip));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> dragDivider(WidgetTester tester, double dx) async {
+      await tester.drag(pdfDivider, Offset(dx, 0));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> openBeside(WidgetTester tester, {double width = 1600}) async {
+      setWindow(tester, Size(width, 900));
+      roomQuotes().add('thread-1', _waiting);
+      await pump(tester);
+      await openFromChip(tester);
+    }
+
+    testWidgets(
+        'expanding and resetting keep the composer, its draft and the '
+        "timeline's scroll position", (tester) async {
+      api.nextThreadHistory = ThreadHistory(
+        messages: [
+          for (var i = 0; i < 30; i++)
+            TextMessage(
+              id: 'm-$i',
+              user: i.isEven ? ChatUser.user : ChatUser.assistant,
+              createdAt: DateTime(2026, 3, 1, 0, i),
+              text: 'Message $i. ${'Some words to fill the line. ' * 8}',
+            ),
+        ],
+      );
+      await openBeside(tester);
+      ScrollableState timeline() => tester.state<ScrollableState>(
+            find
+                .descendant(
+                  of: find.byType(MessageTimeline),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          );
+      final timelineElement = timeline().context;
+      final target = timeline().position.maxScrollExtent / 2;
+      expect(target, isNot(timeline().position.pixels),
+          reason: 'the scroll must be observable');
+      timeline().position.jumpTo(target);
+      await tester.pump();
+      final composer = find.descendant(
+        of: find.byType(ChatInput),
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(composer, 'A draft in progress');
+      await tester.pump();
+      final composerElement = tester.element(find.byType(ChatInput));
+
+      await tapTooltip(tester, 'Expand viewer');
+
+      expect(find.byType(ThreadSidebar), findsNothing);
+      expect(tester.element(find.byType(ChatInput)), same(composerElement));
+      expect(timeline().context, same(timelineElement));
+
+      await tapTooltip(tester, 'Reset layout');
+
+      expect(find.byType(ThreadSidebar), findsOneWidget);
+      expect(tester.element(find.byType(ChatInput)), same(composerElement));
+      expect(timeline().context, same(timelineElement));
+      // Back at the width it was scrolled at, the timeline lays out as it
+      // did, so its offset compares exactly.
+      expect(timeline().position.pixels, target);
+      expect(
+        tester.widget<TextField>(composer).controller!.text,
+        'A draft in progress',
+      );
+    });
+
+    testWidgets(
+        'expanding hides the threads and gives the viewer three quarters; '
+        'resetting puts both back', (tester) async {
+      await openBeside(tester);
+      final before = paneWidth(tester);
+
+      await tapTooltip(tester, 'Expand viewer');
+
+      expect(find.byType(ThreadSidebar), findsNothing);
+      expect(paneWidth(tester), closeTo((1600 - railWidth) * 0.75, 0.01));
+
+      await tapTooltip(tester, 'Reset layout');
+
+      expect(find.byType(ThreadSidebar), findsOneWidget);
+      expect(paneWidth(tester), before);
+    });
+
+    testWidgets("expanding leaves the stored threads choice as it was",
+        (tester) async {
+      await openBeside(tester);
+
+      await tapTooltip(tester, 'Expand viewer');
+
+      expect(threadSidebarHidden.isOn.value, isFalse);
+    });
+
+    testWidgets('resetting after a drag goes back to the default split',
+        (tester) async {
+      await openBeside(tester);
+      final initial = paneWidth(tester);
+      await dragDivider(tester, -120);
+
+      await tapTooltip(tester, 'Expand viewer');
+      await tapTooltip(tester, 'Reset layout');
+
+      expect(paneWidth(tester), initial);
+    });
+
+    testWidgets('expanding from a split wider than three quarters keeps it',
+        (tester) async {
+      // Wide enough that the chat's minimum stays clear of the 80% split.
+      await openBeside(tester, width: 2560);
+      await dragDivider(tester, -3000);
+
+      await tapTooltip(tester, 'Expand viewer');
+
+      // The drag's widest split, 80%, of the content area without threads.
+      expect(paneWidth(tester), closeTo((2560 - railWidth) * 0.8, 0.01));
+    });
+
+    testWidgets(
+        'with the threads hidden, where the chat minimum already holds the '
+        'viewer at its widest, Reset layout goes back to the default split',
+        (tester) async {
+      await threadSidebarHidden.set(true);
+      await openBeside(tester);
+      // About 70%, under three quarters: at 1000 px it is the chat's
+      // minimum, not the split, that leaves expanding nothing to widen.
+      await dragDivider(tester, -380);
+      setWindow(tester, const Size(1000, 900));
+      await tester.pumpAndSettle();
+
+      await tapTooltip(tester, 'Reset layout');
+
+      expect(paneWidth(tester), closeTo((1000 - railWidth) * 0.45, 0.01));
+    });
+
+    testWidgets('hiding and showing the threads keeps a dragged split',
+        (tester) async {
+      await openBeside(tester);
+      await dragDivider(tester, -120);
+      final dragged = paneWidth(tester);
+
+      await tapTooltip(tester, 'Hide threads');
+      await tapTooltip(tester, 'Show threads');
+
+      expect(paneWidth(tester), dragged);
+    });
+
+    testWidgets('a drag while expanded moves the split and stays expanded',
+        (tester) async {
+      await openBeside(tester);
+      await tapTooltip(tester, 'Expand viewer');
+      final expanded = paneWidth(tester);
+
+      await dragDivider(tester, 100);
+
+      expect(paneWidth(tester), lessThan(expanded));
+      expect(find.byType(ThreadSidebar), findsNothing);
+      expect(find.byTooltip('Reset layout'), findsOneWidget);
+    });
+
+    testWidgets('resetting keeps the threads hidden when the reader hid them',
+        (tester) async {
+      await threadSidebarHidden.set(true);
+      await openBeside(tester);
+      await tapTooltip(tester, 'Expand viewer');
+
+      await tapTooltip(tester, 'Reset layout');
+
+      expect(find.byType(ThreadSidebar), findsNothing);
+    });
+
+    testWidgets(
+        'Show threads while expanded, after a drag, goes back to the '
+        'default split', (tester) async {
+      await openBeside(tester);
+      final initial = paneWidth(tester);
+      await dragDivider(tester, -120);
+      await tapTooltip(tester, 'Expand viewer');
+
+      await tapTooltip(tester, 'Show threads');
+
+      expect(find.byType(ThreadSidebar), findsOneWidget);
+      expect(paneWidth(tester), initial);
+    });
+
+    testWidgets('closing while expanded resets the layout', (tester) async {
+      await openBeside(tester);
+      final initial = paneWidth(tester);
+      await dragDivider(tester, -120);
+      await tapTooltip(tester, 'Expand viewer');
+
+      await tapTooltip(tester, 'Close');
+
+      expect(find.byType(ThreadSidebar), findsOneWidget);
+      await openFromChip(tester);
+      expect(paneWidth(tester), initial);
+    });
+
+    testWidgets('closing without expanding keeps a dragged split',
+        (tester) async {
+      await openBeside(tester);
+      await dragDivider(tester, -120);
+      final dragged = paneWidth(tester);
+
+      await tapTooltip(tester, 'Close');
+      await openFromChip(tester);
+
+      expect(paneWidth(tester), dragged);
+    });
+
+    testWidgets('leaving the room while expanded resets the layout',
+        (tester) async {
+      await openBeside(tester);
+      await tapTooltip(tester, 'Expand viewer');
+
+      await pump(tester, roomId: 'room-2', threadId: null);
+
+      expect(find.byType(PdfViewerPane), findsNothing);
+      expect(find.byType(ThreadSidebar), findsOneWidget);
+    });
+
+    testWidgets(
+        "leaving the thread with a thread's file open while expanded "
+        'resets the layout', (tester) async {
+      setWindow(tester, const Size(1600, 900));
+      roomQuotes().add(
+        'thread-1',
+        const PdfQuote(
+          text: 'A thread passage.',
+          documentTitle: 'notes.pdf',
+          pageNumber: 1,
+          source: ThreadUploadPdf(
+            roomId: 'room-1',
+            threadId: 'thread-1',
+            filename: 'notes.pdf',
+          ),
+        ),
+      );
+      await pump(tester);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(ChatInput),
+          matching: find.textContaining('A thread passage'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tapTooltip(tester, 'Expand viewer');
+
+      await pump(tester, threadId: 'thread-2');
+
+      expect(find.byType(PdfViewerPane), findsNothing);
+      expect(find.byType(ThreadSidebar), findsOneWidget);
+    });
+
+    testWidgets('opening another PDF while expanded stays expanded',
+        (tester) async {
+      setWindow(tester, const Size(1600, 900));
+      roomQuotes()
+        ..add('thread-1', _waiting)
+        ..add(
+          'thread-1',
+          const PdfQuote(
+            text: 'Another passage.',
+            documentTitle: 'other.pdf',
+            pageNumber: 1,
+            source: RoomUploadPdf(roomId: 'room-1', filename: 'other.pdf'),
+          ),
+        );
+      await pump(tester);
+      await openFromChip(tester);
+      await tapTooltip(tester, 'Expand viewer');
+
+      await tester.tap(
+        find.descendant(
+          of: find.byType(ChatInput),
+          matching: find.textContaining('Another passage'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(api.fetched.last, 'room-1/other.pdf');
+      expect(find.byTooltip('Reset layout'), findsOneWidget);
+    });
+
+    testWidgets(
+        'Show threads while expanded, with the threads hidden before, '
+        'shows them', (tester) async {
+      await threadSidebarHidden.set(true);
+      await openBeside(tester);
+      await tapTooltip(tester, 'Expand viewer');
+
+      await tapTooltip(tester, 'Show threads');
+
+      expect(find.byType(ThreadSidebar), findsOneWidget);
+    });
+
+    testWidgets(
+        'expanded, then too narrow for a pane: the dialog offers no Expand, '
+        'and closing it resets the layout', (tester) async {
+      await openBeside(tester);
+      await tapTooltip(tester, 'Expand viewer');
+
+      setWindow(tester, const Size(780, 800));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(Dialog), findsOneWidget);
+      expect(find.byIcon(Icons.open_in_full), findsNothing);
+      expect(find.byIcon(Icons.close_fullscreen), findsNothing);
+      expect(find.byType(ThreadSidebar), findsNothing);
+
+      await tapTooltip(tester, 'Close');
+
+      expect(find.byType(ThreadSidebar), findsOneWidget);
     });
   });
 

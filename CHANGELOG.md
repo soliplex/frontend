@@ -16,6 +16,17 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   restarts. The rooms rail stays, and its dot still marks the room when
   another of its threads is unread. Hiding and showing keeps what you typed
   and where you had scrolled.
+- **Expand the PDF viewer:** beside the chat, a button in the viewer's header
+  hides the thread list and widens the viewer to three quarters of the
+  space, or keeps a wider split you dragged to; the chat never narrows below
+  360 px. Moving the divider while expanded adjusts the split. The button
+  then reads Reset layout, as it does wherever expanding would change
+  nothing: it goes back to the default split, with the thread list as you
+  left it. Closing the PDF while expanded does the same; while expanded,
+  the threads button also goes back to the default split, and shows the
+  thread list.
+  Expanding leaves the stored thread list choice alone, and keeps what you
+  typed and where you had scrolled.
 
 ### Changed
 
@@ -42,7 +53,9 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   old content behind when the new file is shorter.
 - On the web, a picked file the browser hands over late is no longer lost.
 - The PDF viewer beside the chat no longer leaves the chat 8 px narrower
-  than its 360 px minimum: the divider between them is now counted.
+  than its 360 px minimum: the divider between them is now counted, and a
+  content area too narrow for both and the divider opens the viewer in a
+  dialog.
 
 ## [0.123.0+114] - 2026-12-11
 
