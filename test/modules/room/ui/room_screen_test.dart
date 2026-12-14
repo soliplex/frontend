@@ -39,8 +39,8 @@ import 'package:soliplex_frontend/src/modules/room/ui/upload_entry_row.dart';
 import 'package:soliplex_frontend/src/modules/room/ui/upload_event_banner.dart';
 import 'package:soliplex_frontend/src/shared/type_to_focus.dart';
 import 'package:soliplex_frontend/src/modules/room/file_sort.dart';
-import 'package:soliplex_frontend/src/core/stored_flag.dart';
 import 'package:soliplex_frontend/src/modules/room/file_sort_preference.dart';
+import 'package:soliplex_frontend/src/core/stored_flag.dart';
 import 'package:soliplex_frontend/src/modules/room/ui/room_screen.dart';
 import 'package:soliplex_frontend/src/modules/room/ui/send_error_banner.dart';
 import 'package:soliplex_frontend/src/modules/room/ui/thread_sidebar.dart';
@@ -650,8 +650,9 @@ void main() {
   Future<void> openThread(
     WidgetTester tester, {
     String? threadId = 'thread-1',
+    double width = 1200,
   }) async {
-    tester.view.physicalSize = const Size(1200, 800);
+    tester.view.physicalSize = Size(width, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -679,30 +680,6 @@ void main() {
       SharedPreferences.setMockInitialValues(const {});
     });
 
-    Future<void> pumpRoom(WidgetTester tester, {required double width}) async {
-      tester.view.physicalSize = Size(width, 800);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-
-      await tester.pumpWidget(MaterialApp(
-        home: RoomScreen(
-          appName: 'Test App',
-          serverEntry: entry,
-          roomId: 'room-1',
-          threadId: 'thread-1',
-          runtimeManager: runtimeManager,
-          registry: registry,
-          uploadRegistry: uploadRegistry,
-          downloadRegistry: downloadRegistry,
-          fileSort: fileSort,
-          threadSidebarHidden: threadSidebarHidden,
-          documentSelections: DocumentSelections(),
-        ),
-      ));
-      await tester.pumpAndSettle();
-    }
-
     ScrollableState timeline(WidgetTester tester) =>
         tester.state<ScrollableState>(
           find
@@ -729,7 +706,7 @@ void main() {
       );
       // Wide enough that the chat column is capped either way, so the
       // timeline's text does not reflow and its offset can be compared exactly.
-      await pumpRoom(tester, width: 1600);
+      await openThread(tester, width: 1600);
 
       final scrollable = timeline(tester);
       final start = scrollable.position.pixels;
@@ -760,7 +737,7 @@ void main() {
     });
 
     testWidgets('hiding is remembered across a restart', (tester) async {
-      await pumpRoom(tester, width: 1200);
+      await openThread(tester);
 
       await tester.tap(find.byTooltip('Hide threads'));
       await tester.pumpAndSettle();
@@ -774,7 +751,7 @@ void main() {
         'narrow layout has no toggle, and its drawer lists threads even when '
         'hiding was stored', (tester) async {
       await threadSidebarHidden.set(true);
-      await pumpRoom(tester, width: 500);
+      await openThread(tester, width: 500);
 
       expect(find.byTooltip('Hide threads'), findsNothing);
       expect(find.byTooltip('Show threads'), findsNothing);
@@ -810,7 +787,7 @@ void main() {
       await threadSidebarHidden.set(true);
 
       await withClock(Clock(() => DateTime.utc(2026, 6, 1, 11)), () async {
-        await pumpRoom(tester, width: 1200);
+        await openThread(tester);
       });
 
       expect(find.text('Second thread'), findsNothing);

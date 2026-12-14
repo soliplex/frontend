@@ -2082,7 +2082,8 @@ class _RoomScreenState extends State<RoomScreen> {
   /// inside the column; callers that suppress it show the room title elsewhere
   /// and place [headerActions] beside it. [headerActions] is built either way,
   /// so callers that keep the in-page header can ignore it — the header builds
-  /// its own copy. [sidebarHidden] sets the header's thread sidebar toggle.
+  /// its own copy. [sidebarHidden] is the state the header's thread sidebar
+  /// toggle shows, and the one a tap flips.
   ({Widget content, List<Widget> headerActions}) _buildContent(
     Room? room, {
     required bool showHeader,

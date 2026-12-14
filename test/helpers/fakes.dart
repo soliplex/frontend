@@ -1142,7 +1142,8 @@ Logger testLogger() {
   return LogManager.instance.getLogger('test');
 }
 
-/// A [StoredFlag] for a test, off until set.
+/// A [StoredFlag] for a test, starting off. Every instance shares one key, so
+/// a fresh one that loads reads what another stored.
 StoredFlag testStoredFlag() =>
     StoredFlag(key: 'test_flag', label: 'the test flag', logger: testLogger());
 
