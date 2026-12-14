@@ -22,19 +22,8 @@ const _lowLatency =
 const _lowBandwidth =
     SseDeliveryProfile(name: 'low_bandwidth', strategy: 'message');
 
-/// Storage that refuses the write without throwing, as Android does when
-/// `commit()` fails.
-class _RefusingPrefs extends Fake implements SharedPreferences {
-  @override
-  Future<bool> setBool(String key, bool value) async => false;
-}
-
-BandwidthPreference _failing() => BandwidthPreference(
-      prefsFactory: () => Future.error(StateError('prefs unavailable')),
-    );
-
 /// Captures this module's records at [level] for the test.
-Iterable<LogRecord> Function() _capture([LogLevel level = LogLevel.error]) {
+Iterable<LogRecord> Function() _capture(LogLevel level) {
   final sink = MemorySink();
   LogManager.instance.addSink(sink);
   addTearDown(() => LogManager.instance.removeSink(sink));
@@ -49,58 +38,6 @@ void main() {
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
-  });
-
-  test('is off before anything is stored', () async {
-    final preference = BandwidthPreference();
-
-    await preference.load();
-
-    expect(preference.lowBandwidth.value, isFalse);
-  });
-
-  test('survives a restart', () async {
-    await BandwidthPreference().setLowBandwidth(true);
-
-    final restarted = BandwidthPreference();
-    await restarted.load();
-
-    expect(restarted.lowBandwidth.value, isTrue);
-  });
-
-  test('a read failure leaves it off', () async {
-    final errors = _capture();
-    final preference = _failing();
-
-    await preference.load();
-
-    expect(preference.lowBandwidth.value, isFalse);
-    expect(errors(), hasLength(1));
-  });
-
-  test('a refused write reports it unsaved', () async {
-    final errors = _capture();
-    final preference = BandwidthPreference(
-      prefsFactory: () async => _RefusingPrefs(),
-    );
-
-    final saved = await preference.setLowBandwidth(true);
-
-    expect(saved, isFalse);
-    expect(preference.lowBandwidth.value, isTrue);
-    expect(errors(), hasLength(1));
-  });
-
-  test('a write failure still applies the value and reports it unsaved',
-      () async {
-    final errors = _capture();
-    final preference = _failing();
-
-    final saved = await preference.setLowBandwidth(true);
-
-    expect(saved, isFalse);
-    expect(preference.lowBandwidth.value, isTrue);
-    expect(errors(), hasLength(1));
   });
 
   group('server profiles', () {

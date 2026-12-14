@@ -263,6 +263,7 @@ void main() {
         uploadRegistry: uploadRegistry,
         downloadRegistry: downloadRegistry,
         fileSort: FileSortPreference(),
+        threadSidebarHidden: testStoredFlag(),
         documentSelections: DocumentSelections(),
         pendingQuotes: quotes,
         pdfDocumentViewFactory: views.call,

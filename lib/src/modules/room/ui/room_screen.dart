@@ -39,6 +39,7 @@ import '../../../core/activity_read.dart' show currentUserRoomMarkers;
 import '../../../core/keyed_storage.dart' show storageUser;
 import '../../../core/util/debouncer.dart';
 import '../../../core/routes.dart';
+import '../../../core/stored_flag.dart';
 import '../../../status_message/ui/status_message_banner.dart';
 import '../../auth/return_to_storage.dart';
 import '../../auth/server_entry.dart';
@@ -224,6 +225,7 @@ class RoomScreen extends StatefulWidget {
     required this.uploadRegistry,
     required this.downloadRegistry,
     required this.fileSort,
+    required this.threadSidebarHidden,
     this.enableDocumentFilter = false,
     required this.documentSelections,
     this.databaseSelections,
@@ -249,6 +251,10 @@ class RoomScreen extends StatefulWidget {
 
   /// The order of the files panel's lists, shared with the room info screen.
   final FileSortPreference fileSort;
+
+  /// Whether the wide layout hides the thread sidebar; the header's toggle
+  /// sets it.
+  final StoredFlag threadSidebarHidden;
   final bool enableDocumentFilter;
   final DocumentSelections documentSelections;
 
@@ -1865,16 +1871,22 @@ class _RoomScreenState extends State<RoomScreen> {
     final roomStatus = _state.room.watch(context);
     final room = roomStatus is RoomLoaded ? roomStatus.room : null;
     final roomName = room?.name ?? widget.roomId;
+    final sidebarHidden = widget.threadSidebarHidden.isOn.watch(context);
 
     return Focus(
       autofocus: true,
       child: LayoutBuilder(
         builder: (context, constraints) {
           final isWide = constraints.maxWidth >= SoliplexBreakpoints.tablet;
-          // Wide layouts have no AppBar, so the in-page header carries the room
-          // title and its trailing actions. Narrow layouts show the title in
-          // the AppBar and hoist those actions up beside it (issue #465).
-          final built = _buildContent(room, showHeader: isWide);
+          // Wide layouts have no AppBar, so the in-page header carries the
+          // thread sidebar toggle, the room title and its trailing actions.
+          // Narrow layouts show the title in the AppBar, reach threads through
+          // its drawer, and hoist those actions up beside it (issue #465).
+          final built = _buildContent(
+            room,
+            showHeader: isWide,
+            sidebarHidden: sidebarHidden,
+          );
           final content = built.content;
 
           if (isWide) {
@@ -1907,8 +1919,10 @@ class _RoomScreenState extends State<RoomScreen> {
                   children: [
                     SizedBox(width: RoomRail.width, child: _buildRail()),
                     const VerticalDivider(width: 1),
-                    SizedBox(width: _sidebarWidth, child: sidebar),
-                    const VerticalDivider(width: 1),
+                    if (!sidebarHidden) ...[
+                      SizedBox(width: _sidebarWidth, child: sidebar),
+                      const VerticalDivider(width: 1),
+                    ],
                     Expanded(child: content),
                   ],
                 ),
@@ -2068,10 +2082,12 @@ class _RoomScreenState extends State<RoomScreen> {
   /// inside the column; callers that suppress it show the room title elsewhere
   /// and place [headerActions] beside it. [headerActions] is built either way,
   /// so callers that keep the in-page header can ignore it — the header builds
-  /// its own copy.
+  /// its own copy. [sidebarHidden] is the state the header's thread sidebar
+  /// toggle shows, and the one a tap flips.
   ({Widget content, List<Widget> headerActions}) _buildContent(
     Room? room, {
     required bool showHeader,
+    required bool sidebarHidden,
   }) {
     final threadView = _state.activeThreadView;
     final roomScopeRenders = _roomScopeRenders(room);
@@ -2122,7 +2138,13 @@ class _RoomScreenState extends State<RoomScreen> {
               serverLabel: widget.serverEntry.displayName,
             ),
             if (showHeader)
-              _buildRoomHeader(room, roomStatus, threadStatus, workspaceStatus),
+              _buildRoomHeader(
+                room,
+                roomStatus,
+                threadStatus,
+                workspaceStatus,
+                sidebarHidden: sidebarHidden,
+              ),
             // Below the header slot, so the band lands under the app bar on
             // narrow layouts and under the in-page header on wide ones.
             const ChatClassificationBand(),
@@ -2522,8 +2544,9 @@ class _RoomScreenState extends State<RoomScreen> {
     Room? room,
     UploadsStatus roomStatus,
     UploadsStatus threadStatus,
-    WorkdirFilesStatus workspaceStatus,
-  ) {
+    WorkdirFilesStatus workspaceStatus, {
+    required bool sidebarHidden,
+  }) {
     final theme = Theme.of(context);
     final roomName = room?.name ?? widget.roomId;
 
@@ -2537,7 +2560,16 @@ class _RoomScreenState extends State<RoomScreen> {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            // Expanded (not Flexible + Spacer): the title eats the leading
+            IconButton(
+              icon: Icon(sidebarHidden ? Icons.menu : Icons.menu_open),
+              tooltip: sidebarHidden ? 'Show threads' : 'Hide threads',
+              // A failed save is logged by the flag, and the choice still
+              // holds for the session.
+              onPressed: () =>
+                  unawaited(widget.threadSidebarHidden.set(!sidebarHidden)),
+              visualDensity: VisualDensity.compact,
+            ),
+            // Expanded (not Flexible + Spacer): the title takes all the free
             // space and pins the trailing buttons to the right edge. A
             // Flexible beside a Spacer would split the free space and leave
             // the buttons stranded mid-row.

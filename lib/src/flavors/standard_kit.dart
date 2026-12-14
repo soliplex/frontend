@@ -10,6 +10,7 @@ import '../core/inactivity/inactivity_config.dart';
 import '../core/routes.dart';
 import '../core/status_message_config.dart';
 import '../core/storage_migration.dart';
+import '../core/stored_flag.dart';
 import '../interfaces/auth_state.dart' show Authenticated;
 import '../modules/auth/auth_module.dart';
 import '../modules/auth/consent_notice.dart';
@@ -130,6 +131,12 @@ Future<StandardKit> buildStandardKit({
   await bandwidthPreference.load();
   final fileSort = FileSortPreference();
   await fileSort.load();
+  final threadSidebarHidden = StoredFlag(
+    key: 'soliplex_thread_sidebar_hidden',
+    label: 'the thread sidebar setting',
+    logger: LogManager.instance.getLogger('soliplex.thread_sidebar'),
+  );
+  await threadSidebarHidden.load();
 
   final runtimeManager = AgentRuntimeManager(
     platform: kIsWeb
@@ -198,6 +205,7 @@ Future<StandardKit> buildStandardKit({
         databaseSelections: stores.databaseSelections,
         appName: identity.appName,
         fileSort: fileSort,
+        threadSidebarHidden: threadSidebarHidden,
         logo: brandLogo,
         enableDocumentFilter: enableDocumentFilter,
       ),

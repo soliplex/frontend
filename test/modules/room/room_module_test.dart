@@ -50,6 +50,7 @@ void main() {
       databaseSelections: DatabaseSelections(),
       appName: 'Soliplex',
       fileSort: FileSortPreference(),
+      threadSidebarHidden: testStoredFlag(),
     );
   });
 
@@ -109,6 +110,7 @@ void main() {
       databaseSelections: DatabaseSelections(),
       appName: 'Soliplex',
       fileSort: FileSortPreference(),
+      threadSidebarHidden: testStoredFlag(),
     );
     addTearDown(shared.onDispose);
     serverManager.addServer(
@@ -158,6 +160,7 @@ void main() {
       databaseSelections: DatabaseSelections(),
       appName: 'Soliplex',
       fileSort: FileSortPreference(),
+      threadSidebarHidden: testStoredFlag(),
     );
     serverManager.addServer(
       serverId: 'srv-1',
@@ -210,6 +213,7 @@ void main() {
       databaseSelections: DatabaseSelections(),
       appName: 'Acme',
       fileSort: FileSortPreference(),
+      threadSidebarHidden: testStoredFlag(),
     );
     addTearDown(forkModule.onDispose);
     // requiresAuth: false makes the entry connected on arrival, which is what

@@ -40,6 +40,7 @@ import 'package:soliplex_frontend/src/modules/room/ui/upload_event_banner.dart';
 import 'package:soliplex_frontend/src/shared/type_to_focus.dart';
 import 'package:soliplex_frontend/src/modules/room/file_sort.dart';
 import 'package:soliplex_frontend/src/modules/room/file_sort_preference.dart';
+import 'package:soliplex_frontend/src/core/stored_flag.dart';
 import 'package:soliplex_frontend/src/modules/room/ui/room_screen.dart';
 import 'package:soliplex_frontend/src/modules/room/ui/send_error_banner.dart';
 import 'package:soliplex_frontend/src/modules/room/ui/thread_sidebar.dart';
@@ -179,6 +180,7 @@ GoRouter _roomModuleRouter({
   required UploadTrackerRegistry uploadRegistry,
   required FileDownloadsRegistry downloadRegistry,
   required FileSortPreference fileSort,
+  required StoredFlag threadSidebarHidden,
   String? threadId,
 }) {
   GoRoute route(String path) => GoRoute(
@@ -194,6 +196,7 @@ GoRouter _roomModuleRouter({
             uploadRegistry: uploadRegistry,
             downloadRegistry: downloadRegistry,
             fileSort: fileSort,
+            threadSidebarHidden: threadSidebarHidden,
             documentSelections: DocumentSelections(),
           ),
         ),
@@ -216,6 +219,7 @@ Widget _buildRouted({
   required UploadTrackerRegistry uploadRegistry,
   required FileDownloadsRegistry downloadRegistry,
   required FileSortPreference fileSort,
+  required StoredFlag threadSidebarHidden,
   String roomId = 'room-1',
   String? threadId,
 }) {
@@ -236,6 +240,7 @@ Widget _buildRouted({
           uploadRegistry: uploadRegistry,
           downloadRegistry: downloadRegistry,
           fileSort: fileSort,
+          threadSidebarHidden: threadSidebarHidden,
           documentSelections: DocumentSelections(),
         ),
         routes: [
@@ -251,6 +256,7 @@ Widget _buildRouted({
               uploadRegistry: uploadRegistry,
               downloadRegistry: downloadRegistry,
               fileSort: fileSort,
+              threadSidebarHidden: threadSidebarHidden,
               documentSelections: DocumentSelections(),
             ),
           ),
@@ -534,6 +540,7 @@ void main() {
   /// What each download saved, by file name.
   late Map<String, Uint8List> savedBytes;
   late FileSortPreference fileSort;
+  late StoredFlag threadSidebarHidden;
 
   setUp(() {
     api = FakeSoliplexApi();
@@ -572,6 +579,7 @@ void main() {
       isWeb: false,
     );
     fileSort = FileSortPreference();
+    threadSidebarHidden = testStoredFlag();
   });
 
   tearDown(() async {
@@ -599,6 +607,7 @@ void main() {
         uploadRegistry: uploadRegistry,
         downloadRegistry: downloadRegistry,
         fileSort: fileSort,
+        threadSidebarHidden: threadSidebarHidden,
         documentSelections: DocumentSelections(),
       ),
     ));
@@ -629,6 +638,7 @@ void main() {
         uploadRegistry: uploadRegistry,
         downloadRegistry: downloadRegistry,
         fileSort: fileSort,
+        threadSidebarHidden: threadSidebarHidden,
         documentSelections: DocumentSelections(),
       ),
     ));
@@ -640,8 +650,9 @@ void main() {
   Future<void> openThread(
     WidgetTester tester, {
     String? threadId = 'thread-1',
+    double width = 1200,
   }) async {
-    tester.view.physicalSize = const Size(1200, 800);
+    tester.view.physicalSize = Size(width, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -657,11 +668,138 @@ void main() {
         uploadRegistry: uploadRegistry,
         downloadRegistry: downloadRegistry,
         fileSort: fileSort,
+        threadSidebarHidden: threadSidebarHidden,
         documentSelections: DocumentSelections(),
       ),
     ));
     await tester.pumpAndSettle();
   }
+
+  group('thread sidebar toggle', () {
+    setUp(() {
+      SharedPreferences.setMockInitialValues(const {});
+    });
+
+    ScrollableState timeline(WidgetTester tester) =>
+        tester.state<ScrollableState>(
+          find
+              .descendant(
+                of: find.byType(MessageTimeline),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+
+    testWidgets(
+        'hiding and showing keeps the composer mounted and the timeline '
+        'where it was scrolled', (tester) async {
+      api.nextThreadHistory = ThreadHistory(
+        messages: [
+          for (var i = 0; i < 30; i++)
+            TextMessage(
+              id: 'm-$i',
+              user: i.isEven ? ChatUser.user : ChatUser.assistant,
+              createdAt: DateTime(2026, 3, 1, 0, i),
+              text: 'Message $i. ${'Some words to fill the line. ' * 8}',
+            ),
+        ],
+      );
+      // Wide enough that the chat column is capped either way, so the
+      // timeline's text does not reflow and its offset can be compared exactly.
+      await openThread(tester, width: 1600);
+
+      final scrollable = timeline(tester);
+      final start = scrollable.position.pixels;
+      final target = scrollable.position.maxScrollExtent / 2;
+      expect(target, isNot(start), reason: 'the scroll must be observable');
+      scrollable.position.jumpTo(target);
+      await tester.pump();
+      // The composer's draft lives in the screen's state and would outlive a
+      // remount, so the composer's own element is what shows it was kept.
+      final composerElement = tester.element(find.byType(ChatInput));
+
+      void expectChatKept() {
+        expect(tester.element(find.byType(ChatInput)), same(composerElement));
+        expect(timeline(tester).position.pixels, target);
+      }
+
+      await tester.tap(find.byTooltip('Hide threads'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ThreadSidebar), findsNothing);
+      expectChatKept();
+
+      await tester.tap(find.byTooltip('Show threads'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ThreadSidebar), findsOneWidget);
+      expectChatKept();
+    });
+
+    testWidgets('hiding is remembered across a restart', (tester) async {
+      await openThread(tester);
+
+      await tester.tap(find.byTooltip('Hide threads'));
+      await tester.pumpAndSettle();
+
+      final restarted = testStoredFlag();
+      await restarted.load();
+      expect(restarted.isOn.value, isTrue);
+    });
+
+    testWidgets(
+        'narrow layout has no toggle, and its drawer lists threads even when '
+        'hiding was stored', (tester) async {
+      await threadSidebarHidden.set(true);
+      await openThread(tester, width: 500);
+
+      expect(find.byTooltip('Hide threads'), findsNothing);
+      expect(find.byTooltip('Show threads'), findsNothing);
+
+      await tester.tap(find.byTooltip('Open navigation menu'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ThreadSidebar), findsOneWidget);
+      expect(find.text('Test thread'), findsOneWidget);
+    });
+
+    testWidgets('the rail still shows another thread is unread while hidden',
+        (tester) async {
+      final activity = DateTime.utc(2026, 6, 1, 10, 0, 30);
+      // thread-1 is open and read; thread-2 has fresh activity and no marker.
+      api.nextThreads = [
+        ThreadInfo(
+          id: 'thread-1',
+          roomId: 'room-1',
+          name: 'First thread',
+          createdAt: DateTime(2026, 3, 2),
+          lastActivity: DateTime.utc(2026, 5, 1),
+        ),
+        ThreadInfo(
+          id: 'thread-2',
+          roomId: 'room-1',
+          name: 'Second thread',
+          createdAt: DateTime(2026, 3, 1),
+          lastActivity: activity,
+        ),
+      ];
+      api.roomsStats = {'room-1': RoomStats(lastActivity: activity)};
+      await threadSidebarHidden.set(true);
+
+      await withClock(Clock(() => DateTime.utc(2026, 6, 1, 11)), () async {
+        await openThread(tester);
+      });
+
+      expect(find.text('Second thread'), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byType(RoomRail),
+          matching: find.byType(UnreadDot),
+        ),
+        findsOneWidget,
+      );
+    });
+  });
 
   const banner = 'of the model\'s context';
   const messageBanner = 'This message may not fit in the remaining context.';
@@ -1065,6 +1203,7 @@ void main() {
         uploadRegistry: uploadRegistry,
         downloadRegistry: downloadRegistry,
         fileSort: fileSort,
+        threadSidebarHidden: threadSidebarHidden,
         threadId: 'thread-a',
       );
       addTearDown(router.dispose);
@@ -1171,6 +1310,7 @@ void main() {
         uploadRegistry: uploadRegistry,
         downloadRegistry: downloadRegistry,
         fileSort: fileSort,
+        threadSidebarHidden: threadSidebarHidden,
         threadId: 'thread-a',
       );
       addTearDown(router.dispose);
@@ -1256,6 +1396,7 @@ void main() {
           uploadRegistry: uploadRegistry,
           downloadRegistry: downloadRegistry,
           fileSort: fileSort,
+          threadSidebarHidden: threadSidebarHidden,
           enableDocumentFilter: true,
           documentSelections: DocumentSelections(),
         ),
@@ -1288,6 +1429,7 @@ void main() {
             uploadRegistry: uploadRegistry,
             downloadRegistry: downloadRegistry,
             fileSort: fileSort,
+            threadSidebarHidden: threadSidebarHidden,
             documentSelections: DocumentSelections(),
           ),
         ));
@@ -1319,6 +1461,7 @@ void main() {
         uploadRegistry: uploadRegistry,
         downloadRegistry: downloadRegistry,
         fileSort: fileSort,
+        threadSidebarHidden: threadSidebarHidden,
       );
       addTearDown(router.dispose);
 
@@ -1360,6 +1503,7 @@ void main() {
         uploadRegistry: uploadRegistry,
         downloadRegistry: downloadRegistry,
         fileSort: fileSort,
+        threadSidebarHidden: threadSidebarHidden,
         documentSelections: DocumentSelections(),
       ),
     ));
@@ -1409,6 +1553,7 @@ void main() {
           uploadRegistry: uploadRegistry,
           downloadRegistry: downloadRegistry,
           fileSort: fileSort,
+          threadSidebarHidden: threadSidebarHidden,
           documentSelections: DocumentSelections(),
         ),
       ));
@@ -1474,6 +1619,7 @@ void main() {
           uploadRegistry: uploadRegistry,
           downloadRegistry: downloadRegistry,
           fileSort: fileSort,
+          threadSidebarHidden: threadSidebarHidden,
           documentSelections: DocumentSelections(),
         ),
       ));
@@ -1504,6 +1650,7 @@ void main() {
           uploadRegistry: uploadRegistry,
           downloadRegistry: downloadRegistry,
           fileSort: fileSort,
+          threadSidebarHidden: threadSidebarHidden,
           documentSelections: DocumentSelections(),
         ),
       ));
@@ -1544,6 +1691,7 @@ void main() {
           uploadRegistry: uploadRegistry,
           downloadRegistry: downloadRegistry,
           fileSort: fileSort,
+          threadSidebarHidden: threadSidebarHidden,
           documentSelections: DocumentSelections(),
         ),
       ));
@@ -1585,6 +1733,7 @@ void main() {
           uploadRegistry: uploadRegistry,
           downloadRegistry: downloadRegistry,
           fileSort: fileSort,
+          threadSidebarHidden: threadSidebarHidden,
           documentSelections: DocumentSelections(),
         ),
       ));
@@ -1629,6 +1778,7 @@ void main() {
           uploadRegistry: uploadRegistry,
           downloadRegistry: downloadRegistry,
           fileSort: fileSort,
+          threadSidebarHidden: threadSidebarHidden,
           documentSelections: DocumentSelections(),
         ),
       ));
@@ -1839,6 +1989,7 @@ void main() {
         uploadRegistry: uploadRegistry,
         downloadRegistry: downloadRegistry,
         fileSort: fileSort,
+        threadSidebarHidden: threadSidebarHidden,
         documentSelections: DocumentSelections(),
       ),
     ));
@@ -1877,6 +2028,7 @@ void main() {
         uploadRegistry: uploadRegistry,
         downloadRegistry: downloadRegistry,
         fileSort: fileSort,
+        threadSidebarHidden: threadSidebarHidden,
         documentSelections: DocumentSelections(),
       ),
     ));
@@ -1925,6 +2077,7 @@ void main() {
         uploadRegistry: uploadRegistry,
         downloadRegistry: downloadRegistry,
         fileSort: fileSort,
+        threadSidebarHidden: threadSidebarHidden,
         documentSelections: DocumentSelections(),
       ),
     ));
@@ -1970,6 +2123,7 @@ void main() {
         uploadRegistry: uploadRegistry,
         downloadRegistry: downloadRegistry,
         fileSort: fileSort,
+        threadSidebarHidden: threadSidebarHidden,
         documentSelections: DocumentSelections(),
       ),
     ));
@@ -2011,6 +2165,7 @@ void main() {
         uploadRegistry: uploadRegistry,
         downloadRegistry: downloadRegistry,
         fileSort: fileSort,
+        threadSidebarHidden: threadSidebarHidden,
         documentSelections: DocumentSelections(),
       ),
     ));
@@ -2039,6 +2194,7 @@ void main() {
         uploadRegistry: uploadRegistry,
         downloadRegistry: downloadRegistry,
         fileSort: fileSort,
+        threadSidebarHidden: threadSidebarHidden,
         documentSelections: DocumentSelections(),
       ),
     ));
@@ -2059,6 +2215,7 @@ void main() {
       uploadRegistry: uploadRegistry,
       downloadRegistry: downloadRegistry,
       fileSort: fileSort,
+      threadSidebarHidden: threadSidebarHidden,
     ));
     await tester.pumpAndSettle();
 
@@ -2090,6 +2247,7 @@ void main() {
         uploadRegistry: uploadRegistry,
         downloadRegistry: downloadRegistry,
         fileSort: fileSort,
+        threadSidebarHidden: threadSidebarHidden,
         documentSelections: DocumentSelections(),
       ),
     ));
@@ -2129,6 +2287,7 @@ void main() {
         uploadRegistry: uploadRegistry,
         downloadRegistry: downloadRegistry,
         fileSort: fileSort,
+        threadSidebarHidden: threadSidebarHidden,
         documentSelections: DocumentSelections(),
       ),
     ));
@@ -2172,6 +2331,7 @@ void main() {
         uploadRegistry: uploadRegistry,
         downloadRegistry: downloadRegistry,
         fileSort: fileSort,
+        threadSidebarHidden: threadSidebarHidden,
         documentSelections: DocumentSelections(),
       ),
     ));
@@ -2210,6 +2370,7 @@ void main() {
         uploadRegistry: uploadRegistry,
         downloadRegistry: downloadRegistry,
         fileSort: fileSort,
+        threadSidebarHidden: threadSidebarHidden,
         documentSelections: DocumentSelections(),
       ),
     ));
@@ -2324,6 +2485,7 @@ void main() {
         uploadRegistry: uploadRegistry,
         downloadRegistry: downloadRegistry,
         fileSort: fileSort,
+        threadSidebarHidden: threadSidebarHidden,
         documentSelections: DocumentSelections(),
       ),
     ));
@@ -2398,6 +2560,7 @@ void main() {
         uploadRegistry: uploadRegistry,
         downloadRegistry: downloadRegistry,
         fileSort: fileSort,
+        threadSidebarHidden: threadSidebarHidden,
         documentSelections: DocumentSelections(),
       ),
     ));
@@ -2450,6 +2613,7 @@ void main() {
         uploadRegistry: uploadRegistry,
         downloadRegistry: downloadRegistry,
         fileSort: fileSort,
+        threadSidebarHidden: threadSidebarHidden,
         documentSelections: DocumentSelections(),
       ),
     ));
@@ -2495,6 +2659,7 @@ void main() {
           uploadRegistry: uploadRegistry,
           downloadRegistry: downloadRegistry,
           fileSort: fileSort,
+          threadSidebarHidden: threadSidebarHidden,
           enableDocumentFilter: true,
           documentSelections: DocumentSelections(),
         ),
@@ -2611,6 +2776,7 @@ void main() {
         uploadRegistry: uploadRegistry,
         downloadRegistry: downloadRegistry,
         fileSort: fileSort,
+        threadSidebarHidden: threadSidebarHidden,
         documentSelections: DocumentSelections(),
       ),
     ));
@@ -2663,6 +2829,7 @@ void main() {
         uploadRegistry: uploadRegistry,
         downloadRegistry: downloadRegistry,
         fileSort: fileSort,
+        threadSidebarHidden: threadSidebarHidden,
         documentSelections: DocumentSelections(),
       ),
     ));
@@ -2710,6 +2877,7 @@ void main() {
           uploadRegistry: uploadRegistry,
           downloadRegistry: downloadRegistry,
           fileSort: fileSort,
+          threadSidebarHidden: threadSidebarHidden,
           documentSelections: DocumentSelections(),
         ),
       ));
@@ -2758,6 +2926,7 @@ void main() {
         uploadRegistry: uploadRegistry,
         downloadRegistry: downloadRegistry,
         fileSort: fileSort,
+        threadSidebarHidden: threadSidebarHidden,
         documentSelections: DocumentSelections(),
       ),
     ));
@@ -2804,6 +2973,7 @@ void main() {
           uploadRegistry: uploadRegistry,
           downloadRegistry: downloadRegistry,
           fileSort: fileSort,
+          threadSidebarHidden: threadSidebarHidden,
           documentSelections: DocumentSelections(),
         ),
       ));
@@ -2852,6 +3022,7 @@ void main() {
           uploadRegistry: uploadRegistry,
           downloadRegistry: downloadRegistry,
           fileSort: fileSort,
+          threadSidebarHidden: threadSidebarHidden,
           documentSelections: DocumentSelections(),
         ),
       ));
@@ -2924,6 +3095,7 @@ void main() {
           uploadRegistry: uploadRegistry,
           downloadRegistry: downloadRegistry,
           fileSort: fileSort,
+          threadSidebarHidden: threadSidebarHidden,
           documentSelections: DocumentSelections(),
         ),
       ));
@@ -2996,6 +3168,7 @@ void main() {
               uploadRegistry: uploadRegistry,
               downloadRegistry: downloadRegistry,
               fileSort: fileSort,
+              threadSidebarHidden: threadSidebarHidden,
               documentSelections: DocumentSelections(),
             ),
           );
@@ -3050,6 +3223,7 @@ void main() {
           uploadRegistry: uploadRegistry,
           downloadRegistry: downloadRegistry,
           fileSort: fileSort,
+          threadSidebarHidden: threadSidebarHidden,
           documentSelections: DocumentSelections(),
         ),
       ));
@@ -3089,6 +3263,7 @@ void main() {
           uploadRegistry: uploadRegistry,
           downloadRegistry: downloadRegistry,
           fileSort: fileSort,
+          threadSidebarHidden: threadSidebarHidden,
           documentSelections: DocumentSelections(),
         ),
       ));
@@ -3125,6 +3300,7 @@ void main() {
           uploadRegistry: uploadRegistry,
           downloadRegistry: downloadRegistry,
           fileSort: fileSort,
+          threadSidebarHidden: threadSidebarHidden,
           documentSelections: DocumentSelections(),
         ),
       ));
@@ -3160,6 +3336,7 @@ void main() {
             uploadRegistry: uploadRegistry,
             downloadRegistry: downloadRegistry,
             fileSort: fileSort,
+            threadSidebarHidden: threadSidebarHidden,
             documentSelections: DocumentSelections(),
           ),
         ));
@@ -3205,6 +3382,7 @@ void main() {
           uploadRegistry: uploadRegistry,
           downloadRegistry: downloadRegistry,
           fileSort: fileSort,
+          threadSidebarHidden: threadSidebarHidden,
           documentSelections: DocumentSelections(),
         ),
       ));
@@ -3236,6 +3414,7 @@ void main() {
           uploadRegistry: uploadRegistry,
           downloadRegistry: downloadRegistry,
           fileSort: fileSort,
+          threadSidebarHidden: threadSidebarHidden,
           documentSelections: DocumentSelections(),
         ),
       ));
@@ -3290,6 +3469,7 @@ void main() {
               uploadRegistry: uploadRegistry,
               downloadRegistry: downloadRegistry,
               fileSort: fileSort,
+              threadSidebarHidden: threadSidebarHidden,
               documentSelections: DocumentSelections(),
             ),
           ),
@@ -3754,6 +3934,7 @@ void main() {
           uploadRegistry: uploadRegistry,
           downloadRegistry: downloadRegistry,
           fileSort: fileSort,
+          threadSidebarHidden: threadSidebarHidden,
           enableDocumentFilter: true,
           documentSelections: DocumentSelections(),
         ),
@@ -3812,6 +3993,7 @@ void main() {
               uploadRegistry: uploadRegistry,
               downloadRegistry: downloadRegistry,
               fileSort: fileSort,
+              threadSidebarHidden: threadSidebarHidden,
               enableDocumentFilter: true,
               documentSelections: DocumentSelections(),
             ),
@@ -3855,6 +4037,7 @@ void main() {
           uploadRegistry: uploadRegistry,
           downloadRegistry: downloadRegistry,
           fileSort: fileSort,
+          threadSidebarHidden: threadSidebarHidden,
           documentSelections: DocumentSelections(),
         ),
       ));
@@ -3928,6 +4111,7 @@ void main() {
           uploadRegistry: uploadRegistry,
           downloadRegistry: downloadRegistry,
           fileSort: fileSort,
+          threadSidebarHidden: threadSidebarHidden,
           documentSelections: DocumentSelections(),
         ),
       ));
@@ -4027,6 +4211,7 @@ void main() {
           uploadRegistry: uploadRegistry,
           downloadRegistry: downloadRegistry,
           fileSort: fileSort,
+          threadSidebarHidden: threadSidebarHidden,
           documentSelections: DocumentSelections(),
         ),
       ));
@@ -4155,6 +4340,7 @@ void main() {
             uploadRegistry: uploadRegistry,
             downloadRegistry: downloadRegistry,
             fileSort: fileSort,
+            threadSidebarHidden: threadSidebarHidden,
             documentSelections: DocumentSelections(),
           ),
         );
@@ -4182,6 +4368,7 @@ void main() {
               uploadRegistry: uploadRegistry,
               downloadRegistry: downloadRegistry,
               fileSort: fileSort,
+              threadSidebarHidden: threadSidebarHidden,
               documentSelections: DocumentSelections(),
             ),
           );
@@ -4225,6 +4412,7 @@ void main() {
           uploadRegistry: uploadRegistry,
           downloadRegistry: downloadRegistry,
           fileSort: fileSort,
+          threadSidebarHidden: threadSidebarHidden,
           documentSelections: DocumentSelections(),
         ),
       ));
@@ -4272,6 +4460,7 @@ void main() {
           uploadRegistry: uploadRegistry,
           downloadRegistry: downloadRegistry,
           fileSort: fileSort,
+          threadSidebarHidden: threadSidebarHidden,
           documentSelections: DocumentSelections(),
         ),
       ));
@@ -4323,6 +4512,7 @@ void main() {
               uploadRegistry: uploadRegistry,
               downloadRegistry: downloadRegistry,
               fileSort: fileSort,
+              threadSidebarHidden: threadSidebarHidden,
               documentSelections: DocumentSelections(),
             ),
           );
@@ -4394,6 +4584,7 @@ void main() {
             uploadRegistry: uploadRegistry,
             downloadRegistry: downloadRegistry,
             fileSort: fileSort,
+            threadSidebarHidden: threadSidebarHidden,
             documentSelections: DocumentSelections(),
           ),
         ),
@@ -4455,6 +4646,7 @@ void main() {
           uploadRegistry: uploadRegistry,
           downloadRegistry: downloadRegistry,
           fileSort: fileSort,
+          threadSidebarHidden: threadSidebarHidden,
           threadId: 'thread-1',
         ));
         await tester.pumpAndSettle();
@@ -4507,6 +4699,7 @@ void main() {
             uploadRegistry: uploadRegistry,
             downloadRegistry: downloadRegistry,
             fileSort: fileSort,
+            threadSidebarHidden: threadSidebarHidden,
             documentSelections: DocumentSelections(),
           ),
         ));
@@ -4562,6 +4755,7 @@ void main() {
               uploadRegistry: uploadRegistry,
               downloadRegistry: downloadRegistry,
               fileSort: fileSort,
+              threadSidebarHidden: threadSidebarHidden,
               documentSelections: DocumentSelections(),
             ),
           );
@@ -4631,6 +4825,7 @@ void main() {
               uploadRegistry: uploadRegistry,
               downloadRegistry: downloadRegistry,
               fileSort: fileSort,
+              threadSidebarHidden: threadSidebarHidden,
               documentSelections: DocumentSelections(),
             ),
           );
@@ -4705,6 +4900,7 @@ void main() {
             uploadRegistry: uploadRegistry,
             downloadRegistry: downloadRegistry,
             fileSort: fileSort,
+            threadSidebarHidden: threadSidebarHidden,
             documentSelections: DocumentSelections(),
           ),
         ));
@@ -4761,6 +4957,7 @@ void main() {
             uploadRegistry: uploadRegistry,
             downloadRegistry: downloadRegistry,
             fileSort: fileSort,
+            threadSidebarHidden: threadSidebarHidden,
             documentSelections: DocumentSelections(),
           ),
         ));
@@ -4832,6 +5029,7 @@ void main() {
         uploadRegistry: uploadRegistry,
         downloadRegistry: downloadRegistry,
         fileSort: fileSort,
+        threadSidebarHidden: threadSidebarHidden,
         threadId: 'thread-1',
       ));
       await tester.pumpAndSettle();
@@ -4917,6 +5115,7 @@ void main() {
           uploadRegistry: uploadRegistry,
           downloadRegistry: downloadRegistry,
           fileSort: fileSort,
+          threadSidebarHidden: threadSidebarHidden,
           documentSelections: DocumentSelections(),
         ),
       ));
@@ -4998,6 +5197,7 @@ void main() {
           uploadRegistry: uploadRegistry,
           downloadRegistry: downloadRegistry,
           fileSort: fileSort,
+          threadSidebarHidden: threadSidebarHidden,
           documentSelections: DocumentSelections(),
         ),
       ));
@@ -5062,6 +5262,7 @@ void main() {
           uploadRegistry: uploadRegistry,
           downloadRegistry: downloadRegistry,
           fileSort: fileSort,
+          threadSidebarHidden: threadSidebarHidden,
           threadId: 'thread-1',
         ));
         await tester.pumpAndSettle();
@@ -5112,6 +5313,7 @@ void main() {
           uploadRegistry: uploadRegistry,
           downloadRegistry: downloadRegistry,
           fileSort: fileSort,
+          threadSidebarHidden: threadSidebarHidden,
           threadId: 'thread-1',
         ));
         await tester.pumpAndSettle();
@@ -5154,6 +5356,7 @@ void main() {
             uploadRegistry: uploadRegistry,
             downloadRegistry: downloadRegistry,
             fileSort: fileSort,
+            threadSidebarHidden: threadSidebarHidden,
             documentSelections: DocumentSelections(),
           ),
         ));
@@ -5210,6 +5413,7 @@ void main() {
             uploadRegistry: uploadRegistry,
             downloadRegistry: downloadRegistry,
             fileSort: fileSort,
+            threadSidebarHidden: threadSidebarHidden,
             documentSelections: DocumentSelections(),
           ),
         ));
@@ -5264,6 +5468,7 @@ void main() {
               uploadRegistry: uploadRegistry,
               downloadRegistry: downloadRegistry,
               fileSort: fileSort,
+              threadSidebarHidden: threadSidebarHidden,
               documentSelections: DocumentSelections(),
             ),
           );
@@ -5320,6 +5525,7 @@ void main() {
             uploadRegistry: uploadRegistry,
             downloadRegistry: downloadRegistry,
             fileSort: fileSort,
+            threadSidebarHidden: threadSidebarHidden,
             documentSelections: DocumentSelections(),
           ),
         ));
@@ -5361,6 +5567,7 @@ void main() {
       uploadRegistry: uploadRegistry,
       downloadRegistry: downloadRegistry,
       fileSort: fileSort,
+      threadSidebarHidden: threadSidebarHidden,
     ));
     await tester.pumpAndSettle();
 
@@ -5465,6 +5672,7 @@ void main() {
           uploadRegistry: uploadRegistry,
           downloadRegistry: downloadRegistry,
           fileSort: fileSort,
+          threadSidebarHidden: threadSidebarHidden,
           documentSelections: DocumentSelections(),
         ),
       ));
@@ -5574,6 +5782,7 @@ void main() {
           uploadRegistry: uploadRegistry,
           downloadRegistry: downloadRegistry,
           fileSort: fileSort,
+          threadSidebarHidden: threadSidebarHidden,
           documentSelections: DocumentSelections(),
         ),
       ));
@@ -5696,6 +5905,7 @@ void main() {
           uploadRegistry: uploadRegistry,
           downloadRegistry: downloadRegistry,
           fileSort: fileSort,
+          threadSidebarHidden: threadSidebarHidden,
           documentSelections: DocumentSelections(),
         ),
       ));
@@ -5994,6 +6204,7 @@ void main() {
           uploadRegistry: uploadRegistry,
           downloadRegistry: downloadRegistry,
           fileSort: fileSort,
+          threadSidebarHidden: threadSidebarHidden,
           documentSelections: DocumentSelections(),
         ),
       ));
@@ -6026,6 +6237,7 @@ void main() {
               uploadRegistry: uploadRegistry,
               downloadRegistry: downloadRegistry,
               fileSort: fileSort,
+              threadSidebarHidden: threadSidebarHidden,
               documentSelections: DocumentSelections(),
             ),
           );
@@ -6157,6 +6369,7 @@ void main() {
             uploadRegistry: uploadRegistry,
             downloadRegistry: downloadRegistry,
             fileSort: fileSort,
+            threadSidebarHidden: threadSidebarHidden,
             documentSelections: DocumentSelections(),
           ),
         ),
@@ -6307,6 +6520,7 @@ void main() {
           uploadRegistry: uploadRegistry,
           downloadRegistry: downloadRegistry,
           fileSort: fileSort,
+          threadSidebarHidden: threadSidebarHidden,
           documentSelections: DocumentSelections(),
         ),
       ));
@@ -6628,6 +6842,7 @@ void main() {
             uploadRegistry: uploadRegistry,
             downloadRegistry: downloadRegistry,
             fileSort: fileSort,
+            threadSidebarHidden: threadSidebarHidden,
             documentSelections: DocumentSelections(),
           ),
         ),
