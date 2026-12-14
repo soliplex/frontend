@@ -54,6 +54,11 @@ dependencies:
   soliplex_logging:
     path: packages/soliplex_logging
   better_player: ">=1.37.0 <1.38.0"
+  # Named although better_player brings it in: 1.7.0 moves the one <video> back
+  # into the older view when a newer one is disposed, which assumes the newest
+  # view goes first. The video card mounts its dialog and fullscreen views
+  # before its own goes, so on 1.7.0 they show controls over no picture.
+  better_player_web: ">=1.6.1 <1.7.0"
   csslib: ^1.0.2
   html: ^0.15.7
   # flutter_svg's own SVG parser, already in the app through flutter_svg.

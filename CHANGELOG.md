@@ -21,6 +21,9 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   `file_picker_darwin` 2.7.0 or newer and Flutter 3.41. The direct
   `file_picker_darwin` dependency is gone, since `file_picker` now requires a
   version that keeps its temporary files in a directory of its own.
+- **Library consumers:** `better_player_web` is held below 1.7.0. On 1.7.0 a
+  video's expanded and fullscreen views show their controls over no picture
+  on the web.
 
 ### Fixed
 
