@@ -20,8 +20,8 @@ const pdfHeaderCopyIconSize = 16.0;
 /// The narrowest the title gets while a control can still move into More.
 const pdfHeaderTitleFloor = 120.0;
 
-/// The width [theme] gives the header's buttons: a padded tap target on
-/// touch platforms, the compact desktop size elsewhere.
+/// The width [theme] gives the header's buttons: 48 px when it pads tap
+/// targets, else 40.
 double pdfHeaderButtonWidth(ThemeData theme) =>
     theme.materialTapTargetSize == MaterialTapTargetSize.padded ? 48 : 40;
 
@@ -32,9 +32,10 @@ const _copyWidth = pdfHeaderCopyIconSize + 2 * SoliplexSpacing.s1;
 ///
 /// The header always shows the leading slot, Copy file name, Zoom out,
 /// Zoom in and Close. Each but Copy counts as [buttonWidth], as do
-/// [controls] and More; the leading slot's file icon is narrower. Controls move into More in [PdfHeaderControl] order until the
-/// title has [pdfHeaderTitleFloor], or none is left. More shows only with an
-/// entry: a moved control, or one of its own ([moreHasOwnEntries]).
+/// [controls] and More. The leading slot counts as a button even when it
+/// holds the narrower file icon. Controls move into More in
+/// [PdfHeaderControl] order until the title has [pdfHeaderTitleFloor], or
+/// none is left. More shows when a control moves or [moreHasOwnEntries].
 ({Set<PdfHeaderControl> shown, bool more}) layOutPdfHeader({
   required double width,
   required double buttonWidth,

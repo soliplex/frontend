@@ -33,7 +33,7 @@ void _expectLayout(
 }
 
 void main() {
-  // Each boundary of the thresholds table, and one pixel under it.
+  // Each threshold width, and one pixel under it.
   for (final (density, button, file, link, phone) in [
     (
       'touch',

@@ -792,8 +792,6 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
     _document?.showTextBlocks(blocks, framed: _showIndexed);
   }
 
-  /// The View menu's entries for what the document offers; empty when it
-  /// offers none.
   /// Whether the View menu can have entries, known before the document
   /// opens: [_viewOptions] draws on these three alone.
   bool get _offersView =>
@@ -801,6 +799,8 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
       widget.passage != null ||
       widget.loadIndexedText != null;
 
+  /// The View menu's entries for what the document offers; empty when it
+  /// offers none.
   List<_ViewOption> _viewOptions(PdfDocumentController document) => [
         if (_citedPagesShown != null)
           (
@@ -1335,12 +1335,14 @@ class _Header extends StatelessWidget {
   /// Whether the header has a View menu.
   final bool offersView;
 
-  /// The View menu's entries, read as it opens; null disables the menu,
-  /// which stays in place.
+  /// The View menu's entries, read as it opens. Null disables the View
+  /// button and leaves View out of More.
   final List<_ViewOption> Function()? viewOptions;
 
-  /// Zoom in and Zoom out; null disables both buttons, which stay in place.
+  /// Null disables the Zoom in button, which stays in place.
   final VoidCallback? onZoomIn;
+
+  /// Null disables the Zoom out button, which stays in place.
   final VoidCallback? onZoomOut;
   final PdfDownload? download;
   final VoidCallback? onOpenExternally;

@@ -32,12 +32,13 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 
 - **PDF viewer header:** Zoom out and Zoom in are buttons in the header,
   first after the title. More sits just before Close. A Copy file name
-  button sits right of the title, and the title shows its whole name on
-  hover. When the header is narrow, View, Download, Search and Expand move
-  into More in that order, starting with the last of them in the row, so
-  the title keeps at least 120 px while any of them is left. More shows
-  only when it has an entry. Zoom and View show disabled until the
-  document opens, so the header does not change when it does.
+  button sits right of the title. The title shows its whole name on hover.
+  When the header is narrow, View, Download, Search and Expand move into
+  More in that order, starting with View, the last of them in the row. The
+  title keeps at least 120 px while any of them is left. More shows only
+  when it has an entry. Zoom shows disabled until the document opens. View
+  shows disabled until the document opens and has options for it. The
+  header does not change when the document opens.
 - Dependencies are upgraded to the newest versions the existing constraints
   allow, among them `file_picker` 13.6.3 (`file_picker_darwin` 2.7.1),
   `flutter_svg` 2.5.1, `crypto` 3.0.8, `flutter_markdown_plus` 1.1.0 and

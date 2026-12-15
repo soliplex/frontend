@@ -1059,11 +1059,13 @@ void main() {
     }
 
     /// Opens a document with every collapsible control: View (from its
-    /// cited pages), Download, Search and Expand.
+    /// cited pages), Download, Search and Expand. With [opened] false, the
+    /// document is still opening.
     Future<void> open(
       WidgetTester tester, {
       PdfViewerSource? source,
       VoidCallback? onExpand,
+      bool opened = true,
     }) async {
       await pump(
         tester,
@@ -1072,8 +1074,13 @@ void main() {
         expand: PdfExpand(reset: false, onPressed: onExpand ?? () {}),
       );
       await tester.pump();
+      if (!opened) return;
+      // An outline puts the Contents button in the leading slot, which the
+      // layout counts as a button. Without it, the slot holds the narrower
+      // file icon, and the title has more room than the layout counts.
+      views.document.outline = const [PdfTocEntry(title: 'One', page: 1)];
       views.ready();
-      await tester.pump();
+      await tester.pumpAndSettle();
     }
 
     testWidgets(
@@ -1292,6 +1299,29 @@ void main() {
           for (final label in labels) tester.getTopLeft(find.text(label)).dy,
         ];
         expect(tops, orderedEquals([...tops]..sort()), reason: '$labels');
+      });
+
+      testWidgets('lists Search disabled and no View before the document opens',
+          (tester) async {
+        setWidth(tester, PdfViewerPane.minWidth);
+        await open(tester, opened: false);
+
+        await tester.tap(find.byTooltip('More'));
+        // The shimmer of the contents being read never settles.
+        await tester.pump(const Duration(seconds: 1));
+
+        expect(find.text('View'), findsNothing);
+        expect(
+          tester
+              .widget<PopupMenuItem<VoidCallback?>>(
+                find.ancestor(
+                  of: find.text(search),
+                  matching: find.byType(PopupMenuItem<VoidCallback?>),
+                ),
+              )
+              .enabled,
+          isFalse,
+        );
       });
 
       testWidgets('toggles a View option', (tester) async {
