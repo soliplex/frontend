@@ -2193,34 +2193,6 @@ void main() {
       expect(views.ready, throwsAssertionError);
     });
 
-    testWidgets(
-        'shows Only cited pages off and fixed, saying why, for citations '
-        'that name no pages', (tester) async {
-      await open(tester, citedPages: const {}, passage: null, onlyCited: false);
-
-      await tester.tap(find.byTooltip('View'));
-      await tester.pumpAndSettle();
-      expect(
-        tester
-            .widget<CheckedPopupMenuItem<VoidCallback?>>(
-              menuItem('Only cited pages'),
-            )
-            .enabled,
-        isFalse,
-      );
-      expect(find.text('The citations name no pages'), findsOneWidget);
-    });
-
-    testWidgets(
-        'shows Show context off and fixed, saying why, for a passage off the '
-        'document', (tester) async {
-      final item = await contextItem(tester, PdfPassage(anchor: [on(9)]));
-
-      expect(item.enabled, isFalse);
-      expect(item.checked, isFalse);
-      expect(find.text('The passage is not in this document'), findsOneWidget);
-    });
-
     testWidgets('offers no View menu where there is nothing to choose',
         (tester) async {
       await open(tester, citedPages: null, passage: null, onlyCited: false);

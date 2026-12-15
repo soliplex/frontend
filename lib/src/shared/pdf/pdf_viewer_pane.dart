@@ -798,37 +798,27 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
     _document?.showTextBlocks(blocks, framed: _showIndexed);
   }
 
-  /// Whether the View menu has entries once the document opens, known
-  /// before it does: [_viewOptions] lists one for each of these three.
+  /// Whether the View menu can have entries, known before the document
+  /// opens: [_viewOptions] draws on these three alone.
   bool get _offersView =>
-      widget.citedPages != null ||
+      _citedPagesAsked != null ||
       widget.passage != null ||
       widget.loadIndexedText != null;
 
-  /// The View menu's entries: one for each of [_offersView]'s sources. An
-  /// option the document cannot have is fixed off, with a note saying why.
+  /// The View menu's entries for what the document offers. Only cited
+  /// pages shows fixed off, with a note, when the document has none of the
+  /// cited pages.
   List<_ViewOption> _viewOptions(PdfDocumentController document) => [
-        if (widget.citedPages != null)
+        if (_citedPagesAsked != null)
           (
             label: 'Only cited pages',
             checked: document.status.value.onlyPages != null,
-            note: switch ((_citedPagesAsked, _citedPagesShown)) {
-              (null, _) => 'The citations name no pages',
-              (_, null) => 'None of the cited pages is in this document',
-              _ => null,
-            },
+            note: _citedPagesShown == null
+                ? 'None of the cited pages is in this document'
+                : null,
             onToggle: _citedPagesShown == null ? null : _toggleOnlyCited,
           ),
-        if (widget.passage != null)
-          switch (_passageInDocument) {
-            final passage? => _contextOption(passage),
-            null => (
-                label: 'Show context',
-                checked: false,
-                note: 'The passage is not in this document',
-                onToggle: null,
-              ),
-          },
+        if (_passageInDocument case final passage?) _contextOption(passage),
         if (widget.loadIndexedText != null)
           (
             label: 'Show indexed text',
@@ -966,7 +956,11 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
                     }),
             contentsOpen: _contentsOpen && _wide,
             onSearch: _toggleSearch,
-            viewOptions: document == null ? null : () => _viewOptions(document),
+            // Empty only for a passage off the document with nothing else to
+            // offer: the menu stays disabled rather than open on nothing.
+            viewOptions: document == null || _viewOptions(document).isEmpty
+                ? null
+                : () => _viewOptions(document),
             onZoomIn: document == null ? null : () => document.zoomIn(),
             onZoomOut: document == null ? null : () => document.zoomOut(),
             download: _download,
