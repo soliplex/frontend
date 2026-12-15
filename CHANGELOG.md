@@ -47,9 +47,10 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 
 ### Fixed
 
-- A PDF that opened over the chat because the window was too narrow goes
-  back beside the chat when the window widens again, at the page it was
-  opened at. Closing it yourself still closes the PDF.
+- A PDF shown over the chat because the window was too narrow moves beside
+  the chat once the window is wide enough, reopened at the page it was
+  opened at. One shown full screen becomes a dialog once the window is wide
+  enough for one.
 - On iOS, saving a file or a diagnostics report no longer leaves a temporary
   copy of it on the device until the next launch.
 - On Android, saving over an existing file no longer leaves the end of its
