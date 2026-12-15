@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:signals_flutter/signals_flutter.dart';
@@ -193,6 +194,11 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
   /// failure shows; dismissing another file's failure, or reopening the
   /// viewer, shows this one again.
   DownloadFailed? _dismissedFailure;
+
+  /// The file, by cache key, whose download was started from this viewer:
+  /// while Download is in More, its notice says the download runs and that
+  /// it saved. Null once that notice is done or dismissed.
+  String? _downloadStartedFor;
   final _query = TextEditingController();
   final _searchFocus = FocusNode(debugLabel: 'PDF search');
 
@@ -866,10 +872,27 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
     setState(() => _searching = false);
   }
 
-  /// Download, where there is one and the file can be fetched at all.
-  PdfDownload? get _download => switch (_phase) {
-        _Failed(kind: _FailureKind.gone || _FailureKind.badAddress) => null,
-        _ => widget.download,
+  /// Download, where there is one and the file can be fetched at all. Its
+  /// start records the file in [_downloadStartedFor].
+  PdfDownload? get _download => switch ((_phase, widget.download)) {
+        (_Failed(kind: _FailureKind.gone || _FailureKind.badAddress), _) ||
+        (_, null) =>
+          null,
+        (_, final download?) => PdfDownload(
+            state: download.state,
+            start: (context) {
+              setState(() => _downloadStartedFor = widget.source.cacheKey);
+              download.start(context);
+            },
+          ),
+      };
+
+  /// The header's controls that move into More when it is narrow.
+  Set<PdfHeaderControl> get _headerControls => {
+        if (_offersView) PdfHeaderControl.view,
+        if (_download != null) PdfHeaderControl.download,
+        PdfHeaderControl.search,
+        if (widget.expand != null) PdfHeaderControl.expand,
       };
 
   /// Whether the page itself offers Download, with a failure's reason under
@@ -886,12 +909,35 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
   @override
   Widget build(BuildContext context) {
     final document = _document;
+    final controls = _headerControls;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final layout = layOutPdfHeader(
+          width: constraints.maxWidth,
+          buttonWidth: pdfHeaderButtonWidth(Theme.of(context)),
+          controls: controls,
+          moreHasOwnEntries: _canOpenExternally,
+        );
+        return _content(context, document, controls, layout);
+      },
+    );
+  }
+
+  Widget _content(
+    BuildContext context,
+    PdfDocumentController? document,
+    Set<PdfHeaderControl> controls,
+    ({Set<PdfHeaderControl> shown, bool more}) layout,
+  ) {
     return Material(
       color: Theme.of(context).colorScheme.surface,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _Header(
+            controls: controls,
+            shown: layout.shown,
+            more: layout.more,
             source: widget.source,
             status: document?.status,
             searching: _searching,
@@ -907,7 +953,6 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
                     }),
             contentsOpen: _contentsOpen && _wide,
             onSearch: _toggleSearch,
-            offersView: _offersView,
             viewOptions: document == null || _viewOptions(document).isEmpty
                 ? null
                 : () => _viewOptions(document),
@@ -932,12 +977,16 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
               document: document,
             ),
           if (_download case final download? when !_pageOffersDownload)
-            _DownloadFailureNotice(
+            _DownloadNotice(
               key: ValueKey(widget.source.cacheKey),
               download: download,
-              dismissed: _dismissedFailure,
-              onDismiss: (failure) =>
+              fileName: widget.source.title,
+              dismissedFailure: _dismissedFailure,
+              onDismissFailure: (failure) =>
                   setState(() => _dismissedFailure = failure),
+              showsProgress: _downloadStartedFor == widget.source.cacheKey &&
+                  !layout.shown.contains(PdfHeaderControl.download),
+              onProgressDone: () => setState(() => _downloadStartedFor = null),
             ),
           if (widget.banner case final banner?) ...[
             const Divider(height: 1),
@@ -1297,6 +1346,9 @@ List<PopupMenuEntry<VoidCallback?>> _viewEntries(List<_ViewOption> options) => [
 
 class _Header extends StatelessWidget {
   const _Header({
+    required this.controls,
+    required this.shown,
+    required this.more,
     required this.source,
     required this.status,
     required this.searching,
@@ -1305,7 +1357,6 @@ class _Header extends StatelessWidget {
     required this.onContents,
     required this.readingContents,
     required this.contentsOpen,
-    required this.offersView,
     required this.viewOptions,
     required this.onZoomIn,
     required this.onZoomOut,
@@ -1314,6 +1365,16 @@ class _Header extends StatelessWidget {
     required this.expand,
     required this.onClose,
   });
+
+  /// The controls that move into More when the header is narrow, as
+  /// `layOutPdfHeader` was given them.
+  final Set<PdfHeaderControl> controls;
+
+  /// Which of [controls] the header shows; the rest are in More.
+  final Set<PdfHeaderControl> shown;
+
+  /// Whether More shows.
+  final bool more;
 
   final PdfViewerSource source;
   final ReadonlySignal<PdfViewStatus>? status;
@@ -1331,9 +1392,6 @@ class _Header extends StatelessWidget {
   /// button's place; once read with none found, the file icon does.
   final bool readingContents;
   final bool contentsOpen;
-
-  /// Whether the header has a View menu.
-  final bool offersView;
 
   /// The View menu's entries, read as it opens. Null disables the View
   /// button and leaves View out of More.
@@ -1354,22 +1412,17 @@ class _Header extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final buttons = _buttons(context);
-    return LayoutBuilder(
-      builder: (_, constraints) {
-        final layout = layOutPdfHeader(
-          width: constraints.maxWidth,
-          buttonWidth: pdfHeaderButtonWidth(Theme.of(context)),
-          controls: buttons.keys.toSet(),
-          moreHasOwnEntries: onOpenExternally != null,
-        );
-        return _row(context, buttons, layout.shown, more: layout.more);
-      },
+    assert(
+      setEquals(buttons.keys.toSet(), controls),
+      'The header has a button for each of its controls: '
+      '${buttons.keys} for $controls.',
     );
+    return _row(context, buttons, shown, more: more);
   }
 
   /// The buttons of the collapsible controls this header has.
   Map<PdfHeaderControl, Widget> _buttons(BuildContext context) => {
-        if (offersView)
+        if (controls.contains(PdfHeaderControl.view))
           PdfHeaderControl.view: PopupMenuButton<VoidCallback?>(
             tooltip: 'View',
             icon: const Icon(Icons.tune),
@@ -1774,45 +1827,109 @@ class _HeaderDownload extends StatelessWidget {
 }
 
 /// Above the document, under the header (and the search bar while it is
-/// open), why the download failed, with a retry: the header's icon shows a
-/// failure but says why only in its tooltip. Shown until the download starts
-/// again, is cleared or is dismissed, and not where the page's own Download
-/// already says why; announced to a screen reader. Keyed by the open file,
-/// for the reason [_HeaderDownload] gives.
-class _DownloadFailureNotice extends StatelessWidget {
-  const _DownloadFailureNotice({
+/// open), what became of the download.
+///
+/// A failure shows why, with a retry. The header's icon shows a failure, but
+/// says why only in its tooltip. It shows until the download starts again,
+/// is cleared or is dismissed, and not where the page's own Download already
+/// says why.
+///
+/// With [showsProgress], it also says the download runs and that it saved:
+/// Download is in More, so its icon is not in the header to say so. A saved
+/// download's notice dismisses itself after [successNoticeDismissDelay].
+///
+/// Announced to a screen reader. Keyed by the open file, for the reason
+/// [_HeaderDownload] gives.
+class _DownloadNotice extends StatefulWidget {
+  const _DownloadNotice({
     super.key,
     required this.download,
-    required this.dismissed,
-    required this.onDismiss,
+    required this.fileName,
+    required this.dismissedFailure,
+    required this.onDismissFailure,
+    required this.showsProgress,
+    required this.onProgressDone,
   });
 
   final PdfDownload download;
-  final DownloadFailed? dismissed;
-  final ValueChanged<DownloadFailed> onDismiss;
+  final String fileName;
+  final DownloadFailed? dismissedFailure;
+  final ValueChanged<DownloadFailed> onDismissFailure;
+  final bool showsProgress;
+
+  /// Ends the running and saved notices: dismissed, or saved a while ago.
+  final VoidCallback onProgressDone;
+
+  @override
+  State<_DownloadNotice> createState() => _DownloadNoticeState();
+}
+
+class _DownloadNoticeState extends State<_DownloadNotice> {
+  void Function()? _stopWatching;
+  Timer? _savedTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _stopWatching = effect(() {
+      final saved = widget.download.state() is DownloadSaved;
+      untracked(() {
+        _savedTimer?.cancel();
+        _savedTimer = saved
+            ? Timer(successNoticeDismissDelay, () => widget.onProgressDone())
+            : null;
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _stopWatching?.call();
+    _savedTimer?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     return Watch((context) {
-      final state = download.state();
-      if (state is! DownloadFailed || identical(state, dismissed)) {
-        return const SizedBox.shrink();
-      }
+      final state = widget.download.state();
       final colorScheme = Theme.of(context).colorScheme;
-      return Semantics(
-        liveRegion: true,
-        child: Align(
-          alignment: Alignment.centerLeft,
-          child: NoticePill(
+      final colors = SoliplexTheme.of(context).colors;
+      final pill = switch (state) {
+        DownloadFailed() when !identical(state, widget.dismissedFailure) =>
+          NoticePill(
             icon: Icons.error_outline,
             background: colorScheme.errorContainer,
             foreground: colorScheme.onErrorContainer,
             message: 'Download failed: ${state.reason}',
             actionLabel: 'Retry',
-            onAction: () => download.start(context),
-            onDismiss: () => onDismiss(state),
+            onAction: () => widget.download.start(context),
+            onDismiss: () => widget.onDismissFailure(state),
           ),
-        ),
+        DownloadRunning() when widget.showsProgress => NoticePill(
+            icon: Icons.downloading,
+            background: colorScheme.secondaryContainer,
+            foreground: colorScheme.onSecondaryContainer,
+            message: 'Downloading ${widget.fileName}',
+            onDismiss: widget.onProgressDone,
+          ),
+        DownloadSaved() when widget.showsProgress => NoticePill(
+            icon: Icons.check_circle_outline,
+            background: colors.successContainer,
+            foreground: colors.onSuccessContainer,
+            message: 'Saved ${widget.fileName}',
+            onDismiss: widget.onProgressDone,
+          ),
+        DownloadIdle() ||
+        DownloadFailed() ||
+        DownloadRunning() ||
+        DownloadSaved() =>
+          null,
+      };
+      if (pill == null) return const SizedBox.shrink();
+      return Semantics(
+        liveRegion: true,
+        child: Align(alignment: Alignment.centerLeft, child: pill),
       );
     });
   }

@@ -1362,6 +1362,83 @@ void main() {
         expect(entry.enabled, isFalse);
       });
 
+      group('a download started while Download is in More', () {
+        testWidgets('says it runs, then that it saved, under the header',
+            (tester) async {
+          setWidth(tester, PdfViewerPane.minWidth);
+          await open(tester);
+
+          await choose(tester, download);
+          downloadState.value = const DownloadRunning();
+          await tester.pump();
+          expect(find.text('Downloading report.pdf'), findsOneWidget);
+
+          downloadState.value = const DownloadSaved();
+          await tester.pump();
+          expect(find.text('Downloading report.pdf'), findsNothing);
+          expect(find.text('Saved report.pdf'), findsOneWidget);
+        });
+
+        testWidgets('stops saying it saved after a while', (tester) async {
+          setWidth(tester, PdfViewerPane.minWidth);
+          await open(tester);
+          await choose(tester, download);
+          downloadState.value = const DownloadSaved();
+          await tester.pump();
+
+          await tester.pump(successNoticeDismissDelay);
+
+          expect(find.text('Saved report.pdf'), findsNothing);
+        });
+
+        testWidgets('says no more once dismissed', (tester) async {
+          setWidth(tester, PdfViewerPane.minWidth);
+          await open(tester);
+          await choose(tester, download);
+          downloadState.value = const DownloadSaved();
+          await tester.pump();
+
+          await tester.tap(find.byTooltip('Dismiss'));
+          await tester.pump();
+
+          expect(find.text('Saved report.pdf'), findsNothing);
+        });
+
+        testWidgets('says nothing while Download is in the header',
+            (tester) async {
+          await open(tester);
+
+          await tester.tap(find.byTooltip(download));
+          downloadState.value = const DownloadRunning();
+          await tester.pump();
+
+          expect(find.text('Downloading report.pdf'), findsNothing);
+        });
+
+        testWidgets('says nothing of a download not started in this viewer',
+            (tester) async {
+          downloadState.value = const DownloadSaved();
+          setWidth(tester, PdfViewerPane.minWidth);
+          await open(tester);
+
+          expect(find.text('Saved report.pdf'), findsNothing);
+        });
+
+        testWidgets(
+            'says it runs once the header narrows and Download moves into '
+            'More', (tester) async {
+          await open(tester);
+          await tester.tap(find.byTooltip(download));
+          downloadState.value = const DownloadRunning();
+          await tester.pump();
+
+          setWidth(tester, PdfViewerPane.minWidth);
+          await tester.pump();
+
+          expect(find.text('Downloading report.pdf'), findsOneWidget);
+        });
+      });
+
       testWidgets('expands the viewer', (tester) async {
         var expanded = 0;
         setWidth(tester, PdfViewerPane.minWidth);
