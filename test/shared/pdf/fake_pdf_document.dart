@@ -124,11 +124,13 @@ class FakePdfDocument implements PdfDocumentController {
 /// callbacks, or [ready] to open the last one.
 class FakePdfDocumentViews {
   /// With [readyOnBuild], each view opens its document after its first
-  /// frame, once, as pdfrx does once it has laid one out; otherwise a test
-  /// opens it with [ready].
-  FakePdfDocumentViews({this.readyOnBuild = false});
+  /// frame, once, as pdfrx does once it has laid one out. Otherwise a test
+  /// opens it with [ready]. With [password] as well, each view first asks
+  /// for the password once, and opens only on the right one.
+  FakePdfDocumentViews({this.readyOnBuild = false, this.password});
 
   final bool readyOnBuild;
+  final String? password;
   final requests = <PdfDocumentViewRequest>[];
 
   /// What each view opens; a test replaces it to open another document.
@@ -170,8 +172,12 @@ class _FakeViewState extends State<_FakeView> {
     super.initState();
     widget.views._current = this;
     if (widget.views.readyOnBuild) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
         if (!mounted || opened) return;
+        if (widget.views.password case final password?) {
+          if (await widget.request.passwordProvider() != password) return;
+          if (!mounted || opened) return;
+        }
         opened = true;
         widget.request.onReady(widget.views.document);
       });
