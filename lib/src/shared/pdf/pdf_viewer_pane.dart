@@ -798,24 +798,37 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
     _document?.showTextBlocks(blocks, framed: _showIndexed);
   }
 
-  /// Whether the View menu can have entries, known before the document
-  /// opens: [_viewOptions] draws on these three alone.
+  /// Whether the View menu has entries once the document opens, known
+  /// before it does: [_viewOptions] lists one for each of these three.
   bool get _offersView =>
       widget.citedPages != null ||
       widget.passage != null ||
       widget.loadIndexedText != null;
 
-  /// The View menu's entries for what the document offers; empty when it
-  /// offers none.
+  /// The View menu's entries: one for each of [_offersView]'s sources. An
+  /// option the document cannot have is fixed off, with a note saying why.
   List<_ViewOption> _viewOptions(PdfDocumentController document) => [
-        if (_citedPagesShown != null)
+        if (widget.citedPages != null)
           (
             label: 'Only cited pages',
             checked: document.status.value.onlyPages != null,
-            note: null,
-            onToggle: _toggleOnlyCited,
+            note: switch ((_citedPagesAsked, _citedPagesShown)) {
+              (null, _) => 'The citations name no pages',
+              (_, null) => 'None of the cited pages is in this document',
+              _ => null,
+            },
+            onToggle: _citedPagesShown == null ? null : _toggleOnlyCited,
           ),
-        if (_passageInDocument case final passage?) _contextOption(passage),
+        if (widget.passage != null)
+          switch (_passageInDocument) {
+            final passage? => _contextOption(passage),
+            null => (
+                label: 'Show context',
+                checked: false,
+                note: 'The passage is not in this document',
+                onToggle: null,
+              ),
+          },
         if (widget.loadIndexedText != null)
           (
             label: 'Show indexed text',
@@ -953,9 +966,7 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
                     }),
             contentsOpen: _contentsOpen && _wide,
             onSearch: _toggleSearch,
-            viewOptions: document == null || _viewOptions(document).isEmpty
-                ? null
-                : () => _viewOptions(document),
+            viewOptions: document == null ? null : () => _viewOptions(document),
             onZoomIn: document == null ? null : () => document.zoomIn(),
             onZoomOut: document == null ? null : () => document.zoomOut(),
             download: _download,

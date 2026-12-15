@@ -1252,16 +1252,6 @@ void main() {
         await tester.pump();
         expect(viewEnabled(tester), isTrue);
       });
-
-      testWidgets('stays disabled when the document has none of its options',
-          (tester) async {
-        await pump(tester, bytesSource(), citedPages: const {9});
-        await tester.pump();
-        views.ready();
-        await tester.pump();
-
-        expect(viewEnabled(tester), isFalse);
-      });
     });
 
     group('More at the narrowest pane', () {
@@ -1899,8 +1889,9 @@ void main() {
         });
       });
 
-      testWidgets('leave no Only cited pages when they are all it names',
-          (tester) async {
+      testWidgets(
+          'leave Only cited pages off and fixed, saying why, when they are '
+          'all it names', (tester) async {
         await open(
           tester,
           citedPages: const {99},
@@ -1911,7 +1902,15 @@ void main() {
 
         await tester.tap(find.byTooltip('View'));
         await tester.pumpAndSettle();
-        expect(find.text('Only cited pages'), findsNothing);
+        final item = tester.widget<CheckedPopupMenuItem<VoidCallback?>>(
+          menuItem('Only cited pages'),
+        );
+        expect(item.enabled, isFalse);
+        expect(item.checked, isFalse);
+        expect(
+          find.text('None of the cited pages is in this document'),
+          findsOneWidget,
+        );
         expect(dropped().single.attributes['kept'], isEmpty);
       });
 
@@ -2192,6 +2191,34 @@ void main() {
       views.document.report(const PdfViewStatus(pageNumber: 1));
 
       expect(views.ready, throwsAssertionError);
+    });
+
+    testWidgets(
+        'shows Only cited pages off and fixed, saying why, for citations '
+        'that name no pages', (tester) async {
+      await open(tester, citedPages: const {}, passage: null, onlyCited: false);
+
+      await tester.tap(find.byTooltip('View'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<CheckedPopupMenuItem<VoidCallback?>>(
+              menuItem('Only cited pages'),
+            )
+            .enabled,
+        isFalse,
+      );
+      expect(find.text('The citations name no pages'), findsOneWidget);
+    });
+
+    testWidgets(
+        'shows Show context off and fixed, saying why, for a passage off the '
+        'document', (tester) async {
+      final item = await contextItem(tester, PdfPassage(anchor: [on(9)]));
+
+      expect(item.enabled, isFalse);
+      expect(item.checked, isFalse);
+      expect(find.text('The passage is not in this document'), findsOneWidget);
     });
 
     testWidgets('offers no View menu where there is nothing to choose',

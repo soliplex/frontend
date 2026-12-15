@@ -36,11 +36,12 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   When the header is narrow, View, Download, Search and Expand move into
   More in that order, starting with View, the last of them in the row. The
   title keeps at least 120 px while any of them is left. More shows only
-  when it has an entry. Zoom shows disabled until the document opens. View
-  shows disabled until the document opens and has options for it. The
-  header does not change when the document opens. A download started while
-  Download is in More says under the header that it runs, then that it
-  saved.
+  when it has an entry. Zoom and View show disabled until the document
+  opens, so the header does not change when it does. View lists an option
+  the document cannot have, such as Only cited pages when none of the cited
+  pages is in it, turned off with a note saying why. A download started
+  while Download is in More says under the header that it runs, then that
+  it saved.
 - Dependencies are upgraded to the newest versions the existing constraints
   allow, among them `file_picker` 13.6.3 (`file_picker_darwin` 2.7.1),
   `flutter_svg` 2.5.1, `crypto` 3.0.8, `flutter_markdown_plus` 1.1.0 and
