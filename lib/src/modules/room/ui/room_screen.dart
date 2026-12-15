@@ -94,6 +94,7 @@ import 'file_sort_bar.dart';
 import 'workspace_files_section.dart';
 import '../upload_tracker.dart';
 import '../file_downloads_registry.dart';
+import '../../../shared/adaptive_surface.dart';
 import '../../../shared/markdown/markdown_link_scope.dart';
 import '../../../shared/pdf/pdf_document_view.dart';
 import '../../../shared/pdf/pdf_source.dart';
@@ -463,6 +464,10 @@ class _RoomScreenState extends State<RoomScreen> {
   /// Whether the viewer is presented over the conversation rather than
   /// beside it.
   var _pdfPresented = false;
+
+  /// The route of the viewer presented over the conversation: null until
+  /// that viewer has built, and again once it has closed.
+  ModalRoute<bool>? _presentedPdfRoute;
 
   /// PDFs opened in this room this visit, so a quote read back from a sent
   /// message finds its file first among them.
@@ -1888,6 +1893,16 @@ class _RoomScreenState extends State<RoomScreen> {
     final roomName = room?.name ?? widget.roomId;
     final sidebarHidden =
         widget.threadSidebarHidden.isOn.watch(context) || _pdfExpanded;
+    // Under a page the room is offstage and not laid out, so the
+    // LayoutBuilder in [_withPdfViewer] cannot see the content area widen.
+    // [presentsAsDialog] subscribes the room to the window's size, so the
+    // room rebuilds as the window changes. Once the window fits a dialog, the
+    // page comes down. Layout then puts the viewer beside the chat or in a
+    // dialog.
+    final windowFitsDialog = presentsAsDialog(context);
+    if (_presentedPdfRoute is PageRoute && windowFitsDialog) {
+      _dismissPresentedPdfAfterFrame();
+    }
 
     return Focus(
       autofocus: true,
@@ -2195,7 +2210,9 @@ class _RoomScreenState extends State<RoomScreen> {
   }
 
   /// Puts the PDF viewer beside [chat] when the content area holds both, and
-  /// offers the conversation's quote cards a way to open it.
+  /// presents it over the chat when it does not. A presented viewer comes
+  /// down once the content area holds both. Offers the conversation's quote
+  /// cards a way to open it.
   ///
   /// [chat] is always the first child of the same row, so opening and closing
   /// the viewer never re-inflates the conversation: the composer keeps its
@@ -2219,7 +2236,17 @@ class _RoomScreenState extends State<RoomScreen> {
               final fits = showHeader &&
                   total >= 2 * PdfViewerPane.minWidth + _PdfPaneDivider.width;
               final beside = target != null && fits && !_pdfPresented;
-              if (target != null && !fits) _presentPdfAfterFrame();
+              // The viewer is presented only while the room is the top
+              // screen, never over a screen such as a sign-out warning.
+              // Reading isCurrentOf also runs this layout again once the room
+              // is on top, which presents a viewer that had to wait.
+              final roomOnTop = ModalRoute.isCurrentOf(context) ?? false;
+              if (target != null && !fits && roomOnTop) {
+                _presentPdfAfterFrame();
+              }
+              if (target != null && fits && _pdfPresented) {
+                _dismissPresentedPdfAfterFrame();
+              }
               double paneAt(double fraction) => (total * fraction).clamp(
                     PdfViewerPane.minWidth,
                     total - _PdfPaneDivider.width - PdfViewerPane.minWidth,
@@ -2567,8 +2594,9 @@ class _RoomScreenState extends State<RoomScreen> {
   }
 
   /// Shows the open PDF over the conversation, where the content area is too
-  /// narrow for it beside: a dialog on a wide window, a page of its own on a
-  /// phone. Closing it closes the viewer.
+  /// narrow for it beside: a dialog at [presentsAsDialog] widths, a page of
+  /// its own below them. When the reader closes it, the PDF closes.
+  /// [_dismissPresentedPdfAfterFrame] takes it down and keeps the PDF open.
   void _presentPdfAfterFrame() {
     if (_pdfPresented) return;
     _pdfPresented = true;
@@ -2578,27 +2606,64 @@ class _RoomScreenState extends State<RoomScreen> {
         _pdfPresented = false;
         return;
       }
-      await presentPdfViewer(
+      final dismissedForLayout = await presentPdfViewer(
         context,
-        build: (viewerContext, close) => _buildPdfPane(
-          target,
-          page: _pdfPage,
-          onClose: close,
-          onQuoteAdded: () => ScaffoldMessenger.of(viewerContext)
-            ..hideCurrentSnackBar()
-            ..showSnackBar(
-              SnackBar(
-                content: const Text('Added to your message'),
-                action: SnackBarAction(
-                  label: 'Back to chat',
-                  onPressed: close,
+        build: (viewerContext, close) {
+          _presentedPdfRoute = ModalRoute.of(viewerContext);
+          // Reading isCurrentOf rebuilds this when the viewer is on top
+          // again, as when a menu or another screen over it closes. The room
+          // must then lay out again, because a dismiss skips a covered viewer
+          // and nothing else retries it.
+          if (ModalRoute.isCurrentOf(viewerContext) ?? false) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) setState(() {});
+            });
+          }
+          return _buildPdfPane(
+            target,
+            page: _pdfPage,
+            onClose: close,
+            onQuoteAdded: () => ScaffoldMessenger.of(viewerContext)
+              ..hideCurrentSnackBar()
+              ..showSnackBar(
+                SnackBar(
+                  content: const Text('Added to your message'),
+                  action: SnackBarAction(
+                    label: 'Back to chat',
+                    onPressed: close,
+                  ),
                 ),
               ),
-            ),
-        ),
+          );
+        },
       );
       _pdfPresented = false;
-      if (mounted) _closePdf();
+      _presentedPdfRoute = null;
+      if (!mounted) return;
+      if (dismissedForLayout ?? false) {
+        setState(() {});
+      } else {
+        _closePdf();
+      }
+    });
+  }
+
+  /// Closes the viewer presented over the conversation without closing the
+  /// PDF: layout then shows it the way the window has room for, opened
+  /// afresh at [_pdfPage], the page it was opened at.
+  ///
+  /// It closes the viewer only while the viewer is the top screen. A menu,
+  /// a password prompt or a screen the viewer did not open, such as a
+  /// sign-out warning, keeps it in place until that screen closes. A viewer
+  /// already closing is not the top screen either.
+  ///
+  /// Pops with true, which tells [_presentPdfAfterFrame] the close was not
+  /// the reader's.
+  void _dismissPresentedPdfAfterFrame() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final route = _presentedPdfRoute;
+      if (route == null || !route.isCurrent) return;
+      route.navigator!.pop(true);
     });
   }
 

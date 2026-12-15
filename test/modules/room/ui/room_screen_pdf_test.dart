@@ -1133,6 +1133,285 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(PdfViewerPane), findsNothing);
     });
+
+    ScrollableState timeline(WidgetTester tester) =>
+        tester.state<ScrollableState>(
+          find
+              .descendant(
+                of: find.byType(MessageTimeline),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+
+    testWidgets(
+        'widening the window puts the dialog\'s PDF back beside the '
+        'chat, keeping the chat mounted', (tester) async {
+      setWindow(tester, const Size(900, 800));
+      api.nextThreadHistory = ThreadHistory(
+        messages: [
+          TextMessage(
+            id: 'a1',
+            user: ChatUser.assistant,
+            createdAt: DateTime(2026, 3, 1),
+            text: 'An answer.',
+          ),
+        ],
+      );
+      roomQuotes().add('thread-1', _waiting);
+      await pump(tester);
+      await openFromChip(tester);
+      expect(find.byType(Dialog), findsOneWidget);
+      final composer = tester.element(find.byType(ChatInput));
+      final scrollable = timeline(tester);
+      api.fetched.clear();
+
+      setWindow(tester, const Size(1600, 900));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.byType(PdfViewerPane), findsOneWidget);
+      expect(api.fetched, ['room-1/brief.pdf'], reason: 'opened beside');
+      expect(views.last.initialPage, 3);
+      expect(tester.element(find.byType(ChatInput)), same(composer));
+      expect(timeline(tester), same(scrollable));
+    });
+
+    testWidgets('widening a phone puts its page back beside the chat',
+        (tester) async {
+      setWindow(tester, const Size(400, 800));
+      roomQuotes().add('thread-1', _waiting);
+      await pump(tester);
+      await openFromChip(tester);
+      expect(find.byType(ChatInput), findsNothing, reason: 'covered');
+      api.fetched.clear();
+
+      setWindow(tester, const Size(1600, 900));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(PdfViewerPane), findsOneWidget);
+      expect(find.byType(ChatInput), findsOneWidget);
+      expect(api.fetched, ['room-1/brief.pdf'], reason: 'opened beside');
+      expect(views.last.initialPage, 3);
+    });
+
+    testWidgets(
+        'widening a phone to a window too crowded for a pane turns its '
+        'page into a dialog', (tester) async {
+      setWindow(tester, const Size(400, 800));
+      roomQuotes().add('thread-1', _waiting);
+      await pump(tester);
+      await openFromChip(tester);
+
+      setWindow(tester, const Size(900, 800));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(Dialog), findsOneWidget);
+      expect(find.byType(PdfViewerPane), findsOneWidget);
+      expect(find.byType(ChatInput), findsOneWidget, reason: 'uncovered');
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pumpAndSettle();
+      expect(find.byType(PdfViewerPane), findsNothing);
+    });
+
+    testWidgets(
+        'a phone widened and narrowed again shows its page once more, and '
+        'Close closes it', (tester) async {
+      setWindow(tester, const Size(400, 800));
+      roomQuotes().add('thread-1', _waiting);
+      await pump(tester);
+      await openFromChip(tester);
+      setWindow(tester, const Size(1600, 900));
+      await tester.pumpAndSettle();
+      expect(find.byType(ChatInput), findsOneWidget, reason: 'beside');
+
+      setWindow(tester, const Size(400, 800));
+      await tester.pumpAndSettle();
+      expect(find.byType(ChatInput), findsNothing, reason: 'covered');
+      expect(find.byType(PdfViewerPane), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pumpAndSettle();
+      expect(find.byType(PdfViewerPane), findsNothing);
+    });
+
+    testWidgets(
+        'narrowed again, it opens over the chat once more and Close '
+        'closes it', (tester) async {
+      setWindow(tester, const Size(900, 800));
+      roomQuotes().add('thread-1', _waiting);
+      await pump(tester);
+      await openFromChip(tester);
+      setWindow(tester, const Size(1600, 900));
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsNothing, reason: 'beside');
+
+      setWindow(tester, const Size(900, 800));
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsOneWidget);
+      expect(find.byType(PdfViewerPane), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pumpAndSettle();
+      expect(find.byType(PdfViewerPane), findsNothing);
+
+      setWindow(tester, const Size(1600, 900));
+      await tester.pumpAndSettle();
+      expect(find.byType(PdfViewerPane), findsNothing);
+    });
+
+    testWidgets(
+        'a window still too crowded for a pane keeps the same dialog as '
+        'it resizes', (tester) async {
+      setWindow(tester, const Size(900, 800));
+      roomQuotes().add('thread-1', _waiting);
+      await pump(tester);
+      await openFromChip(tester);
+      final viewer = tester.state(find.byType(PdfViewerPane));
+
+      setWindow(tester, const Size(900, 700));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(Dialog), findsOneWidget);
+      expect(tester.state(find.byType(PdfViewerPane)), same(viewer));
+    });
+
+    testWidgets(
+        "a screen the viewer didn't open stays over it when the window "
+        'widens. The PDF goes beside the chat once it closes', (tester) async {
+      setWindow(tester, const Size(900, 800));
+      roomQuotes().add('thread-1', _waiting);
+      await pump(tester);
+      await openFromChip(tester);
+      unawaited(
+        Navigator.of(tester.element(find.byType(ChatInput))).push(
+          DialogRoute<void>(
+            context: tester.element(find.byType(ChatInput)),
+            barrierDismissible: false,
+            builder: (context) => TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Stay signed in'),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      setWindow(tester, const Size(1600, 900));
+      await tester.pumpAndSettle();
+      expect(find.text('Stay signed in'), findsOneWidget);
+      expect(
+        find.ancestor(
+          of: find.byType(PdfViewerPane),
+          matching: find.byType(Dialog),
+        ),
+        findsOneWidget,
+        reason: 'still in its dialog',
+      );
+
+      await tester.tap(find.text('Stay signed in'));
+      await tester.pumpAndSettle();
+      expect(find.text('Stay signed in'), findsNothing);
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.byType(PdfViewerPane), findsOneWidget);
+      expect(find.byType(ChatInput), findsOneWidget);
+    });
+
+    for (final (narrowed, size, asDialog) in [
+      ('a phone', const Size(400, 800), false),
+      ('a window too crowded for a pane', const Size(900, 800), true),
+    ]) {
+      testWidgets(
+          'a screen over the room stays on top when the window narrows to '
+          '$narrowed. The PDF opens over the chat once it closes',
+          (tester) async {
+        setWindow(tester, const Size(1600, 900));
+        roomQuotes().add('thread-1', _waiting);
+        await pump(tester);
+        await openFromChip(tester);
+        expect(find.byType(ChatInput), findsOneWidget, reason: 'beside');
+        // Closed by removing its route, as the sign-out warning's host does.
+        unawaited(
+          Navigator.of(tester.element(find.byType(ChatInput))).push(
+            DialogRoute<void>(
+              context: tester.element(find.byType(ChatInput)),
+              barrierDismissible: false,
+              builder: (context) => TextButton(
+                onPressed: () =>
+                    Navigator.of(context).removeRoute(ModalRoute.of(context)!),
+                child: const Text('Stay signed in'),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        setWindow(tester, size);
+        await tester.pumpAndSettle();
+        expect(find.text('Stay signed in'), findsOneWidget);
+        expect(find.byType(PdfViewerPane), findsNothing, reason: 'not over it');
+
+        await tester.tap(find.text('Stay signed in'));
+        await tester.pumpAndSettle();
+        expect(find.text('Stay signed in'), findsNothing);
+        expect(find.byType(PdfViewerPane), findsOneWidget);
+        expect(
+          find.byType(Dialog),
+          asDialog ? findsOneWidget : findsNothing,
+        );
+      });
+    }
+
+    testWidgets(
+        'a password prompt over the dialog stays when the window widens. '
+        'The PDF goes beside the chat once it is answered', (tester) async {
+      setWindow(tester, const Size(900, 800));
+      roomQuotes().add('thread-1', _waiting);
+      await pump(tester);
+      await openFromChip(tester);
+      final answer = views.last.passwordProvider();
+      await tester.pumpAndSettle();
+
+      setWindow(tester, const Size(1600, 900));
+      await tester.pumpAndSettle();
+      expect(find.text('Password required'), findsOneWidget);
+
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(await answer, isNull);
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.byType(PdfViewerPane), findsOneWidget);
+      expect(find.byType(ChatInput), findsOneWidget);
+    });
+
+    testWidgets(
+        'a menu open over the dialog stays when the window widens. The PDF '
+        'goes beside the chat once it closes, and Close then closes it',
+        (tester) async {
+      setWindow(tester, const Size(900, 800));
+      roomQuotes().add('thread-1', _waiting);
+      await pump(tester);
+      await openFromChip(tester);
+      await tester.tap(find.byTooltip('More'));
+      await tester.pumpAndSettle();
+      final menu = find.byType(PopupMenuItem<VoidCallback>);
+      expect(menu, findsWidgets);
+
+      setWindow(tester, const Size(1600, 900));
+      await tester.pumpAndSettle();
+      expect(menu, findsWidgets);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(menu, findsNothing);
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.byType(PdfViewerPane), findsOneWidget);
+      expect(find.byType(ChatInput), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pumpAndSettle();
+      expect(find.byType(PdfViewerPane), findsNothing);
+    });
   });
 
   group('quotes in the conversation', () {
