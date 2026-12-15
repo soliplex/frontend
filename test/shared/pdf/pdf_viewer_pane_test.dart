@@ -1,6 +1,8 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:soliplex_client/soliplex_client.dart'
@@ -10,6 +12,7 @@ import 'package:soliplex_design/soliplex_design.dart';
 import 'package:soliplex_frontend/src/shared/download_feedback.dart';
 import 'package:soliplex_frontend/src/shared/notice_pill.dart';
 import 'package:soliplex_frontend/src/shared/pdf/pdf_document_view.dart';
+import 'package:soliplex_frontend/src/shared/pdf/pdf_header_layout.dart';
 import 'package:soliplex_frontend/src/shared/pdf/pdf_source.dart';
 import 'package:soliplex_frontend/src/shared/pdf/pdf_toc.dart';
 import 'package:soliplex_frontend/src/shared/pdf/pdf_viewer_pane.dart';
@@ -134,13 +137,6 @@ void main() {
     await tester.tapAt(const Offset(4, 4));
     await tester.pumpAndSettle();
     return checked;
-  }
-
-  Future<void> openMenuItem(WidgetTester tester, String label) async {
-    await tester.tap(find.byTooltip('More'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(label));
-    await tester.pumpAndSettle();
   }
 
   group('opening', () {
@@ -310,24 +306,6 @@ void main() {
             matching: find.byType(SoliplexButton),
           ),
         );
-
-    testWidgets('sits in the header, not the menu, and starts the download',
-        (tester) async {
-      await pump(tester, bytesSource());
-      await tester.pump();
-      views.ready();
-      await tester.pump();
-
-      await tester.tap(find.byTooltip('More'));
-      await tester.pumpAndSettle();
-      expect(find.text('Download'), findsNothing);
-      await tester.tapAt(Offset.zero);
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.byTooltip('Download'));
-      await tester.pump();
-      expect(starts, 1);
-    });
 
     testWidgets('asks to start from within the viewer, which is on screen',
         (tester) async {
@@ -1001,6 +979,371 @@ void main() {
     });
   });
 
+  group('title', () {
+    const longTitle = 'a-quarterly-report-on-retrieval-quality-and-latency-'
+        'across-every-deployment-region.pdf';
+
+    testWidgets('Copy file name copies the whole title', (tester) async {
+      final copied = <String>[];
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied.add((call.arguments as Map)['text'] as String);
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      await pump(tester, bytesSource(title: longTitle));
+
+      await tester.tap(find.byTooltip('Copy file name'));
+      await tester.pump();
+
+      expect(copied, [longTitle]);
+      await tester.pump(const Duration(seconds: 2));
+    });
+
+    testWidgets('hovering the title shows the whole name', (tester) async {
+      await pump(tester, bytesSource(title: longTitle));
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+
+      await mouse.moveTo(tester.getCenter(find.text(longTitle)));
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(find.text(longTitle), findsNWidgets(2));
+    });
+
+    testWidgets(
+        'a long title ends in an ellipsis, with Copy file name on screen, at '
+        'the narrowest pane', (tester) async {
+      tester.view.physicalSize = const Size(PdfViewerPane.minWidth, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await pump(tester, bytesSource(title: longTitle), canDownload: false);
+
+      final title = tester.getRect(find.text(longTitle));
+      final copy = tester.getRect(find.byTooltip('Copy file name'));
+      expect(title.right, lessThanOrEqualTo(copy.left));
+      expect(copy.right, lessThanOrEqualTo(PdfViewerPane.minWidth));
+      expect(
+        tester
+            .renderObject<RenderParagraph>(
+              find.descendant(
+                of: find.text(longTitle),
+                matching: find.byType(RichText),
+              ),
+            )
+            .didExceedMaxLines,
+        isTrue,
+      );
+    });
+  });
+
+  group('header layout', () {
+    const view = 'View';
+    const download = 'Download';
+    const search = 'Search in document';
+    const expand = 'Expand viewer';
+    const all = {view, download, search, expand};
+    const touch = TargetPlatform.android;
+    const desktop = TargetPlatform.macOS;
+
+    void setWidth(WidgetTester tester, double width) {
+      tester.view.physicalSize = Size(width, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+    }
+
+    /// Opens a document with every collapsible control: View (from its
+    /// cited pages), Download, Search and Expand.
+    Future<void> open(
+      WidgetTester tester, {
+      PdfViewerSource? source,
+      VoidCallback? onExpand,
+    }) async {
+      await pump(
+        tester,
+        source ?? bytesSource(),
+        citedPages: const {2},
+        expand: PdfExpand(reset: false, onPressed: onExpand ?? () {}),
+      );
+      await tester.pump();
+      views.ready();
+      await tester.pump();
+    }
+
+    testWidgets(
+      'sizes its controls as the theme sizes an IconButton',
+      (tester) async {
+        late ThemeData theme;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: soliplexLightTheme(),
+            home: Builder(
+              builder: (context) {
+                theme = Theme.of(context);
+                return Center(
+                  child: IconButton(
+                    icon: const Icon(Icons.close),
+                    onPressed: () {},
+                  ),
+                );
+              },
+            ),
+          ),
+        );
+
+        expect(
+          tester.getSize(find.byType(IconButton)).width,
+          pdfHeaderButtonWidth(theme),
+        );
+      },
+      variant: TargetPlatformVariant(const {touch, desktop}),
+    );
+
+    for (final (platform, rows) in [
+      (
+        touch,
+        [
+          (544.0, false, all, false),
+          (543.0, false, {search, expand}, true),
+          (496.0, false, {search, expand}, true),
+          (495.0, false, {expand}, true),
+          (448.0, false, {expand}, true),
+          (447.0, false, <String>{}, true),
+          (400.0, false, <String>{}, true),
+          (592.0, true, all, true),
+          (591.0, true, {download, search, expand}, true),
+          (544.0, true, {download, search, expand}, true),
+          (543.0, true, {search, expand}, true),
+        ],
+      ),
+      (
+        desktop,
+        [
+          (480.0, false, all, false),
+          (479.0, false, {search, expand}, true),
+          (440.0, false, {search, expand}, true),
+          (439.0, false, {expand}, true),
+          (400.0, false, {expand}, true),
+          (399.0, false, <String>{}, true),
+          (360.0, false, <String>{}, true),
+          (520.0, true, all, true),
+          (519.0, true, {download, search, expand}, true),
+          (480.0, true, {download, search, expand}, true),
+          (479.0, true, {search, expand}, true),
+        ],
+      ),
+    ]) {
+      for (final (width, isLink, shown, more) in rows) {
+        final kind = isLink ? 'a link' : 'a fetched file';
+        testWidgets(
+          '$kind at $width px shows ${shown.isEmpty ? 'no control' : shown}'
+          '${more ? ' and More' : ''}',
+          (tester) async {
+            setWidth(tester, width);
+            await open(tester, source: isLink ? linkSource : null);
+
+            for (final control in all) {
+              expect(
+                find.byTooltip(control),
+                shown.contains(control) ? findsOneWidget : findsNothing,
+                reason: control,
+              );
+            }
+            expect(
+                find.byTooltip('More'), more ? findsOneWidget : findsNothing);
+
+            final titleColumn = tester.getSize(
+              find
+                  .ancestor(
+                    of: find.text(isLink ? 'paper.pdf' : 'report.pdf'),
+                    matching: find.byType(Expanded),
+                  )
+                  .first,
+            );
+            final copy = tester.getSize(find.byTooltip('Copy file name'));
+            expect(
+              titleColumn.width - copy.width,
+              greaterThanOrEqualTo(pdfHeaderTitleFloor),
+            );
+          },
+          variant: TargetPlatformVariant.only(platform),
+        );
+      }
+    }
+
+    testWidgets(
+        'puts Zoom first and More beside Close, the next control to move '
+        'into More beside it', (tester) async {
+      await open(tester, source: linkSource);
+
+      const tooltips = [
+        'Zoom out',
+        'Zoom in',
+        expand,
+        search,
+        download,
+        view,
+        'More',
+        'Close',
+      ];
+      final lefts = [
+        for (final tooltip in tooltips)
+          tester.getTopLeft(find.byTooltip(tooltip)).dx,
+      ];
+      expect(lefts, orderedEquals([...lefts]..sort()), reason: '$tooltips');
+    });
+
+    group('View before the document opens', () {
+      bool viewEnabled(WidgetTester tester) => tester
+          .widget<PopupMenuButton<VoidCallback?>>(
+            find.ancestor(
+              of: find.byTooltip(view),
+              matching: find.byType(PopupMenuButton<VoidCallback?>),
+            ),
+          )
+          .enabled;
+
+      Set<String> shownControls() => {
+            for (final control in all)
+              if (find.byTooltip(control).evaluate().isNotEmpty) control,
+          };
+
+      testWidgets('counts toward the layout before the document opens',
+          (tester) async {
+        setWidth(tester, 500);
+        await pump(
+          tester,
+          bytesSource(),
+          citedPages: const {2},
+          expand: PdfExpand(reset: false, onPressed: () {}),
+        );
+        await tester.pump();
+        final before = shownControls();
+        final moreBefore = find.byTooltip('More').evaluate().length;
+        expect(before, {search, expand});
+        expect(moreBefore, 1);
+
+        views.ready();
+        await tester.pump();
+
+        expect(shownControls(), before);
+        expect(find.byTooltip('More'), findsNWidgets(moreBefore));
+      });
+
+      testWidgets('is disabled until the document opens', (tester) async {
+        await pump(tester, bytesSource(), citedPages: const {2});
+        await tester.pump();
+        expect(viewEnabled(tester), isFalse);
+
+        views.ready();
+        await tester.pump();
+        expect(viewEnabled(tester), isTrue);
+      });
+
+      testWidgets('stays disabled when the document has none of its options',
+          (tester) async {
+        await pump(tester, bytesSource(), citedPages: const {9});
+        await tester.pump();
+        views.ready();
+        await tester.pump();
+
+        expect(viewEnabled(tester), isFalse);
+      });
+    });
+
+    group('More at the narrowest pane', () {
+      Future<void> choose(WidgetTester tester, String label) async {
+        await tester.tap(find.byTooltip('More'));
+        await tester.pumpAndSettle();
+        // The entry takes the tap, not its text.
+        await tester.tap(
+          find.ancestor(
+            of: find.text(label),
+            matching: find.byWidgetPredicate((w) => w is PopupMenuItem),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      testWidgets(
+          'lists the moved controls in header order, View as a section, '
+          'then its own', (tester) async {
+        setWidth(tester, PdfViewerPane.minWidth);
+        await open(tester, source: linkSource);
+
+        await tester.tap(find.byTooltip('More'));
+        await tester.pumpAndSettle();
+
+        const labels = [
+          expand,
+          search,
+          download,
+          'View',
+          'Only cited pages',
+          'Open in browser',
+        ];
+        final tops = [
+          for (final label in labels) tester.getTopLeft(find.text(label)).dy,
+        ];
+        expect(tops, orderedEquals([...tops]..sort()), reason: '$labels');
+      });
+
+      testWidgets('toggles a View option', (tester) async {
+        setWidth(tester, PdfViewerPane.minWidth);
+        await open(tester);
+
+        await choose(tester, 'Only cited pages');
+
+        expect(views.document.onlyPages.last, {2});
+      });
+
+      testWidgets('opens and closes the search bar', (tester) async {
+        setWidth(tester, PdfViewerPane.minWidth);
+        await open(tester);
+
+        await choose(tester, search);
+        expect(find.byType(TextField), findsOneWidget);
+
+        await choose(tester, 'Close search');
+        expect(find.byType(TextField), findsNothing);
+      });
+
+      testWidgets('offers no download while one runs', (tester) async {
+        setWidth(tester, PdfViewerPane.minWidth);
+        await open(tester);
+
+        await choose(tester, download);
+
+        downloadState.value = const DownloadRunning();
+        await tester.tap(find.byTooltip('More'));
+        await tester.pumpAndSettle();
+        final entry = tester.widget<PopupMenuItem<VoidCallback?>>(
+          find.ancestor(
+            of: find.text('Downloading'),
+            matching: find.byType(PopupMenuItem<VoidCallback?>),
+          ),
+        );
+        expect(entry.enabled, isFalse);
+      });
+
+      testWidgets('expands the viewer', (tester) async {
+        var expanded = 0;
+        setWidth(tester, PdfViewerPane.minWidth);
+        await open(tester, onExpand: () => expanded++);
+
+        await choose(tester, expand);
+
+        expect(expanded, 1);
+      });
+    });
+  });
+
   group('controls', () {
     testWidgets('searches as the user types and steps through matches',
         (tester) async {
@@ -1064,33 +1407,51 @@ void main() {
       expect(find.text('No matches'), findsOneWidget);
     });
 
-    testWidgets('zooms from the menu', (tester) async {
+    testWidgets('zooms from the header', (tester) async {
       await pump(tester, bytesSource());
       await tester.pump();
       views.ready();
       await tester.pump();
 
-      await openMenuItem(tester, 'Zoom in');
-      await openMenuItem(tester, 'Zoom out');
+      await tester.tap(find.byTooltip('Zoom in'));
+      await tester.tap(find.byTooltip('Zoom out'));
       expect(views.document.calls, ['zoomIn', 'zoomOut']);
     });
 
-    testWidgets('offers the browser for links only', (tester) async {
+    testWidgets('disables zoom until the document opens', (tester) async {
+      IconButton zoom(String tooltip) => tester.widget<IconButton>(
+            find.ancestor(
+              of: find.byTooltip(tooltip),
+              matching: find.byType(IconButton),
+            ),
+          );
+      await pump(tester, bytesSource());
+      await tester.pump();
+
+      expect(zoom('Zoom in').onPressed, isNull);
+      expect(zoom('Zoom out').onPressed, isNull);
+
+      views.ready();
+      await tester.pump();
+      expect(zoom('Zoom in').onPressed, isNotNull);
+      expect(zoom('Zoom out').onPressed, isNotNull);
+    });
+
+    testWidgets('shows no More for a fetched file with room for every control',
+        (tester) async {
       await pump(tester, bytesSource());
       await tester.pump();
       views.ready();
       await tester.pump();
-      await tester.tap(find.byTooltip('More'));
-      await tester.pumpAndSettle();
-      expect(find.text('Open in browser'), findsNothing);
-      await tester.tapAt(Offset.zero);
-      await tester.pumpAndSettle();
 
+      expect(find.byTooltip('More'), findsNothing);
+    });
+
+    testWidgets('offers the browser in More for a link', (tester) async {
       await pump(tester, linkSource, canDownload: false);
       views.ready();
       await tester.tap(find.byTooltip('More'));
       await tester.pumpAndSettle();
-      expect(find.text('Download'), findsNothing);
       expect(find.text('Open in browser'), findsOneWidget);
     });
 

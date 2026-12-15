@@ -8,6 +8,7 @@ import 'package:soliplex_client/soliplex_client.dart'
 import 'package:soliplex_design/soliplex_design.dart';
 import 'package:soliplex_logging/soliplex_logging.dart';
 
+import '../copy_button.dart';
 import '../download_feedback.dart';
 import '../file_size.dart';
 import '../markdown/launch_markdown_link.dart';
@@ -18,6 +19,7 @@ import '../selectable_content.dart';
 import 'heading_inference.dart';
 import 'pdf_document_view.dart';
 import 'pdf_fetch_failure.dart';
+import 'pdf_header_layout.dart';
 import 'pdf_password_dialog.dart';
 import 'pdf_source.dart';
 import 'pdf_toc.dart';
@@ -89,7 +91,9 @@ class PdfViewerPane extends StatefulWidget {
     this.expand,
   });
 
-  /// Narrower than this, the header's controls stop fitting.
+  /// The narrowest the viewer gets beside the conversation, and the
+  /// narrowest the conversation keeps beside it. A window without room for
+  /// both opens the viewer over the conversation.
   static const minWidth = 360.0;
 
   /// The width of the table of contents beside the document.
@@ -790,6 +794,13 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
 
   /// The View menu's entries for what the document offers; empty when it
   /// offers none.
+  /// Whether the View menu can have entries, known before the document
+  /// opens: [_viewOptions] draws on these three alone.
+  bool get _offersView =>
+      widget.citedPages != null ||
+      widget.passage != null ||
+      widget.loadIndexedText != null;
+
   List<_ViewOption> _viewOptions(PdfDocumentController document) => [
         if (_citedPagesShown != null)
           (
@@ -896,6 +907,7 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
                     }),
             contentsOpen: _contentsOpen && _wide,
             onSearch: _toggleSearch,
+            offersView: _offersView,
             viewOptions: document == null || _viewOptions(document).isEmpty
                 ? null
                 : () => _viewOptions(document),
@@ -1220,6 +1232,69 @@ class _ScrollProgress extends StatelessWidget {
       });
 }
 
+extension on PdfExpand {
+  /// The icon and label of the control.
+  (IconData, String) get _affordance => reset
+      ? (Icons.close_fullscreen, 'Reset layout')
+      : (Icons.open_in_full, 'Expand viewer');
+}
+
+/// A More menu entry: [label] beside [icon], disabled when [action] is null.
+PopupMenuItem<VoidCallback?> _menuEntry(
+  String label,
+  IconData icon,
+  VoidCallback? action,
+) =>
+    PopupMenuItem(
+      value: action,
+      enabled: action != null,
+      child: ListTile(leading: Icon(icon), title: Text(label)),
+    );
+
+/// Download's entry in More, as [download] stands when the menu opens.
+PopupMenuItem<VoidCallback?> _downloadEntry(
+  BuildContext context,
+  PdfDownload download,
+) {
+  final state = download.state();
+  final (icon, label) = state.affordance;
+  return _menuEntry(
+    label,
+    icon,
+    state.canStart ? () => download.start(context) : null,
+  );
+}
+
+/// The View menu's entries, one checked item per option.
+List<PopupMenuEntry<VoidCallback?>> _viewEntries(List<_ViewOption> options) => [
+      for (final option in options)
+        CheckedPopupMenuItem(
+          value: option.onToggle,
+          enabled: option.onToggle != null,
+          checked: option.checked,
+          child: switch (option.note) {
+            null => Text(option.label),
+            final note => Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(option.label),
+                  // Takes the entry's colour, greyed when fixed,
+                  // where bodySmall would bring its own.
+                  Builder(
+                    builder: (context) => Text(
+                      note,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: DefaultTextStyle.of(context).style.color,
+                          ),
+                    ),
+                  ),
+                ],
+              ),
+          },
+        ),
+    ];
+
 class _Header extends StatelessWidget {
   const _Header({
     required this.source,
@@ -1230,6 +1305,7 @@ class _Header extends StatelessWidget {
     required this.onContents,
     required this.readingContents,
     required this.contentsOpen,
+    required this.offersView,
     required this.viewOptions,
     required this.onZoomIn,
     required this.onZoomOut,
@@ -1256,8 +1332,14 @@ class _Header extends StatelessWidget {
   final bool readingContents;
   final bool contentsOpen;
 
-  /// The View menu's entries, read as it opens; null hides the menu.
+  /// Whether the header has a View menu.
+  final bool offersView;
+
+  /// The View menu's entries, read as it opens; null disables the menu,
+  /// which stays in place.
   final List<_ViewOption> Function()? viewOptions;
+
+  /// Zoom in and Zoom out; null disables both buttons, which stay in place.
   final VoidCallback? onZoomIn;
   final VoidCallback? onZoomOut;
   final PdfDownload? download;
@@ -1265,26 +1347,121 @@ class _Header extends StatelessWidget {
   final PdfExpand? expand;
   final VoidCallback onClose;
 
+  String get _searchLabel => searching ? 'Close search' : 'Search in document';
+
   @override
   Widget build(BuildContext context) {
+    final buttons = _buttons(context);
+    return LayoutBuilder(
+      builder: (_, constraints) {
+        final layout = layOutPdfHeader(
+          width: constraints.maxWidth,
+          buttonWidth: pdfHeaderButtonWidth(Theme.of(context)),
+          controls: buttons.keys.toSet(),
+          moreHasOwnEntries: onOpenExternally != null,
+        );
+        return _row(context, buttons, layout.shown, more: layout.more);
+      },
+    );
+  }
+
+  /// The buttons of the collapsible controls this header has.
+  Map<PdfHeaderControl, Widget> _buttons(BuildContext context) => {
+        if (offersView)
+          PdfHeaderControl.view: PopupMenuButton<VoidCallback?>(
+            tooltip: 'View',
+            icon: const Icon(Icons.tune),
+            enabled: viewOptions != null,
+            onSelected: (toggle) => toggle?.call(),
+            itemBuilder: (_) => _viewEntries(viewOptions?.call() ?? const []),
+          ),
+        if (download case final download?)
+          PdfHeaderControl.download: _HeaderDownload(
+            key: ValueKey(source.cacheKey),
+            download: download,
+          ),
+        PdfHeaderControl.search: IconButton(
+          tooltip: _searchLabel,
+          isSelected: searching,
+          icon: const Icon(Icons.search),
+          onPressed: canSearch ? onSearch : null,
+        ),
+        if (expand case final expand?)
+          PdfHeaderControl.expand: IconButton(
+            tooltip: expand._affordance.$2,
+            icon: Icon(expand._affordance.$1),
+            onPressed: expand.onPressed,
+          ),
+      };
+
+  /// More's entries, read as the menu opens: the [collapsed] controls in
+  /// header order, then its own.
+  List<PopupMenuEntry<VoidCallback?>> _moreEntries(
+    BuildContext context,
+    Set<PdfHeaderControl> collapsed,
+  ) {
+    final entries = [
+      for (final control in PdfHeaderControl.values.reversed)
+        if (collapsed.contains(control)) ..._entriesFor(context, control),
+    ];
+    return [
+      ...entries,
+      if (onOpenExternally case final open?) ...[
+        if (entries.isNotEmpty) const PopupMenuDivider(),
+        _menuEntry('Open in browser', Icons.open_in_new, open),
+      ],
+    ];
+  }
+
+  /// [control]'s entries in More. The View menu's are listed only once it
+  /// has some, under a heading.
+  List<PopupMenuEntry<VoidCallback?>> _entriesFor(
+    BuildContext context,
+    PdfHeaderControl control,
+  ) =>
+      switch (control) {
+        PdfHeaderControl.view => [
+            if (viewOptions case final options?) ...[
+              PopupMenuItem(
+                enabled: false,
+                child: Text(
+                  'View',
+                  style: Theme.of(context).textTheme.labelMedium,
+                ),
+              ),
+              ..._viewEntries(options()),
+            ],
+          ],
+        PdfHeaderControl.download => [
+            if (download case final download?)
+              _downloadEntry(context, download),
+          ],
+        PdfHeaderControl.search => [
+            _menuEntry(_searchLabel, Icons.search, canSearch ? onSearch : null),
+          ],
+        PdfHeaderControl.expand => [
+            if (expand case final expand?)
+              _menuEntry(
+                expand._affordance.$2,
+                expand._affordance.$1,
+                expand.onPressed,
+              ),
+          ],
+      };
+
+  Widget _row(
+    BuildContext context,
+    Map<PdfHeaderControl, Widget> buttons,
+    Set<PdfHeaderControl> shown, {
+    required bool more,
+  }) {
     final theme = Theme.of(context);
     final muted = theme.textTheme.bodySmall?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
     );
     final status = this.status;
-    final menu = <(String, IconData, VoidCallback)>[
-      if (onZoomIn case final zoomIn?) ('Zoom in', Icons.zoom_in, zoomIn),
-      if (onZoomOut case final zoomOut?) ('Zoom out', Icons.zoom_out, zoomOut),
-      if (onOpenExternally case final open?)
-        ('Open in browser', Icons.open_in_new, open),
-    ];
     return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        SoliplexSpacing.s3,
-        SoliplexSpacing.s2,
-        SoliplexSpacing.s1,
-        SoliplexSpacing.s2,
-      ),
+      padding: pdfHeaderPadding,
       child: Row(
         children: [
           // The contents take the file icon's place, where a reader's
@@ -1320,14 +1497,32 @@ class _Header extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                // Selectable, as the app's other viewer titles are.
-                SelectableContent(
-                  child: Text(
-                    source.title,
-                    style: theme.textTheme.titleSmall,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: Tooltip(
+                        message: source.title,
+                        // The title's own text already names it to a
+                        // screen reader.
+                        excludeFromSemantics: true,
+                        // Selectable, as the app's other viewer titles are.
+                        child: SelectableContent(
+                          child: Text(
+                            source.title,
+                            style: theme.textTheme.titleSmall,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ),
+                    ),
+                    CopyButton(
+                      text: source.title,
+                      tooltip: 'Copy file name',
+                      iconSize: pdfHeaderCopyIconSize,
+                    ),
+                  ],
                 ),
                 if (status == null)
                   Text(
@@ -1358,79 +1553,31 @@ class _Header extends StatelessWidget {
               ],
             ),
           ),
-          if (viewOptions case final options?)
-            PopupMenuButton<VoidCallback?>(
-              tooltip: 'View',
-              icon: const Icon(Icons.tune),
-              onSelected: (toggle) => toggle?.call(),
-              itemBuilder: (context) => [
-                for (final option in options())
-                  CheckedPopupMenuItem(
-                    value: option.onToggle,
-                    enabled: option.onToggle != null,
-                    checked: option.checked,
-                    child: switch (option.note) {
-                      null => Text(option.label),
-                      final note => Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(option.label),
-                            // Takes the entry's colour, greyed when fixed,
-                            // where bodySmall would bring its own.
-                            Builder(
-                              builder: (context) => Text(
-                                note,
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .bodySmall
-                                    ?.copyWith(
-                                      color: DefaultTextStyle.of(context)
-                                          .style
-                                          .color,
-                                    ),
-                              ),
-                            ),
-                          ],
-                        ),
-                    },
-                  ),
-              ],
-            ),
           IconButton(
-            tooltip: searching ? 'Close search' : 'Search in document',
-            isSelected: searching,
-            icon: const Icon(Icons.search),
-            onPressed: canSearch ? onSearch : null,
+            tooltip: 'Zoom out',
+            icon: const Icon(Icons.zoom_out),
+            onPressed: onZoomOut,
           ),
-          if (download case final download?)
-            _HeaderDownload(
-              key: ValueKey(source.cacheKey),
-              download: download,
-            ),
-          if (menu.isNotEmpty)
-            PopupMenuButton<VoidCallback>(
+          IconButton(
+            tooltip: 'Zoom in',
+            icon: const Icon(Icons.zoom_in),
+            onPressed: onZoomIn,
+          ),
+          // In reverse of the order they move into More, so the next one to
+          // move is the last of them.
+          for (final control in PdfHeaderControl.values.reversed)
+            if (buttons[control] case final button?
+                when shown.contains(control))
+              button,
+          if (more)
+            PopupMenuButton<VoidCallback?>(
               tooltip: 'More',
               icon: const Icon(Icons.more_vert),
-              onSelected: (action) => action(),
-              itemBuilder: (context) => [
-                for (final (label, icon, action) in menu)
-                  PopupMenuItem(
-                    value: action,
-                    child: ListTile(
-                      leading: Icon(icon),
-                      title: Text(label),
-                    ),
-                  ),
-              ],
-            ),
-          if (expand case final expand?)
-            IconButton(
-              tooltip: expand.reset ? 'Reset layout' : 'Expand viewer',
-              icon: Icon(
-                expand.reset ? Icons.close_fullscreen : Icons.open_in_full,
+              onSelected: (action) => action?.call(),
+              itemBuilder: (_) => _moreEntries(
+                context,
+                buttons.keys.toSet().difference(shown),
               ),
-              onPressed: expand.onPressed,
             ),
           IconButton(
             tooltip: 'Close',

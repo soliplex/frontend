@@ -1545,12 +1545,24 @@ void main() {
         'goes beside the chat once it closes, and Close then closes it',
         (tester) async {
       setWindow(tester, const Size(900, 800));
-      roomQuotes().add('thread-1', _waiting);
+      // A link, whose More always has Open in browser.
+      api.nextThreadHistory = ThreadHistory(
+        messages: [
+          TextMessage(
+            id: 'a1',
+            user: ChatUser.assistant,
+            createdAt: DateTime(2026, 3, 1),
+            text: '[the paper](https://example.com/paper.pdf)',
+          ),
+        ],
+      );
       await pump(tester);
-      await openFromChip(tester);
+      await tester.tap(find.text('the paper', findRichText: true));
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsOneWidget);
       await tester.tap(find.byTooltip('More'));
       await tester.pumpAndSettle();
-      final menu = find.byType(PopupMenuItem<VoidCallback>);
+      final menu = find.byType(PopupMenuItem<VoidCallback?>);
       expect(menu, findsWidgets);
 
       setWindow(tester, const Size(1600, 900));
