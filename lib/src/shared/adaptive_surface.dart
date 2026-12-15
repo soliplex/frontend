@@ -15,7 +15,10 @@ bool presentsAsDialog(BuildContext context) =>
 ///
 /// Both open and close with no transition: the default fade and slide read
 /// as a flash when the user expects an immediate jump to what they tapped.
-/// The dialog's barrier dismisses it.
+/// A caller that moves a keyed widget out of the route as it closes relies
+/// on this. The route has no closing animation. Its subtree leaves the tree
+/// in the next build after it pops, so the key is never in two places. The
+/// dialog's barrier dismisses it.
 Future<T?> presentAdaptively<T>(
   BuildContext context, {
   required Widget Function(bool asDialog) build,

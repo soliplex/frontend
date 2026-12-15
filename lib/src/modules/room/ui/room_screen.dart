@@ -477,6 +477,11 @@ class _RoomScreenState extends State<RoomScreen> {
   /// search field — stays there rather than moving to the composer.
   final _pdfPaneFocus = FocusNode(debugLabel: 'PDF viewer');
 
+  /// Keeps the open PDF's viewer, with its document, place, search and
+  /// password, as it moves between the pane beside the chat and the route
+  /// over it.
+  final _pdfViewerKey = GlobalKey(debugLabel: 'PDF viewer');
+
   /// The databases the room's RAG skills search, read from the loaded room.
   /// [RagDatabaseScope.none] until the room manifest lands, so nothing is
   /// sent for a room not yet known to have a choice.
@@ -1893,8 +1898,9 @@ class _RoomScreenState extends State<RoomScreen> {
     final roomName = room?.name ?? widget.roomId;
     final sidebarHidden =
         widget.threadSidebarHidden.isOn.watch(context) || _pdfExpanded;
-    // Under a page the room is offstage and not laid out, so the
-    // LayoutBuilder in [_withPdfViewer] cannot see the content area widen.
+    // Under a page the room is offstage. The LayoutBuilder in
+    // [_withPdfViewer] keeps the constraints it last had, so it cannot see
+    // the content area widen.
     // [presentsAsDialog] subscribes the room to the window's size, so the
     // room rebuilds as the window changes. Once the window fits a dialog, the
     // page comes down. Layout then puts the viewer beside the chat or in a
@@ -2236,10 +2242,19 @@ class _RoomScreenState extends State<RoomScreen> {
               final fits = showHeader &&
                   total >= 2 * PdfViewerPane.minWidth + _PdfPaneDivider.width;
               final beside = target != null && fits && !_pdfPresented;
+              final holdViewer = target != null &&
+                  !fits &&
+                  _presentedPdfRoute == null &&
+                  _pdfViewerKey.currentContext != null;
               // The viewer is presented only while the room is the top
               // screen, never over a screen such as a sign-out warning.
-              // Reading isCurrentOf also runs this layout again once the room
-              // is on top, which presents a viewer that had to wait.
+              // Reading isCurrentOf runs this layout again once the room is
+              // on top, which presents a viewer that had to wait. It also
+              // runs this layout as the presented viewer covers the room. In
+              // that frame the route builds first and takes [_pdfViewerKey]
+              // from the held viewer. [_presentedPdfRoute] is set by then.
+              // The held viewer drops out of the row. Without this layout,
+              // Flutter reports a duplicate GlobalKey.
               final roomOnTop = ModalRoute.isCurrentOf(context) ?? false;
               if (target != null && !fits && roomOnTop) {
                 _presentPdfAfterFrame();
@@ -2262,6 +2277,32 @@ class _RoomScreenState extends State<RoomScreen> {
               return Row(
                 children: [
                   Expanded(child: chat),
+                  // Holds the viewer, unseen, until the route presenting it
+                  // builds and takes it. That is a frame later, or once a
+                  // screen over the room closes. Offstage still lays the
+                  // viewer out. At the opening zoom,
+                  // [KeepPlaceSizeDelegateProvider] refits the zoom to that
+                  // width. At zero width the fit is the whole document, which
+                  // sends the reader back to the first page.
+                  if (holdViewer)
+                    SizedBox(
+                      width: 0,
+                      child: OverflowBox(
+                        minWidth: PdfViewerPane.minWidth,
+                        maxWidth: PdfViewerPane.minWidth,
+                        alignment: Alignment.centerLeft,
+                        child: Offstage(
+                          child: KeyedSubtree(
+                            key: _pdfViewerKey,
+                            child: _buildPdfPane(
+                              target,
+                              page: _pdfPage,
+                              onClose: _closePdf,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                   if (beside) ...[
                     _PdfPaneDivider(
                       onDrag: (dx) => setState(() {
@@ -2274,16 +2315,22 @@ class _RoomScreenState extends State<RoomScreen> {
                       child: Focus(
                         focusNode: _pdfPaneFocus,
                         skipTraversal: true,
-                        child: _buildPdfPane(
-                          target,
-                          page: _pdfPage,
-                          onClose: _closePdf,
-                          expand: canExpand
-                              ? PdfExpand(reset: false, onPressed: _expandPdf)
-                              : PdfExpand(
-                                  reset: true,
-                                  onPressed: _resetPdfLayout,
-                                ),
+                        child: KeyedSubtree(
+                          key: _pdfViewerKey,
+                          child: _buildPdfPane(
+                            target,
+                            page: _pdfPage,
+                            onClose: _closePdf,
+                            expand: canExpand
+                                ? PdfExpand(
+                                    reset: false,
+                                    onPressed: _expandPdf,
+                                  )
+                                : PdfExpand(
+                                    reset: true,
+                                    onPressed: _resetPdfLayout,
+                                  ),
+                          ),
                         ),
                       ),
                     ),
@@ -2619,21 +2666,24 @@ class _RoomScreenState extends State<RoomScreen> {
               if (mounted) setState(() {});
             });
           }
-          return _buildPdfPane(
-            target,
-            page: _pdfPage,
-            onClose: close,
-            onQuoteAdded: () => ScaffoldMessenger.of(viewerContext)
-              ..hideCurrentSnackBar()
-              ..showSnackBar(
-                SnackBar(
-                  content: const Text('Added to your message'),
-                  action: SnackBarAction(
-                    label: 'Back to chat',
-                    onPressed: close,
+          return KeyedSubtree(
+            key: _pdfViewerKey,
+            child: _buildPdfPane(
+              target,
+              page: _pdfPage,
+              onClose: close,
+              onQuoteAdded: () => ScaffoldMessenger.of(viewerContext)
+                ..hideCurrentSnackBar()
+                ..showSnackBar(
+                  SnackBar(
+                    content: const Text('Added to your message'),
+                    action: SnackBarAction(
+                      label: 'Back to chat',
+                      onPressed: close,
+                    ),
                   ),
                 ),
-              ),
+            ),
           );
         },
       );
@@ -2649,8 +2699,8 @@ class _RoomScreenState extends State<RoomScreen> {
   }
 
   /// Closes the viewer presented over the conversation without closing the
-  /// PDF: layout then shows it the way the window has room for, opened
-  /// afresh at [_pdfPage], the page it was opened at.
+  /// PDF. Layout then puts the same viewer beside the chat or presents it
+  /// again, where the reader left it.
   ///
   /// It closes the viewer only while the viewer is the top screen. A menu,
   /// a password prompt or a screen the viewer did not open, such as a
