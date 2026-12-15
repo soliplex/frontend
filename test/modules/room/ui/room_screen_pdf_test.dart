@@ -1278,7 +1278,7 @@ void main() {
 
     testWidgets(
         "a screen the viewer didn't open stays over it when the window "
-        'widens; the PDF goes beside the chat once it closes', (tester) async {
+        'widens. The PDF goes beside the chat once it closes', (tester) async {
       setWindow(tester, const Size(900, 800));
       roomQuotes().add('thread-1', _waiting);
       await pump(tester);
@@ -1323,7 +1323,7 @@ void main() {
     ]) {
       testWidgets(
           'a screen over the room stays on top when the window narrows to '
-          '$narrowed; the PDF opens over the chat once it closes',
+          '$narrowed. The PDF opens over the chat once it closes',
           (tester) async {
         setWindow(tester, const Size(1600, 900));
         roomQuotes().add('thread-1', _waiting);
@@ -1363,8 +1363,8 @@ void main() {
     }
 
     testWidgets(
-        'a password prompt over the dialog stays when the window widens; '
-        'the PDF goes beside the chat once it is answered', (tester) async {
+        'a password prompt over the dialog stays when the window widens. '
+        'The PDF goes beside the chat once it is answered', (tester) async {
       setWindow(tester, const Size(900, 800));
       roomQuotes().add('thread-1', _waiting);
       await pump(tester);
@@ -1385,7 +1385,7 @@ void main() {
     });
 
     testWidgets(
-        'a menu open over the dialog stays when the window widens; the PDF '
+        'a menu open over the dialog stays when the window widens. The PDF '
         'goes beside the chat once it closes, and Close then closes it',
         (tester) async {
       setWindow(tester, const Size(900, 800));

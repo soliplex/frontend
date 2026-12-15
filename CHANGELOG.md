@@ -48,9 +48,9 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 ### Fixed
 
 - A PDF shown over the chat because the window was too narrow moves beside
-  the chat once the window is wide enough for both; one shown as a full page
+  the chat once the window is wide enough for both. One shown as a full page
   becomes a dialog once the window is wide enough for one. Either way it
-  reopens at the page it was opened at, and waits for anything open over it,
+  reopens at the page it was opened at. It waits for anything open over it,
   such as a menu or a password prompt, to close first.
 - A PDF beside the chat no longer covers the sign-out warning, or any other
   screen open over the room, when the window narrows. It opens over the chat

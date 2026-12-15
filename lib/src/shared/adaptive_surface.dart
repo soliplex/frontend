@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:soliplex_design/soliplex_design.dart';
 
 /// Whether [presentAdaptively] shows a dialog, rather than a page, at the
-/// window's current width.
+/// window's current width. Subscribes [context] to the window's size.
 bool presentsAsDialog(BuildContext context) =>
     MediaQuery.sizeOf(context).width >= SoliplexBreakpoints.tablet;
 

@@ -1895,9 +1895,10 @@ class _RoomScreenState extends State<RoomScreen> {
         widget.threadSidebarHidden.isOn.watch(context) || _pdfExpanded;
     // Under a page the room is offstage and not laid out, so the
     // LayoutBuilder in [_withPdfViewer] cannot see the content area widen.
-    // Reading the window's width on every build rebuilds the room as it
-    // changes; once the window is wide enough for a dialog, the page comes
-    // down and layout puts the viewer beside the chat or in a dialog.
+    // [presentsAsDialog] subscribes the room to the window's size, so the
+    // room rebuilds as the window changes. Once the window fits a dialog, the
+    // page comes down. Layout then puts the viewer beside the chat or in a
+    // dialog.
     final windowFitsDialog = presentsAsDialog(context);
     if (_presentedPdfRoute is PageRoute && windowFitsDialog) {
       _dismissPresentedPdfAfterFrame();
@@ -2208,9 +2209,9 @@ class _RoomScreenState extends State<RoomScreen> {
     );
   }
 
-  /// Puts the PDF viewer beside [chat] when the content area holds both and
-  /// presents it over the chat when it does not, taking a presented viewer
-  /// down once the content area holds both; offers the conversation's quote
+  /// Puts the PDF viewer beside [chat] when the content area holds both, and
+  /// presents it over the chat when it does not. A presented viewer comes
+  /// down once the content area holds both. Offers the conversation's quote
   /// cards a way to open it.
   ///
   /// [chat] is always the first child of the same row, so opening and closing
@@ -2235,9 +2236,10 @@ class _RoomScreenState extends State<RoomScreen> {
               final fits = showHeader &&
                   total >= 2 * PdfViewerPane.minWidth + _PdfPaneDivider.width;
               final beside = target != null && fits && !_pdfPresented;
-              // Presenting waits while another screen is over the room, such
-              // as a sign-out warning; this layout runs again when the room
-              // is the top screen once more.
+              // The viewer is presented only while the room is the top
+              // screen, never over a screen such as a sign-out warning.
+              // Reading isCurrentOf also runs this layout again once the room
+              // is on top, which presents a viewer that had to wait.
               final roomOnTop = ModalRoute.isCurrentOf(context) ?? false;
               if (target != null && !fits && roomOnTop) {
                 _presentPdfAfterFrame();
@@ -2593,8 +2595,8 @@ class _RoomScreenState extends State<RoomScreen> {
 
   /// Shows the open PDF over the conversation, where the content area is too
   /// narrow for it beside: a dialog at [presentsAsDialog] widths, a page of
-  /// its own below them. The reader closing it closes the viewer;
-  /// [_dismissPresentedPdfAfterFrame] takes it down without closing the PDF.
+  /// its own below them. When the reader closes it, the PDF closes.
+  /// [_dismissPresentedPdfAfterFrame] takes it down and keeps the PDF open.
   void _presentPdfAfterFrame() {
     if (_pdfPresented) return;
     _pdfPresented = true;
@@ -2608,9 +2610,10 @@ class _RoomScreenState extends State<RoomScreen> {
         context,
         build: (viewerContext, close) {
           _presentedPdfRoute = ModalRoute.of(viewerContext);
-          // Runs again whenever the viewer becomes the top screen, as when a
-          // menu or another screen over it closes: layout then decides anew
-          // whether the window has room to show it another way.
+          // Reading isCurrentOf rebuilds this when the viewer is on top
+          // again, as when a menu or another screen over it closes. The room
+          // must then lay out again, because a dismiss skips a covered viewer
+          // and nothing else retries it.
           if (ModalRoute.isCurrentOf(viewerContext) ?? false) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
               if (mounted) setState(() {});
@@ -2649,10 +2652,10 @@ class _RoomScreenState extends State<RoomScreen> {
   /// PDF: layout then shows it the way the window has room for, opened
   /// afresh at [_pdfPage], the page it was opened at.
   ///
-  /// Only the top screen is closed. With anything over the viewer — its own
-  /// menu or password prompt, or a screen it didn't open, such as a sign-out
-  /// warning — it is left alone until that closes. A viewer already closing
-  /// is not the top screen either.
+  /// It closes the viewer only while the viewer is the top screen. A menu,
+  /// a password prompt or a screen the viewer did not open, such as a
+  /// sign-out warning, keeps it in place until that screen closes. A viewer
+  /// already closing is not the top screen either.
   ///
   /// Pops with true, which tells [_presentPdfAfterFrame] the close was not
   /// the reader's.
