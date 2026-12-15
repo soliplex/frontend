@@ -2235,7 +2235,13 @@ class _RoomScreenState extends State<RoomScreen> {
               final fits = showHeader &&
                   total >= 2 * PdfViewerPane.minWidth + _PdfPaneDivider.width;
               final beside = target != null && fits && !_pdfPresented;
-              if (target != null && !fits) _presentPdfAfterFrame();
+              // Presenting waits while another screen is over the room, such
+              // as a sign-out warning; this layout runs again when the room
+              // is the top screen once more.
+              final roomOnTop = ModalRoute.isCurrentOf(context) ?? false;
+              if (target != null && !fits && roomOnTop) {
+                _presentPdfAfterFrame();
+              }
               if (target != null && fits && _pdfPresented) {
                 _dismissPresentedPdfAfterFrame();
               }

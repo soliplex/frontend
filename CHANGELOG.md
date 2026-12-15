@@ -52,6 +52,9 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   becomes a dialog once the window is wide enough for one. Either way it
   reopens at the page it was opened at, and waits for anything open over it,
   such as a menu or a password prompt, to close first.
+- A PDF beside the chat no longer covers the sign-out warning, or any other
+  screen open over the room, when the window narrows. It opens over the chat
+  once that screen closes.
 - On iOS, saving a file or a diagnostics report no longer leaves a temporary
   copy of it on the device until the next launch.
 - On Android, saving over an existing file no longer leaves the end of its

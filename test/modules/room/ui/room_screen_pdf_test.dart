@@ -1317,6 +1317,51 @@ void main() {
       expect(find.byType(ChatInput), findsOneWidget);
     });
 
+    for (final (narrowed, size, asDialog) in [
+      ('a phone', const Size(400, 800), false),
+      ('a window too crowded for a pane', const Size(900, 800), true),
+    ]) {
+      testWidgets(
+          'a screen over the room stays on top when the window narrows to '
+          '$narrowed; the PDF opens over the chat once it closes',
+          (tester) async {
+        setWindow(tester, const Size(1600, 900));
+        roomQuotes().add('thread-1', _waiting);
+        await pump(tester);
+        await openFromChip(tester);
+        expect(find.byType(ChatInput), findsOneWidget, reason: 'beside');
+        // Closed by removing its route, as the sign-out warning's host does.
+        unawaited(
+          Navigator.of(tester.element(find.byType(ChatInput))).push(
+            DialogRoute<void>(
+              context: tester.element(find.byType(ChatInput)),
+              barrierDismissible: false,
+              builder: (context) => TextButton(
+                onPressed: () =>
+                    Navigator.of(context).removeRoute(ModalRoute.of(context)!),
+                child: const Text('Stay signed in'),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        setWindow(tester, size);
+        await tester.pumpAndSettle();
+        expect(find.text('Stay signed in'), findsOneWidget);
+        expect(find.byType(PdfViewerPane), findsNothing, reason: 'not over it');
+
+        await tester.tap(find.text('Stay signed in'));
+        await tester.pumpAndSettle();
+        expect(find.text('Stay signed in'), findsNothing);
+        expect(find.byType(PdfViewerPane), findsOneWidget);
+        expect(
+          find.byType(Dialog),
+          asDialog ? findsOneWidget : findsNothing,
+        );
+      });
+    }
+
     testWidgets(
         'a password prompt over the dialog stays when the window widens; '
         'the PDF goes beside the chat once it is answered', (tester) async {
