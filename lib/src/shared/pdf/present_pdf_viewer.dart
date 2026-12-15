@@ -9,7 +9,8 @@ import '../adaptive_surface.dart';
 /// [build] receives the viewer's own context — under its own scaffold, so a
 /// snackbar it shows lands above a dialog's barrier rather than under it —
 /// and a callback that closes it. Completes when it closes, with what its
-/// route was popped with: null from that callback.
+/// route was popped with: null when the reader closes it, by that callback,
+/// the dialog's barrier or Back.
 Future<bool?> presentPdfViewer(
   BuildContext context, {
   required Widget Function(BuildContext viewerContext, VoidCallback close)
