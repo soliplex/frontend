@@ -46,6 +46,9 @@ class _PdfApi extends FakeSoliplexApi {
   /// Thrown by every room upload fetch from now on, when set.
   Object? fetchError;
 
+  /// Holds every room upload fetch from now on until it completes, when set.
+  Completer<void>? heldFetch;
+
   @override
   Future<Uint8List> getRoomUploadFile(
     String roomId,
@@ -54,6 +57,7 @@ class _PdfApi extends FakeSoliplexApi {
     CancelToken? cancelToken,
   }) async {
     fetched.add('$roomId/$filename');
+    if (heldFetch case final held?) await held.future;
     if (fetchError case final error?) throw error;
     return _pdf;
   }
@@ -996,6 +1000,35 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.widgetWithText(NoticePill, notice), findsOneWidget);
+    });
+
+    testWidgets(
+        'started from More on a narrow viewer says under the header that it '
+        'runs', (tester) async {
+      setWindow(tester, const Size(400, 800));
+      roomQuotes().add('thread-1', _waiting);
+      await pump(tester);
+      await openFromChip(tester);
+      expect(inViewer(find.byTooltip('Download')), findsNothing,
+          reason: 'Download is in More');
+      final fetch = api.heldFetch = Completer<void>();
+
+      await tester.tap(inViewer(find.byTooltip('More')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.ancestor(
+          of: find.text('Download'),
+          matching: find.byWidgetPredicate((w) => w is PopupMenuItem),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(inViewer(find.text('Downloading brief.pdf')), findsOneWidget);
+
+      fetch.complete();
+      await tester.pumpAndSettle();
+      expect(saved, ['brief.pdf']);
+      await tester.pump(const Duration(seconds: 2));
     });
 
     testWidgets('that fails after the viewer closed shows on its row',

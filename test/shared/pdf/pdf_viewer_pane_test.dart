@@ -29,6 +29,9 @@ void main() {
   late Signal<DownloadFeedbackState> downloadState;
   late int starts;
 
+  /// The last start's attempt. A test completes it to end the attempt.
+  late Completer<void> attempt;
+
   /// Where the last start was asked from.
   BuildContext? startedFrom;
   late List<PdfSelectedText> asked;
@@ -101,6 +104,7 @@ void main() {
                       start: (context) {
                         starts++;
                         startedFrom = context;
+                        return (attempt = Completer<void>()).future;
                       },
                     )
                   : null,
@@ -414,7 +418,7 @@ void main() {
       await tester.pumpWidget(
         viewer(
           bytesSource(sizeBytes: pdfViewerSizeCapBytes + 1),
-          PdfDownload(state: () => downloadState.value, start: (_) {}),
+          PdfDownload(state: () => downloadState.value, start: (_) async {}),
         ),
       );
       await tester.pumpWidget(
@@ -423,7 +427,7 @@ void main() {
             key: 'workdir:r/t/other.pdf',
             sizeBytes: pdfViewerSizeCapBytes + 1,
           ),
-          PdfDownload(state: () => other.value, start: (_) {}),
+          PdfDownload(state: () => other.value, start: (_) async {}),
         ),
       );
 
@@ -501,7 +505,7 @@ void main() {
         await tester.pumpWidget(
           viewer(
             bytesSource(),
-            PdfDownload(state: () => downloadState.value, start: (_) {}),
+            PdfDownload(state: () => downloadState.value, start: (_) async {}),
           ),
         );
         await tester.pump();
@@ -510,7 +514,7 @@ void main() {
         await tester.pumpWidget(
           viewer(
             bytesSource(key: 'workdir:r/t/other.pdf'),
-            PdfDownload(state: () => other.value, start: (_) {}),
+            PdfDownload(state: () => other.value, start: (_) async {}),
           ),
         );
         await tester.pump();
@@ -1243,6 +1247,32 @@ void main() {
         expect(find.byTooltip('More'), findsNWidgets(moreBefore));
       });
 
+      for (final (label, passage, loadIndexedText) in [
+        (
+          'a passage',
+          const PdfPassage(
+            anchor: [
+              PdfPassageBox(
+                  page: 1, left: 10, top: 500, right: 300, bottom: 450),
+            ],
+          ),
+          null,
+        ),
+        ('indexed text', null, () async => const <PdfTextBlock>[]),
+      ]) {
+        testWidgets('shows for $label alone', (tester) async {
+          await pump(
+            tester,
+            bytesSource(),
+            passage: passage,
+            loadIndexedText: loadIndexedText,
+          );
+          await tester.pump();
+
+          expect(find.byTooltip(view), findsOneWidget);
+        });
+      }
+
       testWidgets('is disabled until the document opens', (tester) async {
         await pump(tester, bytesSource(), citedPages: const {2});
         await tester.pump();
@@ -1251,6 +1281,25 @@ void main() {
         views.ready();
         await tester.pump();
         expect(viewEnabled(tester), isTrue);
+      });
+
+      testWidgets('is absent once the document cannot open', (tester) async {
+        await pump(tester, bytesSource(), citedPages: const {2});
+        await tester.pump();
+        views.last.onLoadFailed(Exception('not a PDF'), null);
+        await tester.pump();
+
+        expect(find.byTooltip(view), findsNothing);
+      });
+
+      testWidgets('is absent for a document too large to open', (tester) async {
+        await pump(
+          tester,
+          bytesSource(sizeBytes: pdfViewerSizeCapBytes + 1),
+          citedPages: const {2},
+        );
+
+        expect(find.byTooltip(view), findsNothing);
       });
     });
 
@@ -1353,6 +1402,8 @@ void main() {
       });
 
       group('a download started while Download is in More', () {
+        const other = 'thread-upload:r/t/other.pdf';
+
         testWidgets('says it runs, then that it saved, under the header',
             (tester) async {
           setWidth(tester, PdfViewerPane.minWidth);
@@ -1364,19 +1415,163 @@ void main() {
           expect(find.text('Downloading report.pdf'), findsOneWidget);
 
           downloadState.value = const DownloadSaved();
+          attempt.complete();
           await tester.pump();
           expect(find.text('Downloading report.pdf'), findsNothing);
           expect(find.text('Saved report.pdf'), findsOneWidget);
         });
 
-        testWidgets('stops saying it saved after a while', (tester) async {
+        testWidgets('says it saved for as long as the save shows',
+            (tester) async {
           setWidth(tester, PdfViewerPane.minWidth);
           await open(tester);
           await choose(tester, download);
           downloadState.value = const DownloadSaved();
+          attempt.complete();
           await tester.pump();
 
           await tester.pump(successNoticeDismissDelay);
+          expect(find.text('Saved report.pdf'), findsOneWidget);
+
+          downloadState.value = const DownloadIdle();
+          await tester.pump();
+          expect(find.text('Saved report.pdf'), findsNothing);
+        });
+
+        testWidgets('says nothing of a later download once its own save ends',
+            (tester) async {
+          setWidth(tester, PdfViewerPane.minWidth);
+          await open(tester);
+          await choose(tester, download);
+          downloadState.value = const DownloadRunning();
+          await tester.pump();
+          downloadState.value = const DownloadSaved();
+          attempt.complete();
+          await tester.pump();
+          downloadState.value = const DownloadIdle();
+          await tester.pump();
+
+          downloadState.value = const DownloadRunning();
+          await tester.pump();
+
+          expect(find.text('Downloading report.pdf'), findsNothing);
+        });
+
+        testWidgets(
+            'says nothing of a later download once its own ended unsaved',
+            (tester) async {
+          setWidth(tester, PdfViewerPane.minWidth);
+          await open(tester);
+          await choose(tester, download);
+          // Declined at its confirm: the state never left idle.
+          attempt.complete();
+          await tester.pump();
+
+          downloadState.value = const DownloadRunning();
+          await tester.pump();
+
+          expect(find.text('Downloading report.pdf'), findsNothing);
+        });
+
+        testWidgets(
+            'says nothing of a later download once one from the page has '
+            'saved', (tester) async {
+          setWidth(tester, PdfViewerPane.minWidth);
+          await pump(tester, bytesSource());
+          await tester.pump();
+          // A password the reader cannot give: the page offers its own
+          // Download, and Try again.
+          unawaited(Future.value(views.last.passwordProvider()));
+          await tester.pump();
+          await tester.pump(const Duration(seconds: 1));
+          await tester.tap(find.text('Cancel'));
+          await tester.pump();
+          await tester.pump(const Duration(seconds: 1));
+          views.last.onLoadFailed(Exception('password'), null);
+          await tester.pump();
+          await tester.tap(find.text('Download'));
+          downloadState.value = const DownloadSaved();
+          attempt.complete();
+          await tester.pump();
+          downloadState.value = const DownloadIdle();
+          await tester.pump();
+          await tester.tap(find.text('Try again'));
+          await tester.pump();
+          views.ready();
+          await tester.pump();
+
+          downloadState.value = const DownloadRunning();
+          await tester.pump();
+
+          expect(find.text('Downloading report.pdf'), findsNothing);
+        });
+
+        testWidgets('says how its download goes on its own file alone',
+            (tester) async {
+          setWidth(tester, PdfViewerPane.minWidth);
+          await open(tester);
+          await choose(tester, download);
+          downloadState.value = const DownloadRunning();
+          await tester.pump();
+
+          await open(tester,
+              source: bytesSource(key: other, title: 'other.pdf'));
+          expect(find.text('Downloading other.pdf'), findsNothing);
+
+          await open(tester);
+          expect(find.text('Downloading report.pdf'), findsOneWidget);
+        });
+
+        testWidgets(
+            "keeps saying how a second file's download goes once the first "
+            "file's attempt ends", (tester) async {
+          setWidth(tester, PdfViewerPane.minWidth);
+          await open(tester);
+          await choose(tester, download);
+          final first = attempt;
+          await open(tester,
+              source: bytesSource(key: other, title: 'other.pdf'));
+          await choose(tester, download);
+          // One state stands for both files: the first file's save, then
+          // the second file's download.
+          downloadState.value = const DownloadSaved();
+          first.complete();
+          await tester.pump();
+
+          downloadState.value = const DownloadRunning();
+          await tester.pump();
+
+          expect(find.text('Downloading other.pdf'), findsOneWidget);
+        });
+
+        testWidgets('ends quietly when the viewer closes before its save ends',
+            (tester) async {
+          setWidth(tester, PdfViewerPane.minWidth);
+          await open(tester);
+          await choose(tester, download);
+          downloadState.value = const DownloadSaved();
+          attempt.complete();
+          await tester.pump();
+
+          await tester.pumpWidget(const SizedBox());
+          downloadState.value = const DownloadIdle();
+          await tester.pump();
+
+          expect(tester.takeException(), isNull);
+        });
+
+        testWidgets('says nothing of the save once its running is dismissed',
+            (tester) async {
+          setWidth(tester, PdfViewerPane.minWidth);
+          await open(tester);
+          await choose(tester, download);
+          downloadState.value = const DownloadRunning();
+          await tester.pump();
+
+          await tester.tap(find.byTooltip('Dismiss'));
+          downloadState.value = const DownloadSaved();
+          attempt.complete();
+          await tester.pump();
 
           expect(find.text('Saved report.pdf'), findsNothing);
         });
@@ -1386,6 +1581,7 @@ void main() {
           await open(tester);
           await choose(tester, download);
           downloadState.value = const DownloadSaved();
+          attempt.complete();
           await tester.pump();
 
           await tester.tap(find.byTooltip('Dismiss'));
@@ -2199,6 +2395,19 @@ void main() {
 
       expect(find.byTooltip('View'), findsNothing);
       expect(views.document.onlyPages, [null]);
+    });
+
+    testWidgets(
+        'offers no View menu where the passage is off the document and '
+        'nothing else is offered', (tester) async {
+      await open(
+        tester,
+        citedPages: null,
+        passage: PdfPassage(anchor: [on(9)]),
+        onlyCited: false,
+      );
+
+      expect(find.byTooltip('View'), findsNothing);
     });
   });
 

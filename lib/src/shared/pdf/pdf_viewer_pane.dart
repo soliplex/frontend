@@ -45,13 +45,26 @@ class PdfDownload {
   /// Where the download stands. It must read a signal, so the viewer's
   /// controls follow it inside a `Watch`, and report each failed attempt as
   /// a new [DownloadFailed]: the viewer hides a dismissed failure by
-  /// identity.
+  /// identity. A save must show for a while and then go: the viewer
+  /// follows a download it started until its save stops showing.
   final DownloadFeedbackState Function() state;
 
   /// Starts a download, asked from [context] inside the viewer: anything it
-  /// shows first, such as a confirm, opens over the viewer. The viewer calls
-  /// it only while the state says one may start.
-  final void Function(BuildContext context) start;
+  /// shows first, such as a confirm, opens over the viewer. A call can
+  /// arrive while a download runs: a More entry is enabled as the menu
+  /// opens, and can be tapped later. Such a call must start nothing.
+  /// Completes once the attempt ends. A declined or cancelled attempt
+  /// leaves [state] idle. A failed or saved one leaves its outcome there.
+  final Future<void> Function(BuildContext context) start;
+}
+
+/// Completes once [state] shows no save: at once when it shows none.
+Future<void> _saveEnded(DownloadFeedbackState Function() state) {
+  final ended = Completer<void>();
+  final stop = effect(() {
+    if (state() is! DownloadSaved && !ended.isCompleted) ended.complete();
+  });
+  return ended.future.whenComplete(stop);
 }
 
 /// What the viewer's Expand control shows and does: widening the viewer
@@ -195,9 +208,10 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
   /// viewer, shows this one again.
   DownloadFailed? _dismissedFailure;
 
-  /// The file, by cache key, whose download was started from this viewer:
-  /// while Download is in More, its notice says the download runs and that
-  /// it saved. Null once that notice is done or dismissed.
+  /// The file, by cache key, whose download this viewer last started. It
+  /// is set from that start until the attempt ends and its save stops
+  /// showing. While Download is in More, the notice says that download runs
+  /// and that it saved. A dismissed notice clears it sooner.
   String? _downloadStartedFor;
   final _query = TextEditingController();
   final _searchFocus = FocusNode(debugLabel: 'PDF search');
@@ -798,12 +812,16 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
     _document?.showTextBlocks(blocks, framed: _showIndexed);
   }
 
-  /// Whether the View menu can have entries, known before the document
-  /// opens: [_viewOptions] draws on these three alone.
-  bool get _offersView =>
-      _citedPagesAsked != null ||
-      widget.passage != null ||
-      widget.loadIndexedText != null;
+  /// Whether the header offers View. Once the document opens, it does while
+  /// the document has options. Before that, it does while the document can
+  /// still open and cited pages, a passage or indexed text is given.
+  bool get _offersView => switch ((_document, _phase)) {
+        (final document?, _) => _viewOptions(document).isNotEmpty,
+        (null, _TooLarge() || _Failed()) => false,
+        (null, _Fetching() || _Ready()) => _citedPagesAsked != null ||
+            widget.passage != null ||
+            widget.loadIndexedText != null,
+      };
 
   /// The View menu's entries for what the document offers. Only cited
   /// pages shows fixed off, with a note, when the document has none of the
@@ -876,16 +894,21 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
   }
 
   /// Download, where there is one and the file can be fetched at all. Its
-  /// start records the file in [_downloadStartedFor].
+  /// start marks the file in [_downloadStartedFor] for the attempt.
   PdfDownload? get _download => switch ((_phase, widget.download)) {
         (_Failed(kind: _FailureKind.gone || _FailureKind.badAddress), _) ||
         (_, null) =>
           null,
         (_, final download?) => PdfDownload(
             state: download.state,
-            start: (context) {
-              setState(() => _downloadStartedFor = widget.source.cacheKey);
-              download.start(context);
+            start: (context) async {
+              final cacheKey = widget.source.cacheKey;
+              setState(() => _downloadStartedFor = cacheKey);
+              await download.start(context);
+              await _saveEnded(download.state);
+              if (mounted && _downloadStartedFor == cacheKey) {
+                setState(() => _downloadStartedFor = null);
+              }
             },
           ),
       };
@@ -956,11 +979,7 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
                     }),
             contentsOpen: _contentsOpen && _wide,
             onSearch: _toggleSearch,
-            // Empty only for a passage off the document with nothing else to
-            // offer: the menu stays disabled rather than open on nothing.
-            viewOptions: document == null || _viewOptions(document).isEmpty
-                ? null
-                : () => _viewOptions(document),
+            viewOptions: document == null ? null : () => _viewOptions(document),
             onZoomIn: document == null ? null : () => document.zoomIn(),
             onZoomOut: document == null ? null : () => document.zoomOut(),
             download: _download,
@@ -991,7 +1010,8 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
                   setState(() => _dismissedFailure = failure),
               showsProgress: _downloadStartedFor == widget.source.cacheKey &&
                   !layout.shown.contains(PdfHeaderControl.download),
-              onProgressDone: () => setState(() => _downloadStartedFor = null),
+              onDismissProgress: () =>
+                  setState(() => _downloadStartedFor = null),
             ),
           if (widget.banner case final banner?) ...[
             const Divider(height: 1),
@@ -1315,7 +1335,7 @@ PopupMenuItem<VoidCallback?> _downloadEntry(
   return _menuEntry(
     label,
     icon,
-    state.canStart ? () => download.start(context) : null,
+    state.canStart ? () => unawaited(download.start(context)) : null,
   );
 }
 
@@ -1825,7 +1845,8 @@ class _HeaderDownload extends StatelessWidget {
             ? ExcludeSemantics(child: ProgressRing(label: label))
             : Icon(icon, color: state.outcomeColor(colorScheme)),
         tooltip: label,
-        onPressed: state.canStart ? () => download.start(context) : null,
+        onPressed:
+            state.canStart ? () => unawaited(download.start(context)) : null,
       );
     });
   }
@@ -1836,16 +1857,18 @@ class _HeaderDownload extends StatelessWidget {
 ///
 /// A failure shows why, with a retry. The header's icon shows a failure, but
 /// says why only in its tooltip. It shows until the download starts again,
-/// is cleared or is dismissed, and not where the page's own Download already
-/// says why.
+/// is cleared or is dismissed.
 ///
-/// With [showsProgress], it also says the download runs and that it saved:
-/// Download is in More, so its icon is not in the header to say so. A saved
-/// download's notice dismisses itself after [successNoticeDismissDelay].
+/// With [showsProgress], it also says the download runs and that it saved.
+/// That notice shows while the state reads running or saved, or until it
+/// is dismissed. Download is in More then, so its icon is not in the header
+/// to say so.
+///
+/// It does not show where the page offers its own Download.
 ///
 /// Announced to a screen reader. Keyed by the open file, for the reason
 /// [_HeaderDownload] gives.
-class _DownloadNotice extends StatefulWidget {
+class _DownloadNotice extends StatelessWidget {
   const _DownloadNotice({
     super.key,
     required this.download,
@@ -1853,7 +1876,7 @@ class _DownloadNotice extends StatefulWidget {
     required this.dismissedFailure,
     required this.onDismissFailure,
     required this.showsProgress,
-    required this.onProgressDone,
+    required this.onDismissProgress,
   });
 
   final PdfDownload download;
@@ -1861,69 +1884,37 @@ class _DownloadNotice extends StatefulWidget {
   final DownloadFailed? dismissedFailure;
   final ValueChanged<DownloadFailed> onDismissFailure;
   final bool showsProgress;
-
-  /// Ends the running and saved notices: dismissed, or saved a while ago.
-  final VoidCallback onProgressDone;
-
-  @override
-  State<_DownloadNotice> createState() => _DownloadNoticeState();
-}
-
-class _DownloadNoticeState extends State<_DownloadNotice> {
-  void Function()? _stopWatching;
-  Timer? _savedTimer;
-
-  @override
-  void initState() {
-    super.initState();
-    _stopWatching = effect(() {
-      final saved = widget.download.state() is DownloadSaved;
-      untracked(() {
-        _savedTimer?.cancel();
-        _savedTimer = saved
-            ? Timer(successNoticeDismissDelay, () => widget.onProgressDone())
-            : null;
-      });
-    });
-  }
-
-  @override
-  void dispose() {
-    _stopWatching?.call();
-    _savedTimer?.cancel();
-    super.dispose();
-  }
+  final VoidCallback onDismissProgress;
 
   @override
   Widget build(BuildContext context) {
     return Watch((context) {
-      final state = widget.download.state();
+      final state = download.state();
       final colorScheme = Theme.of(context).colorScheme;
       final colors = SoliplexTheme.of(context).colors;
       final pill = switch (state) {
-        DownloadFailed() when !identical(state, widget.dismissedFailure) =>
-          NoticePill(
+        DownloadFailed() when !identical(state, dismissedFailure) => NoticePill(
             icon: Icons.error_outline,
             background: colorScheme.errorContainer,
             foreground: colorScheme.onErrorContainer,
             message: 'Download failed: ${state.reason}',
             actionLabel: 'Retry',
-            onAction: () => widget.download.start(context),
-            onDismiss: () => widget.onDismissFailure(state),
+            onAction: () => unawaited(download.start(context)),
+            onDismiss: () => onDismissFailure(state),
           ),
-        DownloadRunning() when widget.showsProgress => NoticePill(
+        DownloadRunning() when showsProgress => NoticePill(
             icon: Icons.downloading,
             background: colorScheme.secondaryContainer,
             foreground: colorScheme.onSecondaryContainer,
-            message: 'Downloading ${widget.fileName}',
-            onDismiss: widget.onProgressDone,
+            message: 'Downloading $fileName',
+            onDismiss: onDismissProgress,
           ),
-        DownloadSaved() when widget.showsProgress => NoticePill(
+        DownloadSaved() when showsProgress => NoticePill(
             icon: Icons.check_circle_outline,
             background: colors.successContainer,
             foreground: colors.onSuccessContainer,
-            message: 'Saved ${widget.fileName}',
-            onDismiss: widget.onProgressDone,
+            message: 'Saved $fileName',
+            onDismiss: onDismissProgress,
           ),
         DownloadIdle() ||
         DownloadFailed() ||
@@ -1959,7 +1950,9 @@ class _DownloadButton extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           SoliplexButton.outlined(
-            onPressed: state.canStart ? () => download.start(context) : null,
+            onPressed: state.canStart
+                ? () => unawaited(download.start(context))
+                : null,
             isLoading: state is DownloadRunning,
             icon: Icon(icon),
             child: Text(label),
