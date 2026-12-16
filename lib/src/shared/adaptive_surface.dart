@@ -1,14 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:soliplex_design/soliplex_design.dart';
 
-/// Whether [presentAdaptively] shows a dialog, rather than a page, at the
-/// window's current width. Subscribes [context] to the window's size.
+/// Whether the window is wide enough for [presentAdaptively] to show a
+/// dialog. Subscribes [context] to the window's size.
 bool presentsAsDialog(BuildContext context) =>
     MediaQuery.sizeOf(context).width >= SoliplexBreakpoints.tablet;
 
 /// Shows a viewer the way the window has room for: as a dialog at
 /// [SoliplexBreakpoints.tablet] width and wider, as a page of its own below
-/// it.
+/// it. [fillWindow] shows a page at any width.
 ///
 /// [build] is told which it is building for, so it can frame itself: a
 /// dialog brings its own size and close control, a page its own scaffold.
@@ -21,9 +21,10 @@ bool presentsAsDialog(BuildContext context) =>
 /// dialog's barrier dismisses it.
 Future<T?> presentAdaptively<T>(
   BuildContext context, {
+  bool fillWindow = false,
   required Widget Function(bool asDialog) build,
 }) {
-  final asDialog = presentsAsDialog(context);
+  final asDialog = !fillWindow && presentsAsDialog(context);
   final child = build(asDialog);
 
   if (asDialog) {

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -319,6 +320,16 @@ void main() {
         widget is Semantics &&
         widget.properties.label == 'Resize the PDF viewer',
   );
+
+  ScrollableState timeline(WidgetTester tester) =>
+      tester.state<ScrollableState>(
+        find
+            .descendant(
+              of: find.byType(MessageTimeline),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
 
   group('beside the conversation', () {
     testWidgets(
@@ -1219,16 +1230,6 @@ void main() {
       expect(find.byType(PdfViewerPane), findsNothing);
     });
 
-    ScrollableState timeline(WidgetTester tester) =>
-        tester.state<ScrollableState>(
-          find
-              .descendant(
-                of: find.byType(MessageTimeline),
-                matching: find.byType(Scrollable),
-              )
-              .first,
-        );
-
     testWidgets(
         'widening the window puts the dialog\'s PDF back beside the '
         'chat, keeping the chat mounted', (tester) async {
@@ -1664,6 +1665,205 @@ void main() {
       await tester.tap(find.byTooltip('Close'));
       await tester.pumpAndSettle();
       expect(find.byType(PdfViewerPane), findsNothing);
+    });
+  });
+
+  group('full screen', () {
+    Future<void> tapTooltip(WidgetTester tester, String tooltip) async {
+      await tester.tap(find.byTooltip(tooltip));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> openAt(WidgetTester tester, Size size) async {
+      setWindow(tester, size);
+      api.nextThreadHistory = ThreadHistory(
+        messages: [
+          TextMessage(
+            id: 'a1',
+            user: ChatUser.assistant,
+            createdAt: DateTime(2026, 3, 1),
+            text: 'An answer.',
+          ),
+        ],
+      );
+      roomQuotes().add('thread-1', _waiting);
+      await pump(tester);
+      await openFromChip(tester);
+    }
+
+    final inDialog = find.ancestor(
+      of: find.byType(PdfViewerPane),
+      matching: find.byType(Dialog),
+    );
+
+    /// The chat is covered by the viewer's page, yet still mounted.
+    void expectChatCovered() {
+      expect(find.byType(ChatInput), findsNothing, reason: 'covered');
+      expect(find.byType(ChatInput, skipOffstage: false), findsOneWidget);
+    }
+
+    testWidgets(
+        'beside the chat, Full screen shows the same viewer as a page, chat '
+        'kept mounted', (tester) async {
+      await openAt(tester, const Size(1600, 900));
+      final viewer = tester.state(find.byType(PdfViewerPane));
+      final composer = tester.element(find.byType(ChatInput));
+      final scrollable = timeline(tester);
+      api.fetched.clear();
+
+      await tapTooltip(tester, 'Full screen');
+
+      expectChatCovered();
+      expect(tester.state(find.byType(PdfViewerPane)), same(viewer));
+      expect(api.fetched, isEmpty, reason: 'moved, not opened again');
+
+      await tapTooltip(tester, 'Exit full screen');
+      expect(tester.element(find.byType(ChatInput)), same(composer));
+      expect(timeline(tester), same(scrollable));
+      expect(tester.state(find.byType(PdfViewerPane)), same(viewer));
+      expect(api.fetched, isEmpty, reason: 'moved, not opened again');
+    });
+
+    testWidgets('from the dialog, and back to it', (tester) async {
+      await openAt(tester, const Size(900, 800));
+      expect(inDialog, findsOneWidget);
+      final viewer = tester.state(find.byType(PdfViewerPane));
+      api.fetched.clear();
+
+      await tapTooltip(tester, 'Full screen');
+      expect(find.byType(Dialog), findsNothing);
+      expectChatCovered();
+      expect(tester.state(find.byType(PdfViewerPane)), same(viewer));
+
+      await tapTooltip(tester, 'Exit full screen');
+      expect(inDialog, findsOneWidget);
+      expect(tester.state(find.byType(PdfViewerPane)), same(viewer));
+      expect(api.fetched, isEmpty, reason: 'moved, not opened again');
+    });
+
+    testWidgets('Close in full screen closes the PDF', (tester) async {
+      await openAt(tester, const Size(1600, 900));
+      await tapTooltip(tester, 'Full screen');
+
+      await tapTooltip(tester, 'Close');
+
+      expect(find.byType(PdfViewerPane), findsNothing);
+      expect(find.byType(ChatInput), findsOneWidget, reason: 'on top');
+
+      await openFromChip(tester);
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.byType(PdfViewerPane), findsOneWidget);
+      expect(find.byType(ChatInput), findsOneWidget, reason: 'beside');
+    });
+
+    testWidgets('Escape leaves full screen', (tester) async {
+      await openAt(tester, const Size(1600, 900));
+      final viewer = tester.state(find.byType(PdfViewerPane));
+      await tapTooltip(tester, 'Full screen');
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.byType(ChatInput), findsOneWidget, reason: 'beside');
+      expect(tester.state(find.byType(PdfViewerPane)), same(viewer));
+    });
+
+    testWidgets('Escape leaves full screen after a click leaves its search',
+        (tester) async {
+      await openAt(tester, const Size(1600, 900));
+      await tapTooltip(tester, 'Full screen');
+      await tapTooltip(tester, 'Search in document');
+      await tester.enterText(find.byType(EditableText), 'passage');
+      await tester.tapAt(
+        tester.getCenter(find.byType(PdfViewerPane)),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump();
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ChatInput), findsOneWidget, reason: 'beside');
+    });
+
+    testWidgets('Back leaves full screen and keeps the PDF open',
+        (tester) async {
+      await openAt(tester, const Size(1600, 900));
+      final viewer = tester.state(find.byType(PdfViewerPane));
+      await tapTooltip(tester, 'Full screen');
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.byType(ChatInput), findsOneWidget, reason: 'beside');
+      expect(tester.state(find.byType(PdfViewerPane)), same(viewer));
+    });
+
+    testWidgets('below 600 px, one Back closes the PDF', (tester) async {
+      await openAt(tester, const Size(1600, 900));
+      await tapTooltip(tester, 'Full screen');
+      setWindow(tester, const Size(500, 800));
+      await tester.pumpAndSettle();
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(PdfViewerPane), findsNothing);
+      expect(find.byType(ChatInput), findsOneWidget, reason: 'on top');
+    });
+
+    Future<void> askAboutThis(WidgetTester tester) async {
+      views.ready();
+      views.document
+        ..report(const PdfViewStatus(hasSelection: true))
+        ..selection = const PdfSelectedText(text: 'Taken here.', pageNumber: 1);
+      await tester.pump();
+      await tester.tap(find.text('Ask about this'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('Back to chat leaves full screen', (tester) async {
+      await openAt(tester, const Size(1600, 900));
+      await tapTooltip(tester, 'Full screen');
+      await askAboutThis(tester);
+
+      await tester.tap(find.text('Back to chat'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ChatInput), findsOneWidget, reason: 'beside');
+      expect(find.byType(PdfViewerPane), findsOneWidget);
+    });
+
+    testWidgets(
+        'Back to chat closes the PDF where the chat has no room beside it',
+        (tester) async {
+      await openAt(tester, const Size(1600, 900));
+      await tapTooltip(tester, 'Full screen');
+      setWindow(tester, const Size(900, 800));
+      await tester.pumpAndSettle();
+      await askAboutThis(tester);
+
+      await tester.tap(find.text('Back to chat'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(PdfViewerPane), findsNothing);
+      expect(find.byType(ChatInput), findsOneWidget);
+    });
+
+    testWidgets('Full screen is offered only at dialog widths', (tester) async {
+      await openAt(tester, const Size(1600, 900));
+      await tapTooltip(tester, 'Full screen');
+      setWindow(tester, const Size(500, 800));
+      await tester.pumpAndSettle();
+      expectChatCovered();
+      expect(find.byTooltip('Exit full screen'), findsNothing);
+
+      setWindow(tester, const Size(1600, 900));
+      await tester.pumpAndSettle();
+      expectChatCovered();
+      expect(find.byTooltip('Exit full screen'), findsOneWidget);
     });
   });
 

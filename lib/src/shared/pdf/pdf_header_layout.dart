@@ -4,7 +4,7 @@ import 'package:soliplex_design/soliplex_design.dart';
 /// The PDF viewer header's controls that move into More when the header is
 /// narrow, declared in the order they move. The header shows them in
 /// reverse, so the next one to move is the last of them in the row.
-enum PdfHeaderControl { view, download, search, expand }
+enum PdfHeaderControl { view, download, search, fullScreen, expand }
 
 /// The PDF viewer header's padding around its row.
 const pdfHeaderPadding = EdgeInsets.fromLTRB(
