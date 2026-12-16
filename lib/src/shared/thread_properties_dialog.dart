@@ -6,6 +6,7 @@ import 'package:soliplex_client/soliplex_client.dart'
     show ThreadInfo, ThreadLabel;
 import 'package:soliplex_design/soliplex_design.dart';
 
+import 'close_own_route.dart';
 import 'label_chip.dart';
 
 /// What a properties save has to do, from the dialog's point of view.
@@ -103,7 +104,7 @@ class _ThreadPropertiesDialogState extends State<ThreadPropertiesDialog> {
 
     if (!mounted) return;
     if (reason == null) {
-      Navigator.pop(context);
+      closeOwnRoute(context);
       return;
     }
     setState(() {

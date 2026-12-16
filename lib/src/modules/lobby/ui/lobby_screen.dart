@@ -5,6 +5,7 @@ import 'package:soliplex_agent/soliplex_agent.dart' show Room, ThreadInfo;
 import 'package:soliplex_client/soliplex_client.dart'
     show PermissionDeniedException;
 
+import '../../../shared/close_own_route.dart';
 import '../../../core/activity_read.dart';
 import '../../../core/app_identity.dart';
 import '../../../core/routes.dart';
@@ -1568,7 +1569,7 @@ class _RenameThreadDialogState extends State<_RenameThreadDialog> {
 
     if (!mounted) return;
     if (reason == null) {
-      Navigator.pop(context);
+      closeOwnRoute(context);
       return;
     }
     setState(() {
@@ -1649,7 +1650,7 @@ class _DeleteThreadDialogState extends State<_DeleteThreadDialog> {
 
     if (!mounted) return;
     if (reason == null) {
-      Navigator.pop(context);
+      closeOwnRoute(context);
       return;
     }
     setState(() {

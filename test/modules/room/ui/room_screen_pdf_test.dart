@@ -1155,6 +1155,56 @@ void main() {
       expect(find.byType(QuoteCard), findsNWidgets(2));
     });
 
+    testWidgets("leaving the thread closes a thread's file and what it opened",
+        (tester) async {
+      setWindow(tester, const Size(900, 800));
+      roomQuotes().add(
+        'thread-1',
+        const PdfQuote(
+          text: 'A thread passage.',
+          documentTitle: 'notes.pdf',
+          pageNumber: 1,
+          source: ThreadUploadPdf(
+            roomId: 'room-1',
+            threadId: 'thread-1',
+            filename: 'notes.pdf',
+          ),
+        ),
+      );
+      await pump(tester);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(ChatInput),
+          matching: find.textContaining('A thread passage'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      unawaited(
+        showDialog<void>(
+          context: tester.element(find.byType(PdfViewerPane)),
+          builder: (_) => const Text('A prompt'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await pump(tester, threadId: 'thread-2');
+
+      expect(find.byType(PdfViewerPane), findsNothing);
+      expect(find.text('A prompt'), findsNothing);
+    });
+
+    testWidgets("leaving the thread keeps a room's file shown over the chat",
+        (tester) async {
+      setWindow(tester, const Size(900, 800));
+      roomQuotes().add('thread-1', _waiting);
+      await pump(tester);
+      await openFromChip(tester);
+
+      await pump(tester, threadId: 'thread-2');
+
+      expect(find.byType(PdfViewerPane), findsOneWidget);
+    });
+
     testWidgets('a wide window too crowded for a pane opens a dialog',
         (tester) async {
       // The rail and the sidebar leave the content area under two panes.

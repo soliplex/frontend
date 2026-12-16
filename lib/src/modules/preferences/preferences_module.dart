@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/app_module.dart';
+import '../../core/page_key.dart';
 import '../../core/routes.dart';
 import '../auth/server_manager.dart';
 import 'bandwidth_preference.dart';
@@ -36,6 +37,7 @@ class PreferencesAppModule extends AppModule {
           GoRoute(
             path: AppRoutes.preferences,
             pageBuilder: (context, state) => NoTransitionPage(
+              key: locationPageKey(state),
               child: PreferencesScreen(
                 appName: appName,
                 logo: logo,

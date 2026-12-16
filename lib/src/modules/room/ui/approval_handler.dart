@@ -89,6 +89,9 @@ class _ApprovalHandlerState extends State<ApprovalHandler> {
     // dispose() leaves the pending request live (see dispose comment);
     // don't synth-deny here.
     if (!mounted) return;
+    // Leaving the page removes the dialog before this State disposes. The
+    // request stays live for the same reason.
+    if (!ModalRoute.of(context)!.isActive) return;
     if (!identical(request, _showing)) return;
     widget.onRespond(request, approved ?? false);
     _showing = null;

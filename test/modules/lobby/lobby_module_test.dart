@@ -11,6 +11,7 @@ import 'package:soliplex_frontend/src/modules/lobby/ui/lobby_screen.dart';
 import 'package:soliplex_frontend/src/stores/run_registry.dart';
 
 import '../../helpers/fakes.dart';
+import '../../helpers/route_change.dart';
 
 ServerManager _createManager() => ServerManager(
       authFactory: () => AuthSession(refreshService: FakeTokenRefreshService()),
@@ -104,5 +105,29 @@ void main() {
       ).build();
       expect(contribution.redirect, isNull);
     });
+  });
+
+  testWidgets('a route change closes a dialog over the lobby', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final router = GoRouter(
+      initialLocation: '/lobby',
+      routes: [
+        ...LobbyAppModule(
+          serverManager: _createManager(),
+          identity: testIdentity(),
+          registry: RunRegistry(servers: emptyServers()),
+          roomReadMarkers: RoomReadMarkers(),
+          serverReadMarkers: ServerReadMarkers(),
+        ).build().routes,
+        awayRoute(),
+      ],
+    );
+    addTearDown(router.dispose);
+    await tester.pumpWidget(
+      ProviderScope(child: MaterialApp.router(routerConfig: router)),
+    );
+    await tester.pump();
+
+    await expectRouteChangeClosesDialog(tester, router, to: '/away');
   });
 }

@@ -10,6 +10,7 @@ import 'package:soliplex_frontend/src/modules/auth/auth_tokens.dart';
 import 'package:soliplex_frontend/src/modules/auth/server_inactivity_sessions.dart';
 
 import '../../helpers/fakes.dart';
+import '../../helpers/route_change.dart';
 
 ServerManager _createServerManager() => ServerManager(
       authFactory: () => AuthSession(
@@ -285,6 +286,27 @@ void main() {
       },
     );
   });
+
+  for (final location in const ['/', '/auth/callback']) {
+    testWidgets('a route change closes a dialog over $location',
+        (tester) async {
+      final contribution = _createModule().build();
+      final router = GoRouter(
+        initialLocation: location,
+        routes: [...contribution.routes, awayRoute()],
+      );
+      addTearDown(router.dispose);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: contribution.overrides,
+          child: MaterialApp.router(routerConfig: router),
+        ),
+      );
+      await tester.pump();
+
+      await expectRouteChangeClosesDialog(tester, router, to: '/away');
+    });
+  }
 }
 
 /// A per-server route owned by someone other than auth, so the guard's

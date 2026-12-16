@@ -81,6 +81,25 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   than its 360 px minimum: the divider between them is now counted, and a
   content area too narrow for both and the divider opens the viewer in a
   dialog.
+- A dialog or a PDF shown over a screen no longer stays on top when browser
+  Back or Forward, an edited URL, or a redirect leads to a different screen.
+  This includes leaving a room when its server disconnects.
+- Moving to another room closes the dialogs and the PDF shown over the room.
+  Moving to another thread, or back to the room, closes a PDF of the left
+  thread's files or citations, and anything opened over it. Other PDFs and
+  dialogs stay.
+- The sign-out warning shows again when something else takes it down, such
+  as a route change. The session no longer ends at its deadline with the
+  warning unseen.
+- When a room opens its first thread, or a first send creates one, the move
+  no longer adds a browser history entry, so Back leaves the room. A page
+  opened over the room just before that move closes instead of turning into
+  a second copy of the room.
+- A dialog that finishes saving after another screen opened over it, or
+  while it is closing, closes only itself. It no longer closes the screen on
+  top or the one beneath.
+- A room's info, a quiz, or a server's versions page no longer keeps showing
+  the previous one when only its room, quiz or server changes in the URL.
 
 ## [0.123.0+114] - 2026-12-11
 

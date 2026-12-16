@@ -5,6 +5,7 @@ import 'package:soliplex_design/soliplex_design.dart';
 
 import 'load_failure.dart';
 
+import '../../../shared/close_own_route.dart';
 import '../../../shared/label_chip.dart';
 import '../../../stores/labels_state.dart';
 import '../thread_query.dart';
@@ -357,7 +358,7 @@ class _LabelEditorDialogState extends State<LabelEditorDialog> {
 
     if (!mounted) return;
     if (reason == null) {
-      Navigator.pop(context);
+      closeOwnRoute(context);
       return;
     }
     setState(() {
@@ -550,7 +551,7 @@ class _DeleteLabelDialogState extends State<_DeleteLabelDialog> {
 
     if (!mounted) return;
     if (reason == null) {
-      Navigator.pop(context);
+      closeOwnRoute(context);
       return;
     }
     setState(() {

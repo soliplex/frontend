@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/app_module.dart';
+import '../../core/page_key.dart';
 import '../../core/routes.dart';
 import '../auth/require_connected_server.dart';
 import '../auth/server_manager.dart';
@@ -40,6 +41,7 @@ class VersionsAppModule extends AppModule {
           GoRoute(
             path: AppRoutes.versions,
             pageBuilder: (context, state) => NoTransitionPage(
+              key: locationPageKey(state),
               child: VersionsScreen(
                 appName: appName,
                 logo: logo,
@@ -64,9 +66,13 @@ class VersionsAppModule extends AppModule {
                 WidgetsBinding.instance.addPostFrameCallback(
                   (_) => GoRouter.of(context).go(AppRoutes.versions),
                 );
-                return const NoTransitionPage(child: SizedBox.shrink());
+                return NoTransitionPage(
+                  key: locationPageKey(state),
+                  child: const SizedBox.shrink(),
+                );
               }
               return NoTransitionPage(
+                key: locationPageKey(state),
                 child: ServerVersionsScreen(
                   appName: appName,
                   logo: logo,

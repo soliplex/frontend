@@ -3,13 +3,15 @@ import 'package:flutter/material.dart';
 import 'package:soliplex_design/soliplex_design.dart';
 import 'package:soliplex_logging/soliplex_logging.dart';
 
+import '../../../shared/close_own_route.dart';
+
 final Logger _logger =
     LogManager.instance.getLogger('soliplex_frontend.async_action_dialog');
 
 /// Dialog that runs an async action with loading/error states.
 ///
 /// Shows a spinner while in progress, inline error on failure,
-/// and pops itself on success.
+/// and closes itself on success.
 class AsyncActionDialog extends StatefulWidget {
   const AsyncActionDialog({
     super.key,
@@ -49,7 +51,8 @@ class _AsyncActionDialogState extends State<AsyncActionDialog> {
     });
     try {
       await widget.onAction();
-      if (mounted) Navigator.pop(context);
+      if (!mounted) return;
+      closeOwnRoute(context);
     } on Exception catch (e, st) {
       _logger.warning('${widget.title} failed', error: e, stackTrace: st);
       if (mounted) {

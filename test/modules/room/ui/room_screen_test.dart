@@ -169,10 +169,11 @@ class _ReconnectingAgUiStreamClient extends _ScriptedAgUiStreamClient {
   }
 }
 
-/// The room module's route shape: sibling routes whose unkeyed pages update
-/// one another in place, so one [RoomScreen] follows a change of thread
+/// The room module's route shape: sibling routes whose pages share one key and
+/// update one another in place, so one [RoomScreen] follows a change of thread
 /// through `didUpdateWidget` — the auto-selected thread, or a direct switch.
 /// [_buildRouted] nests keyed pages instead, mounting a screen per route.
+/// `/away` is a page to push over the room.
 GoRouter _roomModuleRouter({
   required ServerEntry entry,
   required AgentRuntimeManager runtimeManager,
@@ -186,6 +187,7 @@ GoRouter _roomModuleRouter({
   GoRoute route(String path) => GoRoute(
         path: path,
         pageBuilder: (context, state) => NoTransitionPage(
+          key: const ValueKey<String>('room'),
           child: RoomScreen(
             appName: 'Test App',
             serverEntry: entry,
@@ -208,6 +210,7 @@ GoRouter _roomModuleRouter({
     routes: [
       route('/room/:alias/:roomId'),
       route('/room/:alias/:roomId/thread/:threadId'),
+      GoRoute(path: '/away', builder: (_, __) => const Text('away')),
     ],
   );
 }
@@ -1446,6 +1449,93 @@ void main() {
       );
     });
 
+    testWidgets(
+        'selecting the first thread under a pushed page leaves one room '
+        'screen', (tester) async {
+      api.nextThreads = [
+        ThreadInfo(
+          id: 'thread-1',
+          roomId: 'room-1',
+          name: 'First',
+          createdAt: DateTime(2026, 3, 1),
+        ),
+      ];
+      api.threadsGate = Completer<void>();
+      final router = _roomModuleRouter(
+        entry: entry,
+        runtimeManager: runtimeManager,
+        registry: registry,
+        uploadRegistry: uploadRegistry,
+        downloadRegistry: downloadRegistry,
+        fileSort: fileSort,
+        threadSidebarHidden: threadSidebarHidden,
+      );
+      addTearDown(router.dispose);
+      await tester.pumpWidget(MaterialApp.router(routerConfig: router));
+      await tester.pump();
+      unawaited(router.push('/away'));
+      await tester.pumpAndSettle();
+
+      api.threadsGate!.complete();
+      await tester.pumpAndSettle();
+
+      expect(
+        router.routerDelegate.currentConfiguration.uri.path,
+        '/room/${entry.alias}/room-1/thread/thread-1',
+      );
+      expect(find.byType(RoomScreen, skipOffstage: false), findsOneWidget);
+    });
+
+    testWidgets(
+        'selecting the first thread replaces the browser history entry of the '
+        'room', (tester) async {
+      final reports = <Map<Object?, Object?>>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.navigation,
+        (call) async {
+          if (call.method == 'routeInformationUpdated') {
+            reports.add(call.arguments as Map<Object?, Object?>);
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.navigation, null),
+      );
+      api.nextThreads = [
+        ThreadInfo(
+          id: 'thread-1',
+          roomId: 'room-1',
+          name: 'First',
+          createdAt: DateTime(2026, 3, 1),
+        ),
+      ];
+      api.threadsGate = Completer<void>();
+      final router = _roomModuleRouter(
+        entry: entry,
+        runtimeManager: runtimeManager,
+        registry: registry,
+        uploadRegistry: uploadRegistry,
+        downloadRegistry: downloadRegistry,
+        fileSort: fileSort,
+        threadSidebarHidden: threadSidebarHidden,
+      );
+      addTearDown(router.dispose);
+      await tester.pumpWidget(MaterialApp.router(routerConfig: router));
+      await tester.pump();
+
+      api.threadsGate!.complete();
+      await tester.pumpAndSettle();
+
+      final report = reports.last;
+      expect(
+        report['uri'],
+        '/room/${entry.alias}/room-1/thread/thread-1',
+      );
+      expect(report['replace'], isTrue);
+    });
+
     testWidgets('follows the draft in a thread selected after the room opens',
         (tester) async {
       tester.view.physicalSize = const Size(1200, 800);
@@ -2542,32 +2632,60 @@ void main() {
     expect(find.byTooltip('Delete'), findsNothing);
   });
 
-  testWidgets('a confirmed delete goes to the room it was asked in',
-      (tester) async {
-    await openFilePanel(tester, userHasWrite: true);
-    await tester.tap(find.byTooltip('Delete'));
-    await tester.pumpAndSettle();
+  group('a screen open over the room', () {
+    Future<void> show(
+      WidgetTester tester, {
+      String roomId = 'room-1',
+      String? threadId,
+    }) async {
+      await tester.pumpWidget(MaterialApp(
+        home: RoomScreen(
+          appName: 'Test App',
+          serverEntry: entry,
+          roomId: roomId,
+          threadId: threadId,
+          runtimeManager: runtimeManager,
+          registry: registry,
+          uploadRegistry: uploadRegistry,
+          downloadRegistry: downloadRegistry,
+          fileSort: fileSort,
+          threadSidebarHidden: threadSidebarHidden,
+          documentSelections: DocumentSelections(),
+        ),
+      ));
+      await tester.pumpAndSettle();
+    }
 
-    // The route moves to another room while the confirmation is open.
-    await tester.pumpWidget(MaterialApp(
-      home: RoomScreen(
-        appName: 'Test App',
-        serverEntry: entry,
-        roomId: 'room-2',
-        threadId: null,
-        runtimeManager: runtimeManager,
-        registry: registry,
-        uploadRegistry: uploadRegistry,
-        downloadRegistry: downloadRegistry,
-        fileSort: fileSort,
-        threadSidebarHidden: threadSidebarHidden,
-        documentSelections: DocumentSelections(),
-      ),
-    ));
-    await tester.tap(find.widgetWithText(SoliplexButton, 'Delete'));
-    await tester.pumpAndSettle();
+    Future<void> openOverRoom(WidgetTester tester) async {
+      unawaited(
+        showDialog<void>(
+          context: tester.element(find.byType(RoomScreen)),
+          builder: (_) => const Text('Over the room'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Over the room'), findsOneWidget);
+    }
 
-    expect(api.deletedRoomUploadRoomIds, ['room-1']);
+    testWidgets('closes when the reader moves to another room', (tester) async {
+      await show(tester);
+      await openOverRoom(tester);
+
+      await show(tester, roomId: 'room-2');
+
+      expect(find.text('Over the room'), findsNothing);
+    });
+
+    // A screen over the room acts on what it captured, so it stays correct
+    // in another thread of the same room.
+    testWidgets('stays when the thread changes', (tester) async {
+      await show(tester, threadId: 'thread-1');
+      await openOverRoom(tester);
+
+      await show(tester, threadId: 'thread-2');
+
+      expect(find.text('Over the room'), findsOneWidget);
+    });
   });
 
   testWidgets('the file panel offers no delete in a room without room uploads',

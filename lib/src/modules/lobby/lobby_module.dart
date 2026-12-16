@@ -2,6 +2,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/app_module.dart';
 import '../../core/app_identity.dart';
+import '../../core/page_key.dart';
 import '../../core/routes.dart';
 import '../auth/server_manager.dart';
 import '../../stores/run_registry.dart';
@@ -61,6 +62,7 @@ class LobbyAppModule extends AppModule {
           GoRoute(
             path: AppRoutes.lobby,
             pageBuilder: (_, state) => NoTransitionPage(
+              key: locationPageKey(state),
               child: LobbyScreen(
                 serverManager: serverManager,
                 identity: identity,

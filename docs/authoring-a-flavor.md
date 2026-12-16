@@ -311,6 +311,14 @@ script's path.
   `List<Override>`, `Override` comes from `flutter_riverpod`, and the barrel
   does not re-export it, so a module contributing overrides does need that
   dependency.
+- Key each page your `pageBuilder` returns by its location:
+  `NoTransitionPage(key: ValueKey((state.pageKey, state.matchedLocation)),
+  child: ...)`. Without a key, a move between two keyless pages updates the
+  old page in place. The screen keeps its State from the old location. A
+  dialog open over it stays. Share one key across locations only when the screen handles the
+  change in `didUpdateWidget` and closes what it opened. Never push such a
+  page: the stack can already hold a page with that key. The room and
+  thread paths share one key, so reach them with `context.go`.
 - Navigate with `context.go` / `context.push` — they take a path string, so
   every screen in the app is reachable from a module of yours without anything
   further being exported. Write the destination as a literal: `/` is the server
