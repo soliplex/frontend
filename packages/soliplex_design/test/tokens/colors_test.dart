@@ -78,8 +78,9 @@ void main() {
       });
     });
 
-    group('destructive clears AA on the background and every surface container',
-        () {
+    group(
+        'destructive clears AA on the background, every surface container '
+        'and errorContainer', () {
       for (final (name, colors) in [
         ('light', lightSoliplexColors),
         ('dark', darkSoliplexColors),
@@ -92,6 +93,7 @@ void main() {
             'inputBackground': colors.inputBackground,
             'surfaceContainerHigh': colors.surfaceContainerHigh,
             'surfaceContainerHighest': colors.surfaceContainerHighest,
+            'errorContainer': colors.errorContainer,
           };
           for (final MapEntry(key: surface, value: color) in surfaces.entries) {
             expect(

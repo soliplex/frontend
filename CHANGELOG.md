@@ -10,9 +10,10 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 
 ### Fixed
 
-- Error text and error borders meet WCAG AA contrast in both themes. They
-  read at 4.5:1 or better on the page, on cards and inputs, and in dialogs.
-  The light error red is `#BE123C`. The dark error red is `#F87171`.
+- The default palettes' error red meets WCAG AA contrast in both themes.
+  Error text and error borders read at 4.5:1 or better on the page, on
+  cards and inputs, and in dialogs. The light error red is `#BE123C`. The
+  dark error red is `#F87171`.
 - Solid destructive buttons in dark mode carry dark text.
 
 ## [0.124.0+115] - 2026-12-16
