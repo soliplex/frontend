@@ -1308,9 +1308,9 @@ class _ScrollProgress extends StatelessWidget {
 
 extension on PdfExpand {
   /// The icon and label of the control.
-  (IconData, String) get _affordance => reset
-      ? (Icons.close_fullscreen, 'Reset layout')
-      : (Icons.open_in_full, 'Expand viewer');
+  ({IconData icon, String label}) get _affordance => reset
+      ? (icon: Icons.close_fullscreen, label: 'Reset layout')
+      : (icon: Icons.open_in_full, label: 'Expand viewer');
 }
 
 /// A More menu entry: [label] beside [icon], disabled when [action] is null.
@@ -1339,7 +1339,7 @@ PopupMenuItem<VoidCallback?> _downloadEntry(
   );
 }
 
-/// The View menu's entries, one checked item per option.
+/// The View menu's entries, one checkable item per option.
 List<PopupMenuEntry<VoidCallback?>> _viewEntries(List<_ViewOption> options) => [
       for (final option in options)
         CheckedPopupMenuItem(
@@ -1395,7 +1395,7 @@ class _Header extends StatelessWidget {
   /// `layOutPdfHeader` was given them.
   final Set<PdfHeaderControl> controls;
 
-  /// Which of [controls] the header shows; the rest are in More.
+  /// Which of [controls] the header shows. The rest are in More.
   final Set<PdfHeaderControl> shown;
 
   /// Whether More shows.
@@ -1442,7 +1442,7 @@ class _Header extends StatelessWidget {
       'The header has a button for each of its controls: '
       '${buttons.keys} for $controls.',
     );
-    return _row(context, buttons, shown, more: more);
+    return _row(context, buttons);
   }
 
   /// The buttons of the collapsible controls this header has.
@@ -1468,8 +1468,8 @@ class _Header extends StatelessWidget {
         ),
         if (expand case final expand?)
           PdfHeaderControl.expand: IconButton(
-            tooltip: expand._affordance.$2,
-            icon: Icon(expand._affordance.$1),
+            tooltip: expand._affordance.label,
+            icon: Icon(expand._affordance.icon),
             onPressed: expand.onPressed,
           ),
       };
@@ -1493,8 +1493,11 @@ class _Header extends StatelessWidget {
     ];
   }
 
-  /// [control]'s entries in More. The View menu's are listed only once it
-  /// has some, under a heading.
+  /// [control]'s entries in More. The View menu's are listed under a
+  /// heading, and only while [viewOptions] is set. Every other control
+  /// always has an entry. View moves first, and `layOutPdfHeader` moves at
+  /// least one other control with it unless More has entries of its own.
+  /// So More is never empty.
   List<PopupMenuEntry<VoidCallback?>> _entriesFor(
     BuildContext context,
     PdfHeaderControl control,
@@ -1522,19 +1525,14 @@ class _Header extends StatelessWidget {
         PdfHeaderControl.expand => [
             if (expand case final expand?)
               _menuEntry(
-                expand._affordance.$2,
-                expand._affordance.$1,
+                expand._affordance.label,
+                expand._affordance.icon,
                 expand.onPressed,
               ),
           ],
       };
 
-  Widget _row(
-    BuildContext context,
-    Map<PdfHeaderControl, Widget> buttons,
-    Set<PdfHeaderControl> shown, {
-    required bool more,
-  }) {
+  Widget _row(BuildContext context, Map<PdfHeaderControl, Widget> buttons) {
     final theme = Theme.of(context);
     final muted = theme.textTheme.bodySmall?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
@@ -1545,7 +1543,7 @@ class _Header extends StatelessWidget {
       child: Row(
         children: [
           // The contents take the file icon's place, where a reader's
-          // outline button usually sits, so the header gains no width.
+          // outline button usually sits.
           if (onContents case final toggle?)
             IconButton(
               tooltip: contentsOpen ? 'Close contents' : 'Contents',
@@ -1656,7 +1654,7 @@ class _Header extends StatelessWidget {
               onSelected: (action) => action?.call(),
               itemBuilder: (_) => _moreEntries(
                 context,
-                buttons.keys.toSet().difference(shown),
+                controls.difference(shown),
               ),
             ),
           IconButton(

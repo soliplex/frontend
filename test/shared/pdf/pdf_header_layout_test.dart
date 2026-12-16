@@ -8,6 +8,12 @@ const _all = {
   PdfHeaderControl.expand,
 };
 
+const _noView = {
+  PdfHeaderControl.download,
+  PdfHeaderControl.search,
+  PdfHeaderControl.expand,
+};
+
 const _noExpand = {
   PdfHeaderControl.view,
   PdfHeaderControl.download,
@@ -34,12 +40,13 @@ void _expectLayout(
 
 void main() {
   // Each threshold width, and one pixel under it.
-  for (final (density, button, file, link, phone) in [
+  for (final (density, button, file, link, noView, phone) in [
     (
       'touch',
       48.0,
       (all: 544.0, twoLeft: 496.0, oneLeft: 448.0),
       (all: 592.0, allButView: 544.0),
+      (all: 496.0),
       (all: 496.0, search: 448.0),
     ),
     (
@@ -47,6 +54,7 @@ void main() {
       40.0,
       (all: 480.0, twoLeft: 440.0, oneLeft: 400.0),
       (all: 520.0, allButView: 480.0),
+      (all: 440.0),
       (all: 440.0, search: 400.0),
     ),
   ]) {
@@ -130,6 +138,32 @@ void main() {
         });
       });
 
+      group('a fetched file without View (no citations, no indexed text)', () {
+        void check(double width, Set<PdfHeaderControl> shown, bool more) =>
+            _expectLayout(
+              width,
+              buttonWidth: button,
+              controls: _noView,
+              shown: shown,
+              more: more,
+            );
+
+        test('shows everything, without More, from ${noView.all}', () {
+          check(noView.all, _noView, false);
+        });
+
+        test(
+            'moves Download and Search into More together under '
+            '${noView.all}', () {
+          check(noView.all - 1, {PdfHeaderControl.expand}, true);
+          check(file.oneLeft, {PdfHeaderControl.expand}, true);
+        });
+
+        test('moves Expand into More under ${file.oneLeft}', () {
+          check(file.oneLeft - 1, {}, true);
+        });
+      });
+
       group('without Expand (a phone page, a dialog)', () {
         void check(double width, Set<PdfHeaderControl> shown, bool more) =>
             _expectLayout(
@@ -155,4 +189,19 @@ void main() {
       });
     });
   }
+
+  test('moves controls in PdfHeaderControl order, whatever order given', () {
+    _expectLayout(
+      543,
+      buttonWidth: 48,
+      controls: {
+        PdfHeaderControl.expand,
+        PdfHeaderControl.search,
+        PdfHeaderControl.download,
+        PdfHeaderControl.view,
+      },
+      shown: {PdfHeaderControl.search, PdfHeaderControl.expand},
+      more: true,
+    );
+  });
 }

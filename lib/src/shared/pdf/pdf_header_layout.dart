@@ -17,11 +17,13 @@ const pdfHeaderPadding = EdgeInsets.fromLTRB(
 /// The size of the Copy file name icon beside the title.
 const pdfHeaderCopyIconSize = 16.0;
 
-/// The narrowest the title gets while a control can still move into More.
+/// The narrowest the title gets while any control is still in the header.
 const pdfHeaderTitleFloor = 120.0;
 
 /// The width [theme] gives the header's buttons: 48 px when it pads tap
-/// targets, else 40.
+/// targets, else 40. A Material 3 IconButton keeps that size whatever the
+/// theme's visual density. A size or density from
+/// [ThemeData.iconButtonTheme] is not read.
 double pdfHeaderButtonWidth(ThemeData theme) =>
     theme.materialTapTargetSize == MaterialTapTargetSize.padded ? 48 : 40;
 
@@ -36,6 +38,8 @@ const _copyWidth = pdfHeaderCopyIconSize + 2 * SoliplexSpacing.s1;
 /// holds the narrower file icon. Controls move into More in
 /// [PdfHeaderControl] order until the title has [pdfHeaderTitleFloor], or
 /// none is left. More shows when a control moves or [moreHasOwnEntries].
+/// One moved control frees no width, as More takes its place. So without
+/// [moreHasOwnEntries], a collapse moves at least two controls, or all.
 ({Set<PdfHeaderControl> shown, bool more}) layOutPdfHeader({
   required double width,
   required double buttonWidth,

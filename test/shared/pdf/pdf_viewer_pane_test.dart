@@ -1006,7 +1006,8 @@ void main() {
       await tester.pump();
 
       expect(copied, [longTitle]);
-      await tester.pump(const Duration(seconds: 2));
+      // Unmounting cancels the check's revert timer.
+      await tester.pumpWidget(const SizedBox());
     });
 
     testWidgets('hovering the title shows the whole name', (tester) async {
@@ -1018,7 +1019,11 @@ void main() {
       await mouse.moveTo(tester.getCenter(find.text(longTitle)));
       await tester.pump(const Duration(seconds: 1));
 
-      expect(find.text(longTitle), findsNWidgets(2));
+      expect(
+        find.text(longTitle),
+        findsNWidgets(2),
+        reason: 'the title, and its tooltip',
+      );
     });
 
     testWidgets(
@@ -1338,6 +1343,18 @@ void main() {
           for (final label in labels) tester.getTopLeft(find.text(label)).dy,
         ];
         expect(tops, orderedEquals([...tops]..sort()), reason: '$labels');
+      });
+
+      testWidgets('offers no Open in browser for a fetched file',
+          (tester) async {
+        setWidth(tester, PdfViewerPane.minWidth);
+        await open(tester);
+
+        await tester.tap(find.byTooltip('More'));
+        await tester.pumpAndSettle();
+
+        expect(find.text(search), findsOneWidget);
+        expect(find.text('Open in browser'), findsNothing);
       });
 
       testWidgets('lists Search disabled and no View before the document opens',
