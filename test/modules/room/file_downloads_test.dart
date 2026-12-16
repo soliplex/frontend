@@ -36,6 +36,23 @@ void main() {
     });
   });
 
+  test('start completes once its outcome shows', () {
+    fakeAsync((async) {
+      final pending = Completer<DownloadOutcome>();
+      final downloads = FileDownloads((_, __) => pending.future);
+      addTearDown(downloads.dispose);
+      DownloadFeedbackState? atEnd;
+
+      unawaited(downloads.start(a).then((_) => atEnd = downloads.stateOf(a)));
+      async.flushMicrotasks();
+      expect(atEnd, isNull);
+
+      pending.complete(const DownloadSaved());
+      async.flushMicrotasks();
+      expect(atEnd, const DownloadSaved());
+    });
+  });
+
   test('a failed download shows its failure and its reason', () {
     fakeAsync((async) {
       final downloads = FileDownloads(

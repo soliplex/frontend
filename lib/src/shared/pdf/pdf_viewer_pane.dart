@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:signals_flutter/signals_flutter.dart';
@@ -8,6 +9,7 @@ import 'package:soliplex_client/soliplex_client.dart'
 import 'package:soliplex_design/soliplex_design.dart';
 import 'package:soliplex_logging/soliplex_logging.dart';
 
+import '../copy_button.dart';
 import '../download_feedback.dart';
 import '../file_size.dart';
 import '../markdown/launch_markdown_link.dart';
@@ -18,6 +20,7 @@ import '../selectable_content.dart';
 import 'heading_inference.dart';
 import 'pdf_document_view.dart';
 import 'pdf_fetch_failure.dart';
+import 'pdf_header_layout.dart';
 import 'pdf_password_dialog.dart';
 import 'pdf_source.dart';
 import 'pdf_toc.dart';
@@ -42,13 +45,27 @@ class PdfDownload {
   /// Where the download stands. It must read a signal, so the viewer's
   /// controls follow it inside a `Watch`, and report each failed attempt as
   /// a new [DownloadFailed]: the viewer hides a dismissed failure by
-  /// identity.
+  /// identity. A save must show for a while and then go: the viewer
+  /// follows a download it was asked for until none runs and no save shows.
   final DownloadFeedbackState Function() state;
 
   /// Starts a download, asked from [context] inside the viewer: anything it
-  /// shows first, such as a confirm, opens over the viewer. The viewer calls
-  /// it only while the state says one may start.
-  final void Function(BuildContext context) start;
+  /// shows first, such as a confirm, opens over the viewer. A control
+  /// offers it as [state] stood when the control last built, so a call can
+  /// arrive while a download runs. Such a call must start nothing.
+  /// Completes once the attempt ends: when its confirm is declined, when it
+  /// starts nothing, or once [state] shows its outcome.
+  final Future<void> Function(BuildContext context) start;
+}
+
+/// Completes once [state] lets a download start, so none runs and no save
+/// shows: at once when it already does.
+Future<void> _startable(DownloadFeedbackState Function() state) {
+  final ended = Completer<void>();
+  final stop = effect(() {
+    if (state().canStart && !ended.isCompleted) ended.complete();
+  });
+  return ended.future.whenComplete(stop);
 }
 
 /// What the viewer's Expand control shows and does: widening the viewer
@@ -89,7 +106,9 @@ class PdfViewerPane extends StatefulWidget {
     this.expand,
   });
 
-  /// Narrower than this, the header's controls stop fitting.
+  /// The narrowest the viewer gets beside the conversation, and the
+  /// narrowest the conversation keeps beside it. A room too narrow for
+  /// both side by side opens the viewer over the conversation.
   static const minWidth = 360.0;
 
   /// The width of the table of contents beside the document.
@@ -189,6 +208,13 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
   /// failure shows; dismissing another file's failure, or reopening the
   /// viewer, shows this one again.
   DownloadFailed? _dismissedFailure;
+
+  /// The file, by cache key, whose download this viewer was last asked to
+  /// start. It is set from that ask until the attempt ends, no download of
+  /// the file runs and no save shows. While Download is in More, the notice
+  /// says that download runs and that it saved. A dismissed notice clears it
+  /// sooner.
+  String? _downloadStartedFor;
   final _query = TextEditingController();
   final _searchFocus = FocusNode(debugLabel: 'PDF search');
 
@@ -788,15 +814,30 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
     _document?.showTextBlocks(blocks, framed: _showIndexed);
   }
 
-  /// The View menu's entries for what the document offers; empty when it
-  /// offers none.
+  /// Whether the header offers View. Once the document opens, it does while
+  /// the document has options. Before that, it does while the document is
+  /// fetched or opening and cited pages, a passage or indexed text is given.
+  /// It does not while the page says why the document did not open.
+  bool get _offersView => switch ((_document, _phase)) {
+        (final document?, _) => _viewOptions(document).isNotEmpty,
+        (null, _TooLarge() || _Failed()) => false,
+        (null, _Fetching() || _Ready()) => _citedPagesAsked != null ||
+            widget.passage != null ||
+            widget.loadIndexedText != null,
+      };
+
+  /// The View menu's entries for what the document offers. Only cited
+  /// pages shows fixed off, with a note, when the document has none of the
+  /// cited pages.
   List<_ViewOption> _viewOptions(PdfDocumentController document) => [
-        if (_citedPagesShown != null)
+        if (_citedPagesAsked != null)
           (
             label: 'Only cited pages',
             checked: document.status.value.onlyPages != null,
-            note: null,
-            onToggle: _toggleOnlyCited,
+            note: _citedPagesShown == null
+                ? 'None of the cited pages is in this document'
+                : null,
+            onToggle: _citedPagesShown == null ? null : _toggleOnlyCited,
           ),
         if (_passageInDocument case final passage?) _contextOption(passage),
         if (widget.loadIndexedText != null)
@@ -855,10 +896,35 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
     setState(() => _searching = false);
   }
 
-  /// Download, where there is one and the file can be fetched at all.
-  PdfDownload? get _download => switch (_phase) {
-        _Failed(kind: _FailureKind.gone || _FailureKind.badAddress) => null,
-        _ => widget.download,
+  /// Download, where there is one and the file can be fetched at all. Its
+  /// start marks the file in [_downloadStartedFor] until the attempt ends
+  /// and the state lets a download start again. So a start that finds a
+  /// download running keeps the mark until that download ends and its
+  /// save goes.
+  PdfDownload? get _download => switch ((_phase, widget.download)) {
+        (_Failed(kind: _FailureKind.gone || _FailureKind.badAddress), _) ||
+        (_, null) =>
+          null,
+        (_, final download?) => PdfDownload(
+            state: download.state,
+            start: (context) async {
+              final cacheKey = widget.source.cacheKey;
+              setState(() => _downloadStartedFor = cacheKey);
+              await download.start(context);
+              await _startable(download.state);
+              if (mounted && _downloadStartedFor == cacheKey) {
+                setState(() => _downloadStartedFor = null);
+              }
+            },
+          ),
+      };
+
+  /// The header's controls that move into More when it is narrow.
+  Set<PdfHeaderControl> get _headerControls => {
+        if (_offersView) PdfHeaderControl.view,
+        if (_download != null) PdfHeaderControl.download,
+        PdfHeaderControl.search,
+        if (widget.expand != null) PdfHeaderControl.expand,
       };
 
   /// Whether the page itself offers Download, with a failure's reason under
@@ -875,12 +941,35 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
   @override
   Widget build(BuildContext context) {
     final document = _document;
+    final controls = _headerControls;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final layout = layOutPdfHeader(
+          width: constraints.maxWidth,
+          buttonWidth: pdfHeaderButtonWidth(Theme.of(context)),
+          controls: controls,
+          moreHasOwnEntries: _canOpenExternally,
+        );
+        return _content(context, document, controls, layout);
+      },
+    );
+  }
+
+  Widget _content(
+    BuildContext context,
+    PdfDocumentController? document,
+    Set<PdfHeaderControl> controls,
+    ({Set<PdfHeaderControl> shown, bool more}) layout,
+  ) {
     return Material(
       color: Theme.of(context).colorScheme.surface,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _Header(
+            controls: controls,
+            shown: layout.shown,
+            more: layout.more,
             source: widget.source,
             status: document?.status,
             searching: _searching,
@@ -896,9 +985,7 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
                     }),
             contentsOpen: _contentsOpen && _wide,
             onSearch: _toggleSearch,
-            viewOptions: document == null || _viewOptions(document).isEmpty
-                ? null
-                : () => _viewOptions(document),
+            viewOptions: document == null ? null : () => _viewOptions(document),
             onZoomIn: document == null ? null : () => document.zoomIn(),
             onZoomOut: document == null ? null : () => document.zoomOut(),
             download: _download,
@@ -920,12 +1007,17 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
               document: document,
             ),
           if (_download case final download? when !_pageOffersDownload)
-            _DownloadFailureNotice(
+            _DownloadNotice(
               key: ValueKey(widget.source.cacheKey),
               download: download,
-              dismissed: _dismissedFailure,
-              onDismiss: (failure) =>
+              fileName: widget.source.title,
+              dismissedFailure: _dismissedFailure,
+              onDismissFailure: (failure) =>
                   setState(() => _dismissedFailure = failure),
+              showsProgress: _downloadStartedFor == widget.source.cacheKey &&
+                  !layout.shown.contains(PdfHeaderControl.download),
+              onDismissProgress: () =>
+                  setState(() => _downloadStartedFor = null),
             ),
           if (widget.banner case final banner?) ...[
             const Divider(height: 1),
@@ -1220,8 +1312,74 @@ class _ScrollProgress extends StatelessWidget {
       });
 }
 
+extension on PdfExpand {
+  /// The icon and label of the control.
+  ({IconData icon, String label}) get _affordance => reset
+      ? (icon: Icons.close_fullscreen, label: 'Reset layout')
+      : (icon: Icons.open_in_full, label: 'Expand viewer');
+}
+
+/// A More menu entry: [label] beside [icon], disabled when [action] is null.
+PopupMenuItem<VoidCallback?> _menuEntry(
+  String label,
+  IconData icon,
+  VoidCallback? action,
+) =>
+    PopupMenuItem(
+      value: action,
+      enabled: action != null,
+      child: ListTile(leading: Icon(icon), title: Text(label)),
+    );
+
+/// Download's entry in More, as [download] stands when the menu opens.
+PopupMenuItem<VoidCallback?> _downloadEntry(
+  BuildContext context,
+  PdfDownload download,
+) {
+  final state = download.state();
+  final (icon, label) = state.affordance;
+  return _menuEntry(
+    label,
+    icon,
+    state.canStart ? () => unawaited(download.start(context)) : null,
+  );
+}
+
+/// The View menu's entries, one checkable item per option.
+List<PopupMenuEntry<VoidCallback?>> _viewEntries(List<_ViewOption> options) => [
+      for (final option in options)
+        CheckedPopupMenuItem(
+          value: option.onToggle,
+          enabled: option.onToggle != null,
+          checked: option.checked,
+          child: switch (option.note) {
+            null => Text(option.label),
+            final note => Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(option.label),
+                  // Takes the entry's colour, greyed when fixed,
+                  // where bodySmall would bring its own.
+                  Builder(
+                    builder: (context) => Text(
+                      note,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: DefaultTextStyle.of(context).style.color,
+                          ),
+                    ),
+                  ),
+                ],
+              ),
+          },
+        ),
+    ];
+
 class _Header extends StatelessWidget {
   const _Header({
+    required this.controls,
+    required this.shown,
+    required this.more,
     required this.source,
     required this.status,
     required this.searching,
@@ -1238,6 +1396,16 @@ class _Header extends StatelessWidget {
     required this.expand,
     required this.onClose,
   });
+
+  /// The controls that move into More when the header is narrow, as
+  /// `layOutPdfHeader` was given them.
+  final Set<PdfHeaderControl> controls;
+
+  /// Which of [controls] the header shows. The rest are in More.
+  final Set<PdfHeaderControl> shown;
+
+  /// Whether More shows.
+  final bool more;
 
   final PdfViewerSource source;
   final ReadonlySignal<PdfViewStatus>? status;
@@ -1256,39 +1424,132 @@ class _Header extends StatelessWidget {
   final bool readingContents;
   final bool contentsOpen;
 
-  /// The View menu's entries, read as it opens; null hides the menu.
+  /// The View menu's entries, read as it opens. Null disables the View
+  /// button and leaves View out of More.
   final List<_ViewOption> Function()? viewOptions;
+
+  /// Null disables the Zoom in button, which stays in place.
   final VoidCallback? onZoomIn;
+
+  /// Null disables the Zoom out button, which stays in place.
   final VoidCallback? onZoomOut;
   final PdfDownload? download;
   final VoidCallback? onOpenExternally;
   final PdfExpand? expand;
   final VoidCallback onClose;
 
+  String get _searchLabel => searching ? 'Close search' : 'Search in document';
+
   @override
   Widget build(BuildContext context) {
+    final buttons = _buttons(context);
+    assert(
+      setEquals(buttons.keys.toSet(), controls),
+      'The header has a button for each of its controls: '
+      '${buttons.keys} for $controls.',
+    );
+    return _row(context, buttons);
+  }
+
+  /// The buttons of the collapsible controls this header has.
+  Map<PdfHeaderControl, Widget> _buttons(BuildContext context) => {
+        if (controls.contains(PdfHeaderControl.view))
+          PdfHeaderControl.view: PopupMenuButton<VoidCallback?>(
+            tooltip: 'View',
+            icon: const Icon(Icons.tune),
+            enabled: viewOptions != null,
+            onSelected: (toggle) => toggle?.call(),
+            itemBuilder: (_) => _viewEntries(viewOptions?.call() ?? const []),
+          ),
+        if (download case final download?)
+          PdfHeaderControl.download: _HeaderDownload(
+            key: ValueKey(source.cacheKey),
+            download: download,
+          ),
+        PdfHeaderControl.search: IconButton(
+          tooltip: _searchLabel,
+          isSelected: searching,
+          icon: const Icon(Icons.search),
+          onPressed: canSearch ? onSearch : null,
+        ),
+        if (expand case final expand?)
+          PdfHeaderControl.expand: IconButton(
+            tooltip: expand._affordance.label,
+            icon: Icon(expand._affordance.icon),
+            onPressed: expand.onPressed,
+          ),
+      };
+
+  /// More's entries, read as the menu opens: the [collapsed] controls in
+  /// header order, then its own.
+  List<PopupMenuEntry<VoidCallback?>> _moreEntries(
+    BuildContext context,
+    Set<PdfHeaderControl> collapsed,
+  ) {
+    final entries = [
+      for (final control in PdfHeaderControl.values.reversed)
+        if (collapsed.contains(control)) ..._entriesFor(context, control),
+    ];
+    return [
+      ...entries,
+      if (onOpenExternally case final open?) ...[
+        if (entries.isNotEmpty) const PopupMenuDivider(),
+        _menuEntry('Open in browser', Icons.open_in_new, open),
+      ],
+    ];
+  }
+
+  /// [control]'s entries in More. The View menu's are listed under a
+  /// heading, and only while [viewOptions] is set. Every other control
+  /// always has an entry. View moves first, and `layOutPdfHeader` moves at
+  /// least one other control with it unless More has entries of its own.
+  /// So More is never empty.
+  List<PopupMenuEntry<VoidCallback?>> _entriesFor(
+    BuildContext context,
+    PdfHeaderControl control,
+  ) =>
+      switch (control) {
+        PdfHeaderControl.view => [
+            if (viewOptions case final options?) ...[
+              PopupMenuItem(
+                enabled: false,
+                child: Text(
+                  'View',
+                  style: Theme.of(context).textTheme.labelMedium,
+                ),
+              ),
+              ..._viewEntries(options()),
+            ],
+          ],
+        PdfHeaderControl.download => [
+            if (download case final download?)
+              _downloadEntry(context, download),
+          ],
+        PdfHeaderControl.search => [
+            _menuEntry(_searchLabel, Icons.search, canSearch ? onSearch : null),
+          ],
+        PdfHeaderControl.expand => [
+            if (expand case final expand?)
+              _menuEntry(
+                expand._affordance.label,
+                expand._affordance.icon,
+                expand.onPressed,
+              ),
+          ],
+      };
+
+  Widget _row(BuildContext context, Map<PdfHeaderControl, Widget> buttons) {
     final theme = Theme.of(context);
     final muted = theme.textTheme.bodySmall?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
     );
     final status = this.status;
-    final menu = <(String, IconData, VoidCallback)>[
-      if (onZoomIn case final zoomIn?) ('Zoom in', Icons.zoom_in, zoomIn),
-      if (onZoomOut case final zoomOut?) ('Zoom out', Icons.zoom_out, zoomOut),
-      if (onOpenExternally case final open?)
-        ('Open in browser', Icons.open_in_new, open),
-    ];
     return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        SoliplexSpacing.s3,
-        SoliplexSpacing.s2,
-        SoliplexSpacing.s1,
-        SoliplexSpacing.s2,
-      ),
+      padding: pdfHeaderPadding,
       child: Row(
         children: [
           // The contents take the file icon's place, where a reader's
-          // outline button usually sits, so the header gains no width.
+          // outline button usually sits.
           if (onContents case final toggle?)
             IconButton(
               tooltip: contentsOpen ? 'Close contents' : 'Contents',
@@ -1320,14 +1581,32 @@ class _Header extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                // Selectable, as the app's other viewer titles are.
-                SelectableContent(
-                  child: Text(
-                    source.title,
-                    style: theme.textTheme.titleSmall,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: Tooltip(
+                        message: source.title,
+                        // The title's own text already names it to a
+                        // screen reader.
+                        excludeFromSemantics: true,
+                        // Selectable, as the app's other viewer titles are.
+                        child: SelectableContent(
+                          child: Text(
+                            source.title,
+                            style: theme.textTheme.titleSmall,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ),
+                    ),
+                    CopyButton(
+                      text: source.title,
+                      tooltip: 'Copy file name',
+                      iconSize: pdfHeaderCopyIconSize,
+                    ),
+                  ],
                 ),
                 if (status == null)
                   Text(
@@ -1358,79 +1637,31 @@ class _Header extends StatelessWidget {
               ],
             ),
           ),
-          if (viewOptions case final options?)
-            PopupMenuButton<VoidCallback?>(
-              tooltip: 'View',
-              icon: const Icon(Icons.tune),
-              onSelected: (toggle) => toggle?.call(),
-              itemBuilder: (context) => [
-                for (final option in options())
-                  CheckedPopupMenuItem(
-                    value: option.onToggle,
-                    enabled: option.onToggle != null,
-                    checked: option.checked,
-                    child: switch (option.note) {
-                      null => Text(option.label),
-                      final note => Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(option.label),
-                            // Takes the entry's colour, greyed when fixed,
-                            // where bodySmall would bring its own.
-                            Builder(
-                              builder: (context) => Text(
-                                note,
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .bodySmall
-                                    ?.copyWith(
-                                      color: DefaultTextStyle.of(context)
-                                          .style
-                                          .color,
-                                    ),
-                              ),
-                            ),
-                          ],
-                        ),
-                    },
-                  ),
-              ],
-            ),
           IconButton(
-            tooltip: searching ? 'Close search' : 'Search in document',
-            isSelected: searching,
-            icon: const Icon(Icons.search),
-            onPressed: canSearch ? onSearch : null,
+            tooltip: 'Zoom out',
+            icon: const Icon(Icons.zoom_out),
+            onPressed: onZoomOut,
           ),
-          if (download case final download?)
-            _HeaderDownload(
-              key: ValueKey(source.cacheKey),
-              download: download,
-            ),
-          if (menu.isNotEmpty)
-            PopupMenuButton<VoidCallback>(
+          IconButton(
+            tooltip: 'Zoom in',
+            icon: const Icon(Icons.zoom_in),
+            onPressed: onZoomIn,
+          ),
+          // In reverse of the order they move into More, so the next one to
+          // move is the last of them.
+          for (final control in PdfHeaderControl.values.reversed)
+            if (buttons[control] case final button?
+                when shown.contains(control))
+              button,
+          if (more)
+            PopupMenuButton<VoidCallback?>(
               tooltip: 'More',
               icon: const Icon(Icons.more_vert),
-              onSelected: (action) => action(),
-              itemBuilder: (context) => [
-                for (final (label, icon, action) in menu)
-                  PopupMenuItem(
-                    value: action,
-                    child: ListTile(
-                      leading: Icon(icon),
-                      title: Text(label),
-                    ),
-                  ),
-              ],
-            ),
-          if (expand case final expand?)
-            IconButton(
-              tooltip: expand.reset ? 'Reset layout' : 'Expand viewer',
-              icon: Icon(
-                expand.reset ? Icons.close_fullscreen : Icons.open_in_full,
+              onSelected: (action) => action?.call(),
+              itemBuilder: (_) => _moreEntries(
+                context,
+                controls.difference(shown),
               ),
-              onPressed: expand.onPressed,
             ),
           IconButton(
             tooltip: 'Close',
@@ -1618,52 +1849,87 @@ class _HeaderDownload extends StatelessWidget {
             ? ExcludeSemantics(child: ProgressRing(label: label))
             : Icon(icon, color: state.outcomeColor(colorScheme)),
         tooltip: label,
-        onPressed: state.canStart ? () => download.start(context) : null,
+        onPressed:
+            state.canStart ? () => unawaited(download.start(context)) : null,
       );
     });
   }
 }
 
 /// Above the document, under the header (and the search bar while it is
-/// open), why the download failed, with a retry: the header's icon shows a
-/// failure but says why only in its tooltip. Shown until the download starts
-/// again, is cleared or is dismissed, and not where the page's own Download
-/// already says why; announced to a screen reader. Keyed by the open file,
-/// for the reason [_HeaderDownload] gives.
-class _DownloadFailureNotice extends StatelessWidget {
-  const _DownloadFailureNotice({
+/// open), what became of the download.
+///
+/// A failure shows why, with a retry. The header's icon shows a failure, but
+/// says why only in its tooltip. It shows until the download starts again,
+/// is cleared or is dismissed.
+///
+/// With [showsProgress], it also says the download runs and that it saved.
+/// That notice shows while the state reads running or saved, until it is
+/// dismissed. Download is in More then, so its icon is not in the header
+/// to say so.
+///
+/// It does not show where the page offers its own Download.
+///
+/// Announced to a screen reader. Keyed by the open file, for the reason
+/// [_HeaderDownload] gives.
+class _DownloadNotice extends StatelessWidget {
+  const _DownloadNotice({
     super.key,
     required this.download,
-    required this.dismissed,
-    required this.onDismiss,
+    required this.fileName,
+    required this.dismissedFailure,
+    required this.onDismissFailure,
+    required this.showsProgress,
+    required this.onDismissProgress,
   });
 
   final PdfDownload download;
-  final DownloadFailed? dismissed;
-  final ValueChanged<DownloadFailed> onDismiss;
+  final String fileName;
+  final DownloadFailed? dismissedFailure;
+  final ValueChanged<DownloadFailed> onDismissFailure;
+  final bool showsProgress;
+  final VoidCallback onDismissProgress;
 
   @override
   Widget build(BuildContext context) {
     return Watch((context) {
       final state = download.state();
-      if (state is! DownloadFailed || identical(state, dismissed)) {
-        return const SizedBox.shrink();
-      }
       final colorScheme = Theme.of(context).colorScheme;
-      return Semantics(
-        liveRegion: true,
-        child: Align(
-          alignment: Alignment.centerLeft,
-          child: NoticePill(
+      final colors = SoliplexTheme.of(context).colors;
+      final pill = switch (state) {
+        DownloadFailed() when !identical(state, dismissedFailure) => NoticePill(
             icon: Icons.error_outline,
             background: colorScheme.errorContainer,
             foreground: colorScheme.onErrorContainer,
             message: 'Download failed: ${state.reason}',
             actionLabel: 'Retry',
-            onAction: () => download.start(context),
-            onDismiss: () => onDismiss(state),
+            onAction: () => unawaited(download.start(context)),
+            onDismiss: () => onDismissFailure(state),
           ),
-        ),
+        DownloadRunning() when showsProgress => NoticePill(
+            icon: Icons.downloading,
+            background: colorScheme.secondaryContainer,
+            foreground: colorScheme.onSecondaryContainer,
+            message: 'Downloading $fileName',
+            onDismiss: onDismissProgress,
+          ),
+        DownloadSaved() when showsProgress => NoticePill(
+            icon: Icons.check_circle_outline,
+            background: colors.successContainer,
+            foreground: colors.onSuccessContainer,
+            message: 'Saved $fileName',
+            onDismiss: onDismissProgress,
+          ),
+        DownloadIdle() ||
+        DownloadFailed() ||
+        DownloadRunning() ||
+        DownloadSaved() =>
+          null,
+      };
+      if (pill == null) return const SizedBox.shrink();
+      return Semantics(
+        liveRegion: true,
+        child: Align(alignment: Alignment.centerLeft, child: pill),
       );
     });
   }
@@ -1688,7 +1954,9 @@ class _DownloadButton extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           SoliplexButton.outlined(
-            onPressed: state.canStart ? () => download.start(context) : null,
+            onPressed: state.canStart
+                ? () => unawaited(download.start(context))
+                : null,
             isLoading: state is DownloadRunning,
             icon: Icon(icon),
             child: Text(label),

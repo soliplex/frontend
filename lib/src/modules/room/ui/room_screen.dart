@@ -2597,7 +2597,7 @@ class _RoomScreenState extends State<RoomScreen> {
     );
     return PdfDownload(
       state: () => downloads.stateOf(file),
-      start: (context) => unawaited(startDownload(context, downloads, file)),
+      start: (context) => startDownload(context, downloads, file),
     );
   }
 
