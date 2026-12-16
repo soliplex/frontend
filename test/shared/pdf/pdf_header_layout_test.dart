@@ -5,16 +5,18 @@ const _all = {
   PdfHeaderControl.view,
   PdfHeaderControl.download,
   PdfHeaderControl.search,
+  PdfHeaderControl.fullScreen,
   PdfHeaderControl.expand,
 };
 
 const _noView = {
   PdfHeaderControl.download,
   PdfHeaderControl.search,
+  PdfHeaderControl.fullScreen,
   PdfHeaderControl.expand,
 };
 
-const _noExpand = {
+const _phone = {
   PdfHeaderControl.view,
   PdfHeaderControl.download,
   PdfHeaderControl.search,
@@ -44,17 +46,17 @@ void main() {
     (
       'touch',
       48.0,
-      (all: 544.0, twoLeft: 496.0, oneLeft: 448.0),
-      (all: 592.0, allButView: 544.0),
-      (all: 496.0),
+      (all: 592.0, threeLeft: 544.0, twoLeft: 496.0, oneLeft: 448.0),
+      (all: 640.0, allButView: 592.0),
+      (all: 544.0),
       (all: 496.0, search: 448.0),
     ),
     (
       'desktop',
       40.0,
-      (all: 480.0, twoLeft: 440.0, oneLeft: 400.0),
-      (all: 520.0, allButView: 480.0),
-      (all: 440.0),
+      (all: 520.0, threeLeft: 480.0, twoLeft: 440.0, oneLeft: 400.0),
+      (all: 560.0, allButView: 520.0),
+      (all: 480.0),
       (all: 440.0, search: 400.0),
     ),
   ]) {
@@ -75,23 +77,25 @@ void main() {
 
         test('moves View and Download into More together under ${file.all}',
             () {
-          check(
-              file.all - 1,
-              {
-                PdfHeaderControl.search,
-                PdfHeaderControl.expand,
-              },
-              true);
-          check(
-              file.twoLeft,
-              {
-                PdfHeaderControl.search,
-                PdfHeaderControl.expand,
-              },
-              true);
+          const threeLeft = {
+            PdfHeaderControl.search,
+            PdfHeaderControl.fullScreen,
+            PdfHeaderControl.expand,
+          };
+          check(file.all - 1, threeLeft, true);
+          check(file.threeLeft, threeLeft, true);
         });
 
-        test('moves Search into More under ${file.twoLeft}', () {
+        test('moves Search into More under ${file.threeLeft}', () {
+          const twoLeft = {
+            PdfHeaderControl.fullScreen,
+            PdfHeaderControl.expand,
+          };
+          check(file.threeLeft - 1, twoLeft, true);
+          check(file.twoLeft, twoLeft, true);
+        });
+
+        test('moves Full screen into More under ${file.twoLeft}', () {
           check(file.twoLeft - 1, {PdfHeaderControl.expand}, true);
           check(file.oneLeft, {PdfHeaderControl.expand}, true);
         });
@@ -119,6 +123,7 @@ void main() {
           const allButView = {
             PdfHeaderControl.download,
             PdfHeaderControl.search,
+            PdfHeaderControl.fullScreen,
             PdfHeaderControl.expand,
           };
           check(link.all - 1, allButView);
@@ -126,12 +131,24 @@ void main() {
         });
 
         test('moves Download into More under ${link.allButView}', () {
-          const twoLeft = {PdfHeaderControl.search, PdfHeaderControl.expand};
-          check(link.allButView - 1, twoLeft);
-          check(file.twoLeft, twoLeft);
+          const threeLeft = {
+            PdfHeaderControl.search,
+            PdfHeaderControl.fullScreen,
+            PdfHeaderControl.expand,
+          };
+          check(link.allButView - 1, threeLeft);
+          check(file.threeLeft, threeLeft);
         });
 
-        test('moves Search, then Expand, into More', () {
+        test('moves Search, Full screen, then Expand, into More', () {
+          check(file.threeLeft - 1, {
+            PdfHeaderControl.fullScreen,
+            PdfHeaderControl.expand,
+          });
+          check(file.twoLeft, {
+            PdfHeaderControl.fullScreen,
+            PdfHeaderControl.expand,
+          });
           check(file.twoLeft - 1, {PdfHeaderControl.expand});
           check(file.oneLeft, {PdfHeaderControl.expand});
           check(file.oneLeft - 1, {});
@@ -155,8 +172,12 @@ void main() {
         test(
             'moves Download and Search into More together under '
             '${noView.all}', () {
-          check(noView.all - 1, {PdfHeaderControl.expand}, true);
-          check(file.oneLeft, {PdfHeaderControl.expand}, true);
+          const twoLeft = {
+            PdfHeaderControl.fullScreen,
+            PdfHeaderControl.expand,
+          };
+          check(noView.all - 1, twoLeft, true);
+          check(file.twoLeft, twoLeft, true);
         });
 
         test('moves Expand into More under ${file.oneLeft}', () {
@@ -164,18 +185,18 @@ void main() {
         });
       });
 
-      group('without Expand (a phone page, a dialog)', () {
+      group('a phone page', () {
         void check(double width, Set<PdfHeaderControl> shown, bool more) =>
             _expectLayout(
               width,
               buttonWidth: button,
-              controls: _noExpand,
+              controls: _phone,
               shown: shown,
               more: more,
             );
 
         test('shows everything, without More, from ${phone.all}', () {
-          check(phone.all, _noExpand, false);
+          check(phone.all, _phone, false);
         });
 
         test('keeps Search alone under ${phone.all}', () {
@@ -196,11 +217,12 @@ void main() {
       buttonWidth: 48,
       controls: {
         PdfHeaderControl.expand,
+        PdfHeaderControl.fullScreen,
         PdfHeaderControl.search,
         PdfHeaderControl.download,
         PdfHeaderControl.view,
       },
-      shown: {PdfHeaderControl.search, PdfHeaderControl.expand},
+      shown: {PdfHeaderControl.fullScreen, PdfHeaderControl.expand},
       more: true,
     );
   });

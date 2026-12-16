@@ -27,13 +27,25 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   thread list.
   Expanding leaves the stored thread list choice alone, and keeps what you
   typed and where you had scrolled.
+- **Full screen PDF viewer:** on windows 600 px and wider, Full screen in the
+  header of a conversation's PDF viewer shows the open PDF as a page filling
+  the window. It works from beside the chat and from the viewer's dialog. Exit
+  full screen, Escape and Android's Back button leave it with the PDF open.
+  The viewer returns beside the chat, or to its dialog where the chat has no
+  room beside it. A full screen page narrowed below 600 px acts as any page
+  there, so Back closes the PDF. Back to chat on the Added to your message
+  notice also leaves full screen. Where the viewer cannot sit beside the chat,
+  the PDF closes. Close closes the PDF. The page, zoom, search and password
+  carry over. So do what you typed and where you had scrolled. An expanded
+  layout stays expanded.
 
 ### Changed
 
 - **PDF viewer header:** Zoom out and Zoom in are buttons in the header.
   More sits just before Close. A Copy file name button sits right of the
   title. The title shows its whole name on hover. When the header is
-  narrow, View, Download, Search and Expand move into More in that order.
+  narrow, View, Download, Search, Full screen and Expand move into More in
+  that order.
   The next to move is the last of them in the row. The title keeps at
   least 120 px while any of them is still in the header. More shows only
   when it has an entry. Zoom shows disabled until the document opens. So

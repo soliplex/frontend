@@ -84,6 +84,7 @@ void main() {
     Future<List<PdfTextBlock>> Function()? loadIndexedText,
     Set<int>? citedPages,
     PdfExpand? expand,
+    PdfFullScreen? fullScreen,
   }) =>
       tester.pumpWidget(
         MaterialApp(
@@ -114,6 +115,7 @@ void main() {
               loadIndexedText: loadIndexedText,
               citedPages: citedPages,
               expand: expand,
+              fullScreen: fullScreen,
             ),
           ),
         ),
@@ -145,6 +147,14 @@ void main() {
     await tester.pumpAndSettle();
     return checked;
   }
+
+  IconButton button(WidgetTester tester, String tooltip) =>
+      tester.widget<IconButton>(
+        find.ancestor(
+          of: find.byTooltip(tooltip),
+          matching: find.byType(IconButton),
+        ),
+      );
 
   group('opening', () {
     testWidgets('fetches the bytes and hands them to the document',
@@ -955,14 +965,6 @@ void main() {
   });
 
   group('Expand', () {
-    IconButton button(WidgetTester tester, String tooltip) =>
-        tester.widget<IconButton>(
-          find.ancestor(
-            of: find.byTooltip(tooltip),
-            matching: find.byType(IconButton),
-          ),
-        );
-
     testWidgets('offers to expand, then to reset', (tester) async {
       await pump(
         tester,
@@ -983,6 +985,31 @@ void main() {
         (button(tester, 'Reset layout').icon as Icon).icon,
         Icons.close_fullscreen,
       );
+    });
+  });
+
+  group('Full screen', () {
+    testWidgets('offers to enter, then to exit', (tester) async {
+      await pump(
+        tester,
+        bytesSource(),
+        fullScreen: PdfFullScreen(exit: false, onPressed: () {}),
+      );
+      expect(
+        (button(tester, 'Full screen').icon as Icon).icon,
+        Icons.fullscreen,
+      );
+
+      await pump(
+        tester,
+        bytesSource(),
+        fullScreen: PdfFullScreen(exit: true, onPressed: () {}),
+      );
+      expect(
+        (button(tester, 'Exit full screen').icon as Icon).icon,
+        Icons.fullscreen_exit,
+      );
+      expect(find.byTooltip('Full screen'), findsNothing);
     });
   });
 
@@ -1059,8 +1086,9 @@ void main() {
     const view = 'View';
     const download = 'Download';
     const search = 'Search in document';
+    const fullScreen = 'Full screen';
     const expand = 'Expand viewer';
-    const all = {view, download, search, expand};
+    const all = {view, download, search, fullScreen, expand};
     const touch = TargetPlatform.android;
     const desktop = TargetPlatform.macOS;
 
@@ -1071,12 +1099,13 @@ void main() {
     }
 
     /// Opens a document with every collapsible control: View (from its
-    /// cited pages), Download, Search and Expand. With [opened] false, the
-    /// document is still opening.
+    /// cited pages), Download, Search, Full screen and Expand. With [opened]
+    /// false, the document is still opening.
     Future<void> open(
       WidgetTester tester, {
       PdfViewerSource? source,
       VoidCallback? onExpand,
+      VoidCallback? onFullScreen,
       bool opened = true,
     }) async {
       await pump(
@@ -1084,6 +1113,8 @@ void main() {
         source ?? bytesSource(),
         citedPages: const {2},
         expand: PdfExpand(reset: false, onPressed: onExpand ?? () {}),
+        fullScreen:
+            PdfFullScreen(exit: false, onPressed: onFullScreen ?? () {}),
       );
       await tester.pump();
       if (!opened) return;
@@ -1128,33 +1159,41 @@ void main() {
       (
         touch,
         [
-          (544.0, false, all, false),
-          (543.0, false, {search, expand}, true),
-          (496.0, false, {search, expand}, true),
+          (592.0, false, all, false),
+          (591.0, false, {search, fullScreen, expand}, true),
+          (544.0, false, {search, fullScreen, expand}, true),
+          (543.0, false, {fullScreen, expand}, true),
+          (496.0, false, {fullScreen, expand}, true),
           (495.0, false, {expand}, true),
           (448.0, false, {expand}, true),
           (447.0, false, <String>{}, true),
           (400.0, false, <String>{}, true),
-          (592.0, true, all, true),
-          (591.0, true, {download, search, expand}, true),
-          (544.0, true, {download, search, expand}, true),
-          (543.0, true, {search, expand}, true),
+          (640.0, true, all, true),
+          (639.0, true, {download, search, fullScreen, expand}, true),
+          (592.0, true, {download, search, fullScreen, expand}, true),
+          (591.0, true, {search, fullScreen, expand}, true),
+          (544.0, true, {search, fullScreen, expand}, true),
+          (543.0, true, {fullScreen, expand}, true),
         ],
       ),
       (
         desktop,
         [
-          (480.0, false, all, false),
-          (479.0, false, {search, expand}, true),
-          (440.0, false, {search, expand}, true),
+          (520.0, false, all, false),
+          (519.0, false, {search, fullScreen, expand}, true),
+          (480.0, false, {search, fullScreen, expand}, true),
+          (479.0, false, {fullScreen, expand}, true),
+          (440.0, false, {fullScreen, expand}, true),
           (439.0, false, {expand}, true),
           (400.0, false, {expand}, true),
           (399.0, false, <String>{}, true),
           (360.0, false, <String>{}, true),
-          (520.0, true, all, true),
-          (519.0, true, {download, search, expand}, true),
-          (480.0, true, {download, search, expand}, true),
-          (479.0, true, {search, expand}, true),
+          (560.0, true, all, true),
+          (559.0, true, {download, search, fullScreen, expand}, true),
+          (520.0, true, {download, search, fullScreen, expand}, true),
+          (519.0, true, {search, fullScreen, expand}, true),
+          (480.0, true, {search, fullScreen, expand}, true),
+          (479.0, true, {fullScreen, expand}, true),
         ],
       ),
     ]) {
@@ -1205,6 +1244,7 @@ void main() {
         'Zoom out',
         'Zoom in',
         expand,
+        fullScreen,
         search,
         download,
         view,
@@ -1336,6 +1376,7 @@ void main() {
 
         const labels = [
           expand,
+          fullScreen,
           search,
           download,
           'View',
@@ -1669,6 +1710,16 @@ void main() {
         await choose(tester, expand);
 
         expect(expanded, 1);
+      });
+
+      testWidgets('enters full screen', (tester) async {
+        var entered = 0;
+        setWidth(tester, PdfViewerPane.minWidth);
+        await open(tester, onFullScreen: () => entered++);
+
+        await choose(tester, fullScreen);
+
+        expect(entered, 1);
       });
     });
   });

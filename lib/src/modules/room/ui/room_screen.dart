@@ -465,6 +465,16 @@ class _RoomScreenState extends State<RoomScreen> {
   /// beside it.
   var _pdfPresented = false;
 
+  /// Whether the reader chose full screen. The viewer is then a page filling
+  /// the window at any width, until the reader leaves full screen or the PDF
+  /// closes.
+  var _pdfFullScreen = false;
+
+  /// Whether the reader left full screen with Back to chat. The room's first
+  /// layout on top then closes the PDF if the chat has no room beside the
+  /// viewer.
+  var _pdfChatRequested = false;
+
   /// The route of the viewer presented over the conversation: null until
   /// that viewer has built, and again once it has closed.
   ModalRoute<bool>? _presentedPdfRoute;
@@ -1909,11 +1919,13 @@ class _RoomScreenState extends State<RoomScreen> {
     // [_withPdfViewer] keeps the constraints it last had, so it cannot see
     // the content area widen.
     // [presentsAsDialog] subscribes the room to the window's size, so the
-    // room rebuilds as the window changes. Once the window fits a dialog, the
-    // page comes down. Layout then puts the viewer beside the chat or in a
-    // dialog.
+    // room rebuilds as the window changes. Once the window fits a dialog, a
+    // page that is not full screen comes down. Layout then puts the viewer
+    // beside the chat or in a dialog.
     final windowFitsDialog = presentsAsDialog(context);
-    if (_presentedPdfRoute is PageRoute && windowFitsDialog) {
+    if (_presentedPdfRoute is PageRoute &&
+        windowFitsDialog &&
+        !_pdfFullScreen) {
       _dismissPresentedPdfAfterFrame();
     }
 
@@ -2223,9 +2235,10 @@ class _RoomScreenState extends State<RoomScreen> {
   }
 
   /// Puts the PDF viewer beside [chat] when the content area holds both, and
-  /// presents it over the chat when it does not. A presented viewer comes
-  /// down once the content area holds both. Offers the conversation's quote
-  /// cards a way to open it.
+  /// presents it over the chat when it does not or the reader chose full
+  /// screen. A presented viewer comes down once the content area holds both,
+  /// unless it is full screen. Offers the conversation's quote cards a way to
+  /// open it.
   ///
   /// [chat] is always the first child of the same row, so opening and closing
   /// the viewer never re-inflates the conversation: the composer keeps its
@@ -2248,25 +2261,36 @@ class _RoomScreenState extends State<RoomScreen> {
               final target = _pdfTarget;
               final fits = showHeader &&
                   total >= 2 * PdfViewerPane.minWidth + _PdfPaneDivider.width;
-              final beside = target != null && fits && !_pdfPresented;
-              final holdViewer = target != null &&
-                  !fits &&
+              final roomOnTop = ModalRoute.isCurrentOf(context) ?? false;
+              // Covered, the room keeps its last width, so the request waits
+              // for a layout on top.
+              if (_pdfChatRequested && roomOnTop) {
+                _pdfChatRequested = false;
+                if (!fits) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted) _closePdf();
+                  });
+                }
+              }
+              final presented = target != null && (!fits || _pdfFullScreen);
+              final beside =
+                  target != null && fits && !_pdfPresented && !_pdfFullScreen;
+              final holdViewer = presented &&
                   _presentedPdfRoute == null &&
                   _pdfViewerKey.currentContext != null;
               // The viewer is presented only while the room is the top
               // screen, never over a screen such as a sign-out warning.
-              // Reading isCurrentOf runs this layout again once the room is
-              // on top, which presents a viewer that had to wait. It also
-              // runs this layout as the presented viewer covers the room. In
-              // that frame the route builds first and takes [_pdfViewerKey]
+              // Reading isCurrentOf above runs this layout again once the
+              // room is on top, which presents a viewer that had to wait. It
+              // also runs this layout as the presented viewer covers the room.
+              // In that frame the route builds first and takes [_pdfViewerKey]
               // from the held viewer. [_presentedPdfRoute] is set by then.
               // The held viewer drops out of the row. Without this layout,
               // Flutter reports a duplicate GlobalKey.
-              final roomOnTop = ModalRoute.isCurrentOf(context) ?? false;
-              if (target != null && !fits && roomOnTop) {
+              if (presented && roomOnTop) {
                 _presentPdfAfterFrame();
               }
-              if (target != null && fits && _pdfPresented) {
+              if (target != null && fits && _pdfPresented && !_pdfFullScreen) {
                 _dismissPresentedPdfAfterFrame();
               }
               double paneAt(double fraction) => (total * fraction).clamp(
@@ -2328,6 +2352,10 @@ class _RoomScreenState extends State<RoomScreen> {
                             target,
                             page: _pdfPage,
                             onClose: _closePdf,
+                            fullScreen: PdfFullScreen(
+                              exit: false,
+                              onPressed: _enterFullScreen,
+                            ),
                             expand: canExpand
                                 ? PdfExpand(
                                     reset: false,
@@ -2416,10 +2444,33 @@ class _RoomScreenState extends State<RoomScreen> {
     setState(_clearPdf);
   }
 
-  /// Forgets the open PDF, and with it an expanded layout. Callers rebuild.
+  /// Forgets the open PDF, and with it full screen and an expanded layout.
+  /// Callers rebuild.
   void _clearPdf() {
     _pdfTarget = null;
+    _pdfFullScreen = false;
     _leaveExpanded();
+  }
+
+  /// Shows the viewer as a page filling the window. A viewer presented over
+  /// the conversation comes down first, and layout presents it again.
+  void _enterFullScreen() {
+    setState(() => _pdfFullScreen = true);
+    _dismissPresentedPdfAfterFrame();
+  }
+
+  /// Takes the full-screen page down. Layout then puts the viewer beside the
+  /// chat or in a dialog, as the window has room for.
+  void _leaveFullScreen() {
+    setState(() => _pdfFullScreen = false);
+    _dismissPresentedPdfAfterFrame();
+  }
+
+  /// Leaves full screen to show the chat. The viewer stays beside the chat
+  /// where both fit, and the PDF closes where they do not.
+  void _backToChat() {
+    _pdfChatRequested = true;
+    _leaveFullScreen();
   }
 
   /// The split expanding sets: three quarters, or the reader's split if
@@ -2511,6 +2562,7 @@ class _RoomScreenState extends State<RoomScreen> {
     required int page,
     required VoidCallback onClose,
     VoidCallback? onQuoteAdded,
+    PdfFullScreen? fullScreen,
     PdfExpand? expand,
   }) {
     final api = widget.serverEntry.connection.api;
@@ -2538,6 +2590,7 @@ class _RoomScreenState extends State<RoomScreen> {
           onPageCount: onPageCount,
           onClose: onClose,
           onQuoteAdded: onQuoteAdded,
+          fullScreen: fullScreen,
           expand: expand,
         ),
       );
@@ -2548,6 +2601,7 @@ class _RoomScreenState extends State<RoomScreen> {
       page: page,
       onClose: onClose,
       onQuoteAdded: onQuoteAdded,
+      fullScreen: fullScreen,
       expand: expand,
     );
   }
@@ -2562,6 +2616,7 @@ class _RoomScreenState extends State<RoomScreen> {
     Widget? banner,
     Set<int>? citedPages,
     void Function(int pageCount)? onPageCount,
+    PdfFullScreen? fullScreen,
     PdfExpand? expand,
   }) =>
       PdfViewerPane(
@@ -2589,6 +2644,7 @@ class _RoomScreenState extends State<RoomScreen> {
           onQuoteAdded?.call();
         },
         download: _pdfDownloadFor(target),
+        fullScreen: fullScreen,
         expand: expand,
       );
 
@@ -2648,8 +2704,9 @@ class _RoomScreenState extends State<RoomScreen> {
   }
 
   /// Shows the open PDF over the conversation, where the content area is too
-  /// narrow for it beside: a dialog at [presentsAsDialog] widths, a page of
-  /// its own below them. When the reader closes it, the PDF closes.
+  /// narrow for it beside or the reader chose full screen: a dialog at
+  /// [presentsAsDialog] widths, a page of its own below them. In full screen
+  /// it is a page at any width. When the reader closes it, the PDF closes.
   /// [_dismissPresentedPdfAfterFrame] takes it down and keeps the PDF open.
   /// [_closeScreensOverRoomAfterFrame] takes it down after the PDF is
   /// cleared. The [_closePdf] that follows then does nothing.
@@ -2662,8 +2719,10 @@ class _RoomScreenState extends State<RoomScreen> {
         _pdfPresented = false;
         return;
       }
+      final fullScreen = _pdfFullScreen;
       final dismissedForLayout = await presentPdfViewer(
         context,
+        fillWindow: fullScreen,
         build: (viewerContext, close) {
           _presentedPdfRoute = ModalRoute.of(viewerContext);
           // Reading isCurrentOf rebuilds this when the viewer is on top
@@ -2675,12 +2734,24 @@ class _RoomScreenState extends State<RoomScreen> {
               if (mounted) setState(() {});
             });
           }
-          return KeyedSubtree(
+          // Reading the window's size rebuilds this as the window resizes.
+          // Below dialog widths the viewer is a page anyway, so a full-screen
+          // page acts as a plain one: no Full screen control, and Back
+          // closes the PDF.
+          final atDialogWidths = presentsAsDialog(viewerContext);
+          final viewer = KeyedSubtree(
             key: _pdfViewerKey,
             child: _buildPdfPane(
               target,
               page: _pdfPage,
               onClose: close,
+              fullScreen: atDialogWidths
+                  ? PdfFullScreen(
+                      exit: fullScreen,
+                      onPressed:
+                          fullScreen ? _leaveFullScreen : _enterFullScreen,
+                    )
+                  : null,
               onQuoteAdded: () => ScaffoldMessenger.of(viewerContext)
                 ..hideCurrentSnackBar()
                 ..showSnackBar(
@@ -2688,10 +2759,30 @@ class _RoomScreenState extends State<RoomScreen> {
                     content: const Text('Added to your message'),
                     action: SnackBarAction(
                       label: 'Back to chat',
-                      onPressed: close,
+                      onPressed: fullScreen ? _backToChat : close,
                     ),
                   ),
                 ),
+            ),
+          );
+          if (!fullScreen || !atDialogWidths) return viewer;
+          // Back and Escape leave full screen and keep the PDF open. Close
+          // and the dismiss that leaving uses pop the route directly, which
+          // PopScope does not block. The autofocused FocusScope keeps focus
+          // under the action: a field that a click unfocuses hands focus to
+          // this scope rather than to the route's.
+          return PopScope(
+            canPop: false,
+            onPopInvokedWithResult: (didPop, _) {
+              if (!didPop) _leaveFullScreen();
+            },
+            child: Actions(
+              actions: {
+                DismissIntent: CallbackAction<DismissIntent>(
+                  onInvoke: (_) => _leaveFullScreen(),
+                ),
+              },
+              child: FocusScope(autofocus: true, child: viewer),
             ),
           );
         },

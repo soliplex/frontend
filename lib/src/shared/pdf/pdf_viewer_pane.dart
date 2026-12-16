@@ -80,6 +80,17 @@ class PdfExpand {
   final VoidCallback onPressed;
 }
 
+/// What the viewer's Full screen control shows and does: present the viewer
+/// as a page that fills the window, or leave that page.
+class PdfFullScreen {
+  const PdfFullScreen({required this.exit, required this.onPressed});
+
+  /// Whether the control offers to leave full screen rather than to enter it.
+  final bool exit;
+
+  final VoidCallback onPressed;
+}
+
 /// A PDF viewer: a header with the file's name, page, search, zoom and
 /// download controls, the document, and — while text is selected —
 /// *Ask about this*.
@@ -104,6 +115,7 @@ class PdfViewerPane extends StatefulWidget {
     this.citedPages,
     this.onPageCount,
     this.expand,
+    this.fullScreen,
   });
 
   /// The narrowest the viewer gets beside the conversation, and the
@@ -159,6 +171,9 @@ class PdfViewerPane extends StatefulWidget {
   /// The header's Expand / Reset layout control. Null hides it, where the
   /// viewer has nothing beside it to take room from.
   final PdfExpand? expand;
+
+  /// The header's Full screen / Exit full screen control. Null hides it.
+  final PdfFullScreen? fullScreen;
 
   @override
   State<PdfViewerPane> createState() => _PdfViewerPaneState();
@@ -924,6 +939,7 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
         if (_offersView) PdfHeaderControl.view,
         if (_download != null) PdfHeaderControl.download,
         PdfHeaderControl.search,
+        if (widget.fullScreen != null) PdfHeaderControl.fullScreen,
         if (widget.expand != null) PdfHeaderControl.expand,
       };
 
@@ -991,6 +1007,7 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
             download: _download,
             onOpenExternally: _canOpenExternally ? _openExternally : null,
             expand: widget.expand,
+            fullScreen: widget.fullScreen,
             onClose: widget.onClose,
           ),
           if (_blocks case final blocks? when document != null)
@@ -1319,6 +1336,13 @@ extension on PdfExpand {
       : (icon: Icons.open_in_full, label: 'Expand viewer');
 }
 
+extension on PdfFullScreen {
+  /// The icon and label of the control.
+  ({IconData icon, String label}) get _affordance => exit
+      ? (icon: Icons.fullscreen_exit, label: 'Exit full screen')
+      : (icon: Icons.fullscreen, label: 'Full screen');
+}
+
 /// A More menu entry: [label] beside [icon], disabled when [action] is null.
 PopupMenuItem<VoidCallback?> _menuEntry(
   String label,
@@ -1394,6 +1418,7 @@ class _Header extends StatelessWidget {
     required this.download,
     required this.onOpenExternally,
     required this.expand,
+    required this.fullScreen,
     required this.onClose,
   });
 
@@ -1436,6 +1461,7 @@ class _Header extends StatelessWidget {
   final PdfDownload? download;
   final VoidCallback? onOpenExternally;
   final PdfExpand? expand;
+  final PdfFullScreen? fullScreen;
   final VoidCallback onClose;
 
   String get _searchLabel => searching ? 'Close search' : 'Search in document';
@@ -1472,6 +1498,12 @@ class _Header extends StatelessWidget {
           icon: const Icon(Icons.search),
           onPressed: canSearch ? onSearch : null,
         ),
+        if (fullScreen case final fullScreen?)
+          PdfHeaderControl.fullScreen: IconButton(
+            tooltip: fullScreen._affordance.label,
+            icon: Icon(fullScreen._affordance.icon),
+            onPressed: fullScreen.onPressed,
+          ),
         if (expand case final expand?)
           PdfHeaderControl.expand: IconButton(
             tooltip: expand._affordance.label,
@@ -1527,6 +1559,14 @@ class _Header extends StatelessWidget {
           ],
         PdfHeaderControl.search => [
             _menuEntry(_searchLabel, Icons.search, canSearch ? onSearch : null),
+          ],
+        PdfHeaderControl.fullScreen => [
+            if (fullScreen case final fullScreen?)
+              _menuEntry(
+                fullScreen._affordance.label,
+                fullScreen._affordance.icon,
+                fullScreen.onPressed,
+              ),
           ],
         PdfHeaderControl.expand => [
             if (expand case final expand?)

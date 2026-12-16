@@ -4,7 +4,8 @@ import 'package:soliplex_design/soliplex_design.dart';
 import '../adaptive_surface.dart';
 
 /// Shows a PDF viewer over the screen: as a dialog at tablet width and
-/// wider, as a page of its own below it (see [presentAdaptively]).
+/// wider, as a page of its own below it, or as a page at any width when
+/// [fillWindow] is true (see [presentAdaptively]).
 ///
 /// [build] receives the viewer's own context — under its own scaffold, so a
 /// snackbar it shows lands above a dialog's barrier rather than under it —
@@ -13,11 +14,13 @@ import '../adaptive_surface.dart';
 /// Back all pop with null, as does removing the route.
 Future<bool?> presentPdfViewer(
   BuildContext context, {
+  bool fillWindow = false,
   required Widget Function(BuildContext viewerContext, VoidCallback close)
       build,
 }) =>
     presentAdaptively<bool>(
       context,
+      fillWindow: fillWindow,
       build: (asDialog) =>
           _PresentedPdfViewer(asDialog: asDialog, viewer: build),
     );
