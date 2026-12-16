@@ -8,7 +8,7 @@ const SP_LIGHT = {
   primaryContainer:'#E0DDDA', onPrimaryContainer:'#0A0A0A',
   secondary:'#F3F3FA', tertiary:'#6B7280',
   accent:'#E9EBEF', muted:'#ECECF0', mutedFg:'#595968',
-  destructive:'#D4183D', errorContainer:'#FEE2E2', onErrorContainer:'#991B1B',
+  destructive:'#BE123C', errorContainer:'#FEE2E2', onErrorContainer:'#991B1B',
   successContainer:'#DCFCE7', onSuccessContainer:'#166534',
   warningContainer:'#FEF3C7', onWarningContainer:'#92400E',
   infoContainer:'#DBEAFE', onInfoContainer:'#1E40AF',

@@ -10,7 +10,7 @@ const LIGHT_TOKENS = [
   ["tertiaryContainer","#F3F4F6"],["onTertiaryContainer","#374151"],
   ["accent","#E9EBEF"],["onAccent","#030213"],
   ["muted","#ECECF0"],["mutedForeground","#595968"],
-  ["destructive","#D4183D"],["onDestructive","#ffffff"],
+  ["destructive","#BE123C"],["onDestructive","#ffffff"],
   ["errorContainer","#FEE2E2"],["onErrorContainer","#991B1B"],
   ["border","rgba(0,0,0,0.10)"],["outline","#C0C0C4"],["outlineVariant","#E0E0E2"],
   ["inputBackground","#F3F3F5"],["hintText","#666666"],

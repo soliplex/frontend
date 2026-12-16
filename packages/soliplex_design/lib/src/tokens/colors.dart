@@ -233,7 +233,7 @@ const lightSoliplexColors = SoliplexColors(
   onAccent: Color(0xFF030213),
   muted: Color(0xFFECECF0),
   mutedForeground: Color(0xFF595968),
-  destructive: Color(0xFFD4183D),
+  destructive: Color(0xFFBE123C),
   onDestructive: Color(0xffffffff),
   errorContainer: Color(0xFFFEE2E2),
   onErrorContainer: Color(0xFF991B1B),

@@ -78,7 +78,8 @@ void main() {
       });
     });
 
-    group('destructive reads as error text on the surfaces it appears on', () {
+    group('destructive clears AA on the background and every surface container',
+        () {
       for (final (name, colors) in [
         ('light', lightSoliplexColors),
         ('dark', darkSoliplexColors),
@@ -86,8 +87,11 @@ void main() {
         test(name, () {
           final surfaces = {
             'background': colors.background,
+            'surfaceContainerLowest': colors.surfaceContainerLowest,
             'surfaceContainerLow': colors.surfaceContainerLow,
             'inputBackground': colors.inputBackground,
+            'surfaceContainerHigh': colors.surfaceContainerHigh,
+            'surfaceContainerHighest': colors.surfaceContainerHighest,
           };
           for (final MapEntry(key: surface, value: color) in surfaces.entries) {
             expect(

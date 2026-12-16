@@ -39,7 +39,7 @@ These files describe an **existing, shipped design system**. They are not protot
 | onAccent                    | `#030213`            |
 | muted                       | `#ECECF0`            |
 | mutedForeground             | `#595968`            |
-| destructive                 | `#D4183D`            |
+| destructive                 | `#BE123C`            |
 | onDestructive               | `#ffffff`            |
 | errorContainer              | `#FEE2E2`            |
 | onErrorContainer            | `#991B1B`            |
