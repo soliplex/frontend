@@ -42,8 +42,8 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   View is absent while the page says why the document did not open. When
   none of the cited pages is in the document, View still lists Only cited
   pages, fixed off, with a note saying why. While Download is in More, a
-  notice under the header says a download started in the viewer runs, then
-  that it saved.
+  notice under the header says a download asked for in the viewer runs,
+  then that it saved.
 - Dependencies are upgraded to the newest versions the existing constraints
   allow, among them `file_picker` 13.6.3 (`file_picker_darwin` 2.7.1),
   `flutter_svg` 2.5.1, `crypto` 3.0.8, `flutter_markdown_plus` 1.1.0 and

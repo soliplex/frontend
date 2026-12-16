@@ -53,8 +53,8 @@ class PdfDownload {
   /// shows first, such as a confirm, opens over the viewer. A control
   /// offers it as [state] stood when the control last built, so a call can
   /// arrive while a download runs. Such a call must start nothing.
-  /// Completes once the attempt ends: when its confirm is declined, or once
-  /// [state] shows its outcome. Completes at once when it starts nothing.
+  /// Completes once the attempt ends: when its confirm is declined, when it
+  /// starts nothing, or once [state] shows its outcome.
   final Future<void> Function(BuildContext context) start;
 }
 
@@ -107,8 +107,8 @@ class PdfViewerPane extends StatefulWidget {
   });
 
   /// The narrowest the viewer gets beside the conversation, and the
-  /// narrowest the conversation keeps beside it. A room narrower than both
-  /// opens the viewer over the conversation.
+  /// narrowest the conversation keeps beside it. A room too narrow for
+  /// both side by side opens the viewer over the conversation.
   static const minWidth = 360.0;
 
   /// The width of the table of contents beside the document.
@@ -898,8 +898,9 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
 
   /// Download, where there is one and the file can be fetched at all. Its
   /// start marks the file in [_downloadStartedFor] until the attempt ends
-  /// and the state lets a download start again. A start that finds a
-  /// download running ends at once, while that download runs on.
+  /// and the state lets a download start again. So a start that finds a
+  /// download running keeps the mark until that download ends and its
+  /// save goes.
   PdfDownload? get _download => switch ((_phase, widget.download)) {
         (_Failed(kind: _FailureKind.gone || _FailureKind.badAddress), _) ||
         (_, null) =>

@@ -22,8 +22,8 @@ const pdfHeaderTitleFloor = 120.0;
 
 /// The width [theme] gives the header's buttons: 48 px when it pads tap
 /// targets, else 40. A Material 3 IconButton keeps that size whatever the
-/// theme's visual density. A size or density from
-/// [ThemeData.iconButtonTheme] is not read.
+/// theme's visual density. Settings from [ThemeData.iconButtonTheme] and
+/// an icon size other than 24 px are not read.
 double pdfHeaderButtonWidth(ThemeData theme) =>
     theme.materialTapTargetSize == MaterialTapTargetSize.padded ? 48 : 40;
 
