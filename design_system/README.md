@@ -39,7 +39,7 @@ These files describe an **existing, shipped design system**. They are not protot
 | onAccent                    | `#030213`            |
 | muted                       | `#ECECF0`            |
 | mutedForeground             | `#595968`            |
-| destructive                 | `#D4183D`            |
+| destructive                 | `#BE123C`            |
 | onDestructive               | `#ffffff`            |
 | errorContainer              | `#FEE2E2`            |
 | onErrorContainer            | `#991B1B`            |
@@ -84,8 +84,8 @@ These files describe an **existing, shipped design system**. They are not protot
 | onAccent                    | `#FFFFFF`            |
 | muted                       | `#444444`            |
 | mutedForeground             | `#AAAAAA`            |
-| destructive                 | `#D4183D`            |
-| onDestructive               | `#FFFFFF`            |
+| destructive                 | `#F87171`            |
+| onDestructive               | `#1F1F1F`            |
 | errorContainer              | `#3D1A1A`            |
 | onErrorContainer            | `#FCA5A5`            |
 | successContainer            | `#1A3D1A`            |
