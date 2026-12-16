@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/app_module.dart';
+import '../../core/page_key.dart';
 import '../../core/stored_flag.dart';
 import '../auth/require_connected_server.dart';
 import '../auth/server_manager.dart';
@@ -111,6 +112,7 @@ class RoomAppModule extends AppModule {
               final alias = state.pathParameters['serverAlias']!;
               final entry = serverManager.entryByAlias(alias)!;
               return NoTransitionPage(
+                key: locationPageKey(state),
                 child: RoomInfoScreen(
                   serverEntry: entry,
                   roomId: state.pathParameters['roomId']!,
@@ -129,6 +131,12 @@ class RoomAppModule extends AppModule {
         ],
       );
 
+  /// One key for every room and thread route, so [RoomScreen] keeps one State
+  /// across them. Its didUpdateWidget closes what a room change leaves. These
+  /// routes are reached only with `go`: a pushed one could put two pages with
+  /// this key on the Navigator.
+  static const _roomPageKey = ValueKey<String>('room');
+
   GoRoute _buildRoute(String path) {
     return GoRoute(
       path: path,
@@ -140,6 +148,7 @@ class RoomAppModule extends AppModule {
         final alias = state.pathParameters['serverAlias']!;
         final entry = serverManager.entryByAlias(alias)!;
         return NoTransitionPage(
+          key: _roomPageKey,
           child: RoomScreen(
             serverEntry: entry,
             roomId: state.pathParameters['roomId']!,

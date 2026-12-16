@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:soliplex_agent/soliplex_agent.dart';
 import 'package:soliplex_frontend/src/modules/room/human_approval_extension.dart';
 import 'package:soliplex_frontend/src/modules/room/ui/approval_handler.dart';
@@ -212,6 +213,47 @@ void main() {
     expect(find.text('Tool Approval Required'), findsNothing);
     // The extension's pending request stays live; no synthetic response is
     // forwarded so the user can still answer if the screen re-attaches.
+    expect(responses, isEmpty);
+  });
+
+  testWidgets('leaving the page while the dialog shows responds nothing',
+      (tester) async {
+    final pending = Signal<ApprovalRequest?>(null);
+    final responses = <(ApprovalRequest, bool)>[];
+    final router = GoRouter(
+      initialLocation: '/room',
+      routes: [
+        GoRoute(
+          path: '/room',
+          pageBuilder: (_, __) => NoTransitionPage(
+            key: const ValueKey('room'),
+            child: Scaffold(
+              body: ApprovalHandler(
+                pendingApproval: pending,
+                onRespond: (r, a) => responses.add((r, a)),
+              ),
+            ),
+          ),
+        ),
+        GoRoute(
+          path: '/lobby',
+          pageBuilder: (_, __) => const NoTransitionPage(
+            key: ValueKey('lobby'),
+            child: SizedBox.shrink(),
+          ),
+        ),
+      ],
+    );
+    addTearDown(router.dispose);
+    await tester.pumpWidget(MaterialApp.router(routerConfig: router));
+    pending.value = _request();
+    await tester.pumpAndSettle();
+    expect(find.text('Tool Approval Required'), findsOneWidget);
+
+    router.go('/lobby');
+    await tester.pumpAndSettle();
+
+    expect(find.text('Tool Approval Required'), findsNothing);
     expect(responses, isEmpty);
   });
 }

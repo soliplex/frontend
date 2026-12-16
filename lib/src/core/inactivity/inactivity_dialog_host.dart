@@ -82,6 +82,15 @@ class _InactivityDialogHostState extends State<InactivityDialogHost> {
     );
     _dialogRoute = route;
     nav.push(route);
+    // Something else can remove the warning, such as a route change. It
+    // shows again while the user still has to answer it.
+    unawaited(
+      route.completed.then((_) {
+        if (!identical(_dialogRoute, route)) return;
+        _dialogRoute = null;
+        _onWarningVisibleChanged(widget.monitor.warningVisible.value);
+      }),
+    );
   }
 
   void _dismissDialog() {

@@ -242,6 +242,84 @@ void main() {
           actionButton.style!.foregroundColor!.resolve(<WidgetState>{});
       expect(resolved, theme.colorScheme.error);
     });
+
+    testWidgets(
+        'an action finishing under another screen closes the dialog and '
+        'keeps that screen', (tester) async {
+      final completer = Completer<void>();
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(MaterialApp(
+        navigatorKey: navigator,
+        home: const Text('Home'),
+      ));
+      unawaited(
+        showDialog<void>(
+          context: navigator.currentContext!,
+          builder: (_) => AsyncActionDialog(
+            title: 'Test',
+            contentBuilder: (_) => const Text('body'),
+            actionLabel: 'Go',
+            onAction: () => completer.future,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Go'));
+      await tester.pump();
+      unawaited(
+        showDialog<void>(
+          context: navigator.currentContext!,
+          builder: (_) => const Text('A warning'),
+        ),
+      );
+      // The busy spinner never settles, so pump past the dialog transition.
+      await tester.pump(const Duration(seconds: 1));
+
+      completer.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AsyncActionDialog), findsNothing);
+      expect(find.text('A warning'), findsOneWidget);
+    });
+
+    testWidgets(
+        'an action finishing after something else closed the dialog pops '
+        'nothing more', (tester) async {
+      final completer = Completer<void>();
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(MaterialApp(
+        navigatorKey: navigator,
+        home: const Text('Home'),
+      ));
+      unawaited(
+        navigator.currentState!.push(
+          MaterialPageRoute<void>(builder: (_) => const Text('Room')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      unawaited(
+        showDialog<void>(
+          context: navigator.currentContext!,
+          builder: (_) => AsyncActionDialog(
+            title: 'Test',
+            contentBuilder: (_) => const Text('body'),
+            actionLabel: 'Go',
+            onAction: () => completer.future,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Go'));
+      await tester.pump();
+
+      navigator.currentState!.pop();
+      // Inside the dialog's closing transition, while it is still mounted.
+      await tester.pump(const Duration(milliseconds: 50));
+      completer.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.text('Room'), findsOneWidget);
+    });
   });
 
   group('RenameDialog', () {

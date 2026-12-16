@@ -4,6 +4,7 @@ import 'package:soliplex_agent/soliplex_agent.dart' hide AuthException;
 
 import '../../core/app_module.dart';
 import '../../core/inactivity/inactivity_provider.dart';
+import '../../core/page_key.dart';
 import '../../core/routes.dart';
 import '../../core/util/signal_listenable.dart';
 import '../../interfaces/auth_state.dart';
@@ -84,7 +85,9 @@ class AuthAppModule extends AppModule {
               final autoConnectUrl = state.uri.queryParameters['url'];
               final returnTo = state.uri.queryParameters['returnTo'];
               return NoTransitionPage(
-                key: autoConnectUrl != null ? UniqueKey() : state.pageKey,
+                key: autoConnectUrl != null
+                    ? UniqueKey()
+                    : locationPageKey(state),
                 child: HomeScreen(
                   serverManager: _serverManager,
                   appName: _appName,
@@ -98,7 +101,8 @@ class AuthAppModule extends AppModule {
           ),
           GoRoute(
             path: AppRoutes.authCallback,
-            pageBuilder: (_, __) => NoTransitionPage(
+            pageBuilder: (_, state) => NoTransitionPage(
+              key: locationPageKey(state),
               child: AuthCallbackScreen(
                 serverManager: _serverManager,
                 appName: _appName,

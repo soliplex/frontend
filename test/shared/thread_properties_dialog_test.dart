@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' show CheckedState;
 
 import 'package:flutter/material.dart';
@@ -128,6 +129,50 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(saves.labelIds.single, isEmpty);
+    });
+
+    testWidgets(
+        'a save finishing after something else closed the dialog pops '
+        'nothing more', (tester) async {
+      final saved = Completer<String?>();
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(MaterialApp(
+        navigatorKey: navigator,
+        theme: soliplexLightTheme(),
+        home: const Text('Home'),
+      ));
+      unawaited(
+        navigator.currentState!.push(
+          MaterialPageRoute<void>(builder: (_) => const Text('Room')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      unawaited(
+        showDialog<void>(
+          context: navigator.currentContext!,
+          builder: (_) => ThreadPropertiesDialog(
+            thread: _thread(),
+            labels: Signal(const <ThreadLabel>[]),
+            onSave: ({
+              required name,
+              required description,
+              required labelIds,
+            }) =>
+                saved.future,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(_save);
+      await tester.pump();
+
+      navigator.currentState!.pop();
+      // Inside the dialog's closing transition, while it is still mounted.
+      await tester.pump(const Duration(milliseconds: 50));
+      saved.complete(null);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Room'), findsOneWidget);
     });
 
     testWidgets('a failed save stays open and says why', (tester) async {

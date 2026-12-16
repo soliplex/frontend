@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/app_module.dart';
+import '../../core/page_key.dart';
 import '../auth/require_connected_server.dart';
 import '../auth/server_manager.dart';
 import 'ui/quiz_screen.dart';
@@ -27,9 +28,13 @@ class QuizAppModule extends AppModule {
               final alias = state.pathParameters['serverAlias']!;
               final entry = serverManager.entryByAlias(alias);
               if (entry == null || !entry.isConnected) {
-                return const NoTransitionPage(child: SizedBox.shrink());
+                return NoTransitionPage(
+                  key: locationPageKey(state),
+                  child: const SizedBox.shrink(),
+                );
               }
               return NoTransitionPage(
+                key: locationPageKey(state),
                 child: QuizScreen(
                   serverEntry: entry,
                   roomId: state.pathParameters['roomId']!,

@@ -19,6 +19,7 @@ import 'package:soliplex_frontend/src/stores/document_selections.dart';
 import 'package:soliplex_frontend/src/stores/run_registry.dart';
 
 import '../../helpers/fakes.dart';
+import '../../helpers/route_change.dart';
 
 ServerManager _createManager() => ServerManager(
       authFactory: () => AuthSession(refreshService: FakeTokenRefreshService()),
@@ -236,5 +237,72 @@ void main() {
     await tester.pump();
 
     expect(find.text('Acme is AI and can make mistakes.'), findsOneWidget);
+  });
+
+  group('a route change', () {
+    late ServerManager serverManager;
+    late RoomAppModule routed;
+
+    setUp(() {
+      serverManager = _createManager()
+        ..addServer(
+          serverId: 'srv-1',
+          serverUrl: Uri.parse('https://example.test'),
+          requiresAuth: false,
+          alias: 'srv',
+        );
+      routed = RoomAppModule(
+        serverManager: serverManager,
+        runtimeManager: runtimeManager,
+        registry: registry,
+        roomReadMarkers: RoomReadMarkers(),
+        serverReadMarkers: ServerReadMarkers(),
+        documentSelections: DocumentSelections(),
+        databaseSelections: DatabaseSelections(),
+        appName: 'Soliplex',
+        fileSort: FileSortPreference(),
+        threadSidebarHidden: testStoredFlag(),
+      );
+    });
+
+    tearDown(() => routed.onDispose());
+
+    Future<GoRouter> pumpAt(WidgetTester tester, String location) async {
+      final router = GoRouter(
+        initialLocation: location,
+        routes: [...routed.build().routes, awayRoute()],
+      );
+      addTearDown(router.dispose);
+      await tester.pumpWidget(MaterialApp.router(routerConfig: router));
+      await tester.pump();
+      return router;
+    }
+
+    for (final (from, to) in const [
+      ('/room/srv/room-1', '/away'),
+      ('/room/srv/room-1/info', '/room/srv/room-2/info'),
+    ]) {
+      testWidgets('from $from to $to closes a dialog', (tester) async {
+        final router = await pumpAt(tester, from);
+
+        await expectRouteChangeClosesDialog(tester, router, to: to);
+      });
+    }
+
+    // The room and thread routes share one page key, so the room screen keeps
+    // its State across them.
+    testWidgets('between the room and its threads keeps the room screen',
+        (tester) async {
+      final router = await pumpAt(tester, '/room/srv/room-1');
+      final state = tester.state(find.byType(RoomScreen));
+
+      router.go('/room/srv/room-1/thread/thread-1');
+      await tester.pump();
+      expect(tester.state(find.byType(RoomScreen)), same(state));
+
+      router.go('/room/srv/room-1/thread/thread-2');
+      await tester.pump();
+      expect(tester.state(find.byType(RoomScreen)), same(state));
+    });
   });
 }

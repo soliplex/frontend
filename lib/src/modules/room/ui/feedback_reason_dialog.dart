@@ -4,6 +4,8 @@ import 'package:soliplex_client/soliplex_client.dart'
 import 'package:soliplex_design/soliplex_design.dart';
 import 'package:soliplex_logging/soliplex_logging.dart';
 
+import '../../../shared/close_own_route.dart';
+
 final Logger _logger =
     LogManager.instance.getLogger('soliplex.feedback_reason_dialog');
 
@@ -121,19 +123,9 @@ class _FeedbackReasonDialogState extends State<FeedbackReasonDialog> {
     }
     if (!mounted) return;
     if (sent) {
-      // Close by identity, not by position. `mounted` does not say this route
-      // is still on top: the platform back button pops a non-dismissible
-      // dialog and this State stays mounted for the whole pop transition, so
-      // `pop()` would take the screen underneath with it — and a route pushed
-      // *over* this one reaches here too, where leaving the dialog behind
-      // would show the user an unsent-looking dialog for a note already filed.
-      final route = ModalRoute.of(context);
-      if (route == null) return;
-      if (route.isCurrent) {
-        Navigator.of(context).pop();
-      } else if (route.isActive) {
-        Navigator.of(context).removeRoute(route);
-      }
+      // Left open under another screen, the dialog would read as unsent for
+      // a note already filed.
+      closeOwnRoute(context);
       return;
     }
     setState(() {

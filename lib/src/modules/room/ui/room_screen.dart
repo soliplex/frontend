@@ -1197,6 +1197,10 @@ class _RoomScreenState extends State<RoomScreen> {
       final pdf = _pdfTarget;
       if (roomChanged ||
           (pdf != null && pdf.isThreadScoped && oldWidget.threadId != null)) {
+        // Screens over the room act on the room that they opened over, so a
+        // room change closes them. The viewer is presented only while the
+        // room is on top, so on a thread change it is the lowest of them.
+        if (roomChanged || _pdfPresented) _closeScreensOverRoomAfterFrame();
         _clearPdf();
       }
     }
@@ -1294,7 +1298,7 @@ class _RoomScreenState extends State<RoomScreen> {
   void _autoSelectFirstThread() {
     final current = _state.threadList.threads.value;
     if (current is ThreadsLoaded && current.threads.isNotEmpty) {
-      _navigateToThread(current.threads.first.id, replace: true);
+      _navigateToThread(current.threads.first.id);
       return;
     }
 
@@ -1303,7 +1307,7 @@ class _RoomScreenState extends State<RoomScreen> {
       if (!mounted || targetState != _state) return;
       if (status is ThreadsLoaded && status.threads.isNotEmpty) {
         _cancelAutoSelect();
-        _navigateToThread(status.threads.first.id, replace: true);
+        _navigateToThread(status.threads.first.id);
       }
     });
   }
@@ -1396,15 +1400,18 @@ class _RoomScreenState extends State<RoomScreen> {
     return tracker;
   }
 
-  void _navigateToThread(String? threadId, {bool replace = false}) {
+  void _navigateToThread(String? threadId) {
     if (!mounted) return;
     final alias = widget.serverEntry.alias;
     final roomId = widget.roomId;
     final path = threadId != null
         ? AppRoutes.thread(alias, roomId, threadId)
         : AppRoutes.room(alias, roomId);
-    if (replace || widget.threadId == null) {
-      context.replace(path);
+    if (widget.threadId == null) {
+      // Router.neglect replaces the room's history entry, so Back leaves the
+      // room. context.replace would replace the page on top instead, which
+      // with a page pushed over the room adds a second page with its key.
+      Router.neglect(context, () => context.go(path));
     } else {
       context.go(path);
     }
@@ -2644,6 +2651,8 @@ class _RoomScreenState extends State<RoomScreen> {
   /// narrow for it beside: a dialog at [presentsAsDialog] widths, a page of
   /// its own below them. When the reader closes it, the PDF closes.
   /// [_dismissPresentedPdfAfterFrame] takes it down and keeps the PDF open.
+  /// [_closeScreensOverRoomAfterFrame] takes it down after the PDF is
+  /// cleared. The [_closePdf] that follows then does nothing.
   void _presentPdfAfterFrame() {
     if (_pdfPresented) return;
     _pdfPresented = true;
@@ -2714,6 +2723,15 @@ class _RoomScreenState extends State<RoomScreen> {
       final route = _presentedPdfRoute;
       if (route == null || !route.isCurrent) return;
       route.navigator!.pop(true);
+    });
+  }
+
+  /// Closes every route above the room's page after this frame.
+  void _closeScreensOverRoomAfterFrame() {
+    final page = ModalRoute.of(context)!;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !page.isActive) return;
+      page.navigator!.popUntil((route) => route == page);
     });
   }
 

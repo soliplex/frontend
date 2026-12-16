@@ -24,6 +24,44 @@ AuthTokens _tokens() => AuthTokens(
 
 void main() {
   testWidgets(
+    'shows the warning again when something else removes it',
+    (tester) async {
+      final servers = Signal<Map<String, ServerEntry>>({});
+      final monitor = InactivityMonitor(
+        sessions: ServerInactivitySessions(servers: servers),
+        config: const InactivityConfig(
+          warningDuration: Duration(seconds: 1),
+          graceDuration: Duration(minutes: 5),
+        ),
+      );
+      final entry = createTestServerEntry(serverId: 'server-1')
+        ..auth.login(provider: _provider, tokens: _tokens());
+      servers.value = {entry.serverId: entry};
+      final navKey = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(MaterialApp(
+        navigatorKey: navKey,
+        home: InactivityDialogHost(
+          monitor: monitor,
+          navigatorKey: navKey,
+          child: const Scaffold(body: Center(child: Text('content'))),
+        ),
+      ));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(find.byType(InactivityDialog), findsOneWidget);
+
+      // A route change closes the screens over the page, the warning too.
+      navKey.currentState!.popUntil((route) => route.isFirst);
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.byType(InactivityDialog), findsOneWidget);
+
+      monitor.dispose();
+    },
+  );
+
+  testWidgets(
     'pushes the dialog when the warning fires and removes it on extend',
     (tester) async {
       final servers = Signal<Map<String, ServerEntry>>({});

@@ -342,6 +342,10 @@ class FakeSoliplexApi extends SoliplexApi {
   }
 
   List<ThreadInfo>? nextThreads;
+
+  /// When set, [getThreads] awaits this before answering, so a test can hold
+  /// a thread list fetch in flight.
+  Completer<void>? threadsGate;
   Exception? nextThreadsError;
 
   /// How many times [getThreads] was invoked, for refresh/coalesce assertions.
@@ -475,6 +479,7 @@ class FakeSoliplexApi extends SoliplexApi {
     CancelToken? cancelToken,
   }) async {
     getThreadsCallCount++;
+    await threadsGate?.future;
     if (nextThreadsError != null) throw nextThreadsError!;
     if (nextThreads != null) return nextThreads!;
     throw StateError('FakeSoliplexApi: set nextThreads or nextThreadsError');

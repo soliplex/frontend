@@ -1,4 +1,6 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:soliplex_frontend/src/modules/auth/auth_session.dart';
 import 'package:soliplex_frontend/src/modules/auth/server_manager.dart';
@@ -6,6 +8,7 @@ import 'package:soliplex_frontend/src/modules/preferences/bandwidth_preference.d
 import 'package:soliplex_frontend/src/modules/preferences/preferences_module.dart';
 
 import '../../helpers/fakes.dart';
+import '../../helpers/route_change.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -51,5 +54,18 @@ void main() {
     addServer();
 
     expect(preference.checkingServers.value, isEmpty);
+  });
+
+  testWidgets('a route change closes a dialog over the preferences',
+      (tester) async {
+    final router = GoRouter(
+      initialLocation: '/preferences',
+      routes: [...module().build().routes, awayRoute()],
+    );
+    addTearDown(router.dispose);
+    await tester.pumpWidget(MaterialApp.router(routerConfig: router));
+    await tester.pump();
+
+    await expectRouteChangeClosesDialog(tester, router, to: '/away');
   });
 }
