@@ -1028,7 +1028,9 @@ void main() {
       fetch.complete();
       await tester.pumpAndSettle();
       expect(saved, ['brief.pdf']);
+      expect(inViewer(find.text('Saved brief.pdf')), findsOneWidget);
       await tester.pump(const Duration(seconds: 2));
+      expect(inViewer(find.text('Saved brief.pdf')), findsNothing);
     });
 
     testWidgets('that fails after the viewer closed shows on its row',

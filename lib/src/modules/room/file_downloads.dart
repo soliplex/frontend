@@ -47,8 +47,9 @@ class FileDownloads {
 
   /// Downloads [file], unless its download runs or its save shows.
   /// Starts nothing once disposed, when nobody is left to want the file.
-  /// Completes once the attempt ends. An attempt that ran leaves its
-  /// outcome in [stateOf], unless these downloads were cleared first.
+  /// Completes once the attempt ends and [stateOf] shows how: failed, saved
+  /// for a while, or idle once cancelled. Completes at once when it starts
+  /// nothing. Shows no outcome when these downloads were cleared first.
   Future<void> start(ServedFile file) async {
     if (_isDisposed) {
       _logger.debug(

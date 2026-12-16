@@ -102,6 +102,9 @@ void main() {
                   ? PdfDownload(
                       state: () => downloadState.value,
                       start: (context) {
+                        if (!downloadState.value.canStart) {
+                          return Future.value();
+                        }
                         starts++;
                         startedFrom = context;
                         return (attempt = Completer<void>()).future;
@@ -1438,6 +1441,21 @@ void main() {
           expect(find.text('Saved report.pdf'), findsOneWidget);
         });
 
+        testWidgets('keeps saying it runs when a start arrives during it',
+            (tester) async {
+          setWidth(tester, PdfViewerPane.minWidth);
+          downloadState.value = const DownloadFailed('No connection');
+          await open(tester);
+
+          await tester.tap(find.text('Retry'));
+          downloadState.value = const DownloadRunning();
+          // Tapped again before the notice rebuilds without its Retry.
+          await tester.tap(find.text('Retry'));
+          await tester.pump();
+
+          expect(find.text('Downloading report.pdf'), findsOneWidget);
+        });
+
         testWidgets('says it saved for as long as the save shows',
             (tester) async {
           setWidth(tester, PdfViewerPane.minWidth);
@@ -1462,6 +1480,7 @@ void main() {
           await choose(tester, download);
           downloadState.value = const DownloadRunning();
           await tester.pump();
+          expect(find.text('Downloading report.pdf'), findsOneWidget);
           downloadState.value = const DownloadSaved();
           attempt.complete();
           await tester.pump();

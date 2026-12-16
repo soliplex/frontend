@@ -46,23 +46,24 @@ class PdfDownload {
   /// controls follow it inside a `Watch`, and report each failed attempt as
   /// a new [DownloadFailed]: the viewer hides a dismissed failure by
   /// identity. A save must show for a while and then go: the viewer
-  /// follows a download it started until its save stops showing.
+  /// follows a download it was asked for until none runs and no save shows.
   final DownloadFeedbackState Function() state;
 
   /// Starts a download, asked from [context] inside the viewer: anything it
-  /// shows first, such as a confirm, opens over the viewer. A call can
-  /// arrive while a download runs: a More entry is enabled as the menu
-  /// opens, and can be tapped later. Such a call must start nothing.
-  /// Completes once the attempt ends. A declined or cancelled attempt
-  /// leaves [state] idle. A failed or saved one leaves its outcome there.
+  /// shows first, such as a confirm, opens over the viewer. A control
+  /// offers it as [state] stood when the control last built, so a call can
+  /// arrive while a download runs. Such a call must start nothing.
+  /// Completes once the attempt ends: when its confirm is declined, or once
+  /// [state] shows its outcome. Completes at once when it starts nothing.
   final Future<void> Function(BuildContext context) start;
 }
 
-/// Completes once [state] shows no save: at once when it shows none.
-Future<void> _saveEnded(DownloadFeedbackState Function() state) {
+/// Completes once [state] lets a download start, so none runs and no save
+/// shows: at once when it already does.
+Future<void> _startable(DownloadFeedbackState Function() state) {
   final ended = Completer<void>();
   final stop = effect(() {
-    if (state() is! DownloadSaved && !ended.isCompleted) ended.complete();
+    if (state().canStart && !ended.isCompleted) ended.complete();
   });
   return ended.future.whenComplete(stop);
 }
@@ -106,8 +107,8 @@ class PdfViewerPane extends StatefulWidget {
   });
 
   /// The narrowest the viewer gets beside the conversation, and the
-  /// narrowest the conversation keeps beside it. A window without room for
-  /// both opens the viewer over the conversation.
+  /// narrowest the conversation keeps beside it. A room narrower than both
+  /// opens the viewer over the conversation.
   static const minWidth = 360.0;
 
   /// The width of the table of contents beside the document.
@@ -208,10 +209,11 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
   /// viewer, shows this one again.
   DownloadFailed? _dismissedFailure;
 
-  /// The file, by cache key, whose download this viewer last started. It
-  /// is set from that start until the attempt ends and its save stops
-  /// showing. While Download is in More, the notice says that download runs
-  /// and that it saved. A dismissed notice clears it sooner.
+  /// The file, by cache key, whose download this viewer was last asked to
+  /// start. It is set from that ask until the attempt ends, no download of
+  /// the file runs and no save shows. While Download is in More, the notice
+  /// says that download runs and that it saved. A dismissed notice clears it
+  /// sooner.
   String? _downloadStartedFor;
   final _query = TextEditingController();
   final _searchFocus = FocusNode(debugLabel: 'PDF search');
@@ -813,8 +815,9 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
   }
 
   /// Whether the header offers View. Once the document opens, it does while
-  /// the document has options. Before that, it does while the document can
-  /// still open and cited pages, a passage or indexed text is given.
+  /// the document has options. Before that, it does while the document is
+  /// fetched or opening and cited pages, a passage or indexed text is given.
+  /// It does not while the page says why the document did not open.
   bool get _offersView => switch ((_document, _phase)) {
         (final document?, _) => _viewOptions(document).isNotEmpty,
         (null, _TooLarge() || _Failed()) => false,
@@ -894,7 +897,9 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
   }
 
   /// Download, where there is one and the file can be fetched at all. Its
-  /// start marks the file in [_downloadStartedFor] for the attempt.
+  /// start marks the file in [_downloadStartedFor] until the attempt ends
+  /// and the state lets a download start again. A start that finds a
+  /// download running ends at once, while that download runs on.
   PdfDownload? get _download => switch ((_phase, widget.download)) {
         (_Failed(kind: _FailureKind.gone || _FailureKind.badAddress), _) ||
         (_, null) =>
@@ -905,7 +910,7 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
               final cacheKey = widget.source.cacheKey;
               setState(() => _downloadStartedFor = cacheKey);
               await download.start(context);
-              await _saveEnded(download.state);
+              await _startable(download.state);
               if (mounted && _downloadStartedFor == cacheKey) {
                 setState(() => _downloadStartedFor = null);
               }
@@ -1858,8 +1863,8 @@ class _HeaderDownload extends StatelessWidget {
 /// is cleared or is dismissed.
 ///
 /// With [showsProgress], it also says the download runs and that it saved.
-/// That notice shows while the state reads running or saved, or until it
-/// is dismissed. Download is in More then, so its icon is not in the header
+/// That notice shows while the state reads running or saved, until it is
+/// dismissed. Download is in More then, so its icon is not in the header
 /// to say so.
 ///
 /// It does not show where the page offers its own Download.
