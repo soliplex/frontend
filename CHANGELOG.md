@@ -15,6 +15,9 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   cards and inputs, and in dialogs. The light error red is `#BE123C`. The
   dark error red is `#F87171`.
 - Solid destructive buttons in dark mode carry dark text.
+- Selecting a server in the lobby keeps the server list in its order:
+  signed-in servers, then signed-out ones, then servers without sign-in,
+  alphabetical within each group. The selected server stays in its place.
 
 ## [0.124.0+115] - 2026-12-16
 

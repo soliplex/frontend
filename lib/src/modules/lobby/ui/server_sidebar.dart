@@ -168,15 +168,6 @@ class _ServerList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Selected server first, then the shared display order, so the tile beside
-    // the visible rooms never scrolls away. Selecting does reorder the list;
-    // accepted because selection is occasional. Safe to mutate in place —
-    // serversInDisplayOrder returns a fresh list.
-    final ordered = serversInDisplayOrder(servers.values);
-    final selectedIndex =
-        ordered.indexWhere((e) => e.serverId == selectedServerId);
-    if (selectedIndex > 0) ordered.insert(0, ordered.removeAt(selectedIndex));
-
     return ListView(
       children: [
         Padding(
@@ -191,12 +182,12 @@ class _ServerList extends StatelessWidget {
                 ),
           ),
         ),
-        for (final entry in ordered)
+        for (final entry in serversInDisplayOrder(servers.values))
           _ServerTile(
-            // Keyed by server, because this list reorders (the pin, and rank
-            // on sign-in). Without it ListView matches elements by index, so a
-            // reorder drops a tile's live log-out state — its spinner or its
-            // error.
+            // Keyed by server, because this list reorders when a server's
+            // rank changes on sign-in or sign-out. Without it ListView matches
+            // elements by index, so a reorder drops a tile's live log-out
+            // state — its spinner or its error.
             key: ValueKey(entry.serverId),
             entry: entry,
             serverManager: serverManager,
