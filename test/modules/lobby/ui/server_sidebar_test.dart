@@ -588,7 +588,7 @@ void main() {
               matching: find.byType(CircularProgressIndicator),
             );
 
-        // alpha pinned first, so bravo's tile is at index 1.
+        // Both signed in, so alpha sorts first and bravo's tile is at index 1.
         await tester.pumpWidget(_buildSidebar(
           servers: manager.servers.value,
           serverManager: manager,
@@ -602,13 +602,14 @@ void main() {
         await tester.tap(find.text('Remove'));
         await tester.pump(); // sign-out outstanding; bravo's tile is busy
 
-        // Selecting bravo pins it first, so index 1 now holds alpha. Element
-        // reuse is by index unless the tiles are keyed, so without a key
-        // bravo's tile loses its spinner.
+        // Signing alpha out drops it a rank below bravo, so index 1 now holds
+        // alpha. Element reuse is by index unless the tiles are keyed, so
+        // without a key bravo's tile loses its spinner.
+        alpha.auth.logout();
         await tester.pumpWidget(_buildSidebar(
           servers: manager.servers.value,
           serverManager: manager,
-          selectedServerId: 'bravo',
+          selectedServerId: 'alpha',
           overrides: overridesFor(flow),
         ));
         await tester.pump();
@@ -1019,7 +1020,7 @@ void main() {
         );
       });
 
-      testWidgets('pins the selected server above the sorted rest',
+      testWidgets('selecting a server keeps the shared display order',
           (tester) async {
         final manager = _createManager();
         final live = manager.addServer(
@@ -1040,20 +1041,21 @@ void main() {
         await tester.pumpWidget(_buildSidebar(
           servers: manager.servers.value,
           serverManager: manager,
-          // Deliberately the lowest-ranked server, so pinning is the only
-          // thing that could lift it above the other two.
           selectedServerId: 'local',
         ));
         await tester.pumpAndSettle();
 
-        final localY = tester.getTopLeft(find.text('localhost:8000')).dy;
-        final liveY = tester.getTopLeft(find.text('live.example.com')).dy;
-        final staleY = tester.getTopLeft(find.text('stale.example.com')).dy;
+        final expected = serversInDisplayOrder(manager.servers.value.values)
+            .map((e) => e.listLabel)
+            .toList();
+        // The selected server must sort below the first slot, or a list that
+        // moves it to the top would still pass.
+        expect(expected.first, isNot('localhost:8000'));
+        double topOf(String label) => tester.getTopLeft(find.text(label)).dy;
+        final onScreen = [...expected]
+          ..sort((a, b) => topOf(a).compareTo(topOf(b)));
 
-        // The server whose rooms fill the main pane sits at the top; everything
-        // below it keeps the shared display order.
-        expect(localY, lessThan(liveY));
-        expect(liveY, lessThan(staleY));
+        expect(onScreen, expected);
       });
 
       testWidgets('a no-auth row indents its title like a dotted row',
