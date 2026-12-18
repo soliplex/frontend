@@ -46,9 +46,18 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   the next block's text.
 - `PaperHighlights` adds `textBlockBracket` (`#92400E`) and drops `context`
   and `activeMatchOutline`.
+- In the PDF viewer's search, Shift+Enter and Shift+F3 step to the
+  previous match, F3 to the next, and Escape closes the search and keeps
+  the cited passage marked.
+- Cmd+F on macOS and iOS, and Ctrl+F elsewhere, opens the PDF viewer's
+  search while focus is in the viewer. With the search open, it selects
+  the query.
+- Screen readers announce "Match n of N" as the current match changes.
 
 ### Fixed
 
+- Enter in the PDF viewer's search keeps focus in the search field, so
+  the next Enter steps to the next match.
 - The default palettes' error red meets WCAG AA contrast in both themes.
   Error text and error borders read at 4.5:1 or better on the page, on
   cards and inputs, and in dialogs. The light error red is `#BE123C`. The

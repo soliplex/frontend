@@ -1756,6 +1756,76 @@ void main() {
       expect(find.byType(TextField), findsNothing);
     });
 
+    Future<void> searchWithMatches(
+      WidgetTester tester, {
+      PdfPassage? passage,
+    }) async {
+      await pump(tester, bytesSource(), passage: passage);
+      await tester.pump();
+      views.ready();
+      await tester.pump();
+      await tester.tap(find.byTooltip('Search in document'));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'retrieval');
+      views.document.report(
+        const PdfViewStatus(matchCount: 47, currentMatch: 15),
+      );
+      await tester.pump();
+      views.document.calls.clear();
+    }
+
+    testWidgets('Enter steps forward and Shift+Enter back', (tester) async {
+      await searchWithMatches(tester);
+
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+
+      expect(views.document.calls, ['nextMatch', 'previousMatch']);
+    });
+
+    testWidgets('F3 steps forward and Shift+F3 back', (tester) async {
+      await searchWithMatches(tester);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.f3);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.f3);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+
+      expect(views.document.calls, ['nextMatch', 'previousMatch']);
+    });
+
+    testWidgets('Escape clears the search and keeps the passage',
+        (tester) async {
+      const passage = PdfPassage(
+        anchor: [
+          PdfPassageBox(page: 1, left: 10, top: 700, right: 200, bottom: 680),
+        ],
+      );
+      await searchWithMatches(tester, passage: passage);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+
+      expect(views.document.searches.last, '');
+      expect(find.byType(TextField), findsNothing);
+      expect(views.document.passages, isNot(contains(null)));
+    });
+
+    testWidgets('announces the current match politely', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await searchWithMatches(tester);
+
+      expect(
+        find.bySemanticsLabel('Match 16 of 47'),
+        findsOneWidget,
+      );
+      final node = tester.getSemantics(find.bySemanticsLabel('Match 16 of 47'));
+      expect(node.flagsCollection.isLiveRegion, isTrue);
+      semantics.dispose();
+    });
+
     // With pages hidden, a search finds matches without going to one.
     for (final (count, label) in [(3, '3 matches'), (1, '1 match')]) {
       testWidgets('counts $label while none is chosen', (tester) async {

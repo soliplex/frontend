@@ -891,17 +891,23 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
     if (load is PdfLoadUri) unawaited(launchMarkdownLink(load.uri.toString()));
   }
 
-  void _toggleSearch() {
+  void _toggleSearch() => _searching ? _closeSearch() : _openSearch();
+
+  /// Opens the search with the field focused. When it is open already, the
+  /// field takes focus with its query selected, so typing replaces it.
+  void _openSearch() {
     if (_searching) {
-      _closeSearch();
-    } else {
-      setState(() => _searching = true);
-      // Asked for rather than autofocused: autofocus yields to whatever
-      // already holds focus in the scope — the composer, beside the chat.
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _searching) _searchFocus.requestFocus();
-      });
+      _searchFocus.requestFocus();
+      _query.selection =
+          TextSelection(baseOffset: 0, extentOffset: _query.text.length);
+      return;
     }
+    setState(() => _searching = true);
+    // Asked for rather than autofocused: autofocus yields to whatever
+    // already holds focus in the scope — the composer, beside the chat.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _searching) _searchFocus.requestFocus();
+    });
   }
 
   void _closeSearch() {
@@ -958,18 +964,44 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
   Widget build(BuildContext context) {
     final document = _document;
     final controls = _headerControls;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final layout = layOutPdfHeader(
-          width: constraints.maxWidth,
-          buttonWidth: pdfHeaderButtonWidth(Theme.of(context)),
-          controls: controls,
-          moreHasOwnEntries: _canOpenExternally,
-        );
-        return _content(context, document, controls, layout);
+    // Fires only while focus is inside the pane. On the web, a handled key
+    // keeps the browser's own find bar closed. Without semantics of its own:
+    // a focus node's annotation round the pane would merge every label in
+    // it into one.
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      includeSemantics: false,
+      onKeyEvent: (node, event) {
+        if (_document == null ||
+            !_findShortcut.accepts(event, HardwareKeyboard.instance)) {
+          return KeyEventResult.ignored;
+        }
+        _openSearch();
+        return KeyEventResult.handled;
       },
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final layout = layOutPdfHeader(
+            width: constraints.maxWidth,
+            buttonWidth: pdfHeaderButtonWidth(Theme.of(context)),
+            controls: controls,
+            moreHasOwnEntries: _canOpenExternally,
+          );
+          return _content(context, document, controls, layout);
+        },
+      ),
     );
   }
+
+  /// Cmd+F on Apple platforms, Ctrl+F elsewhere. Ctrl+F on a Mac moves the
+  /// caret in a text field.
+  static SingleActivator get _findShortcut => switch (defaultTargetPlatform) {
+        TargetPlatform.macOS ||
+        TargetPlatform.iOS =>
+          const SingleActivator(LogicalKeyboardKey.keyF, meta: true),
+        _ => const SingleActivator(LogicalKeyboardKey.keyF, control: true),
+      };
 
   Widget _content(
     BuildContext context,
@@ -1022,6 +1054,7 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
               query: _query,
               focusNode: _searchFocus,
               document: document,
+              onClose: _closeSearch,
             ),
           if (_download case final download? when !_pageOffersDownload)
             _DownloadNotice(
@@ -1714,20 +1747,52 @@ class _Header extends StatelessWidget {
   }
 }
 
+/// Finds text in the document. Enter or F3 steps to the next match and,
+/// with Shift, to the previous one. Escape closes the search and leaves the
+/// passage marked.
 class _SearchBar extends StatelessWidget {
   const _SearchBar({
     required this.query,
     required this.focusNode,
     required this.document,
+    required this.onClose,
   });
 
   final TextEditingController query;
   final FocusNode focusNode;
   final PdfDocumentController document;
+  final VoidCallback onClose;
+
+  void _step({required bool back}) =>
+      unawaited(back ? document.previousMatch() : document.nextMatch());
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    // Escape reaches the search as the app's DismissIntent, which the field
+    // forwards up the tree once it has no toolbar of its own to hide.
+    return Actions(
+      actions: {
+        DismissIntent: CallbackAction<DismissIntent>(
+          onInvoke: (_) {
+            onClose();
+            return null;
+          },
+        ),
+      },
+      child: CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.f3): () =>
+              _step(back: false),
+          const SingleActivator(LogicalKeyboardKey.f3, shift: true): () =>
+              _step(back: true),
+        },
+        child: _searchRow(theme),
+      ),
+    );
+  }
+
+  Widget _searchRow(ThemeData theme) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(
         SoliplexSpacing.s3,
@@ -1744,7 +1809,9 @@ class _SearchBar extends StatelessWidget {
               hintText: 'Search in document',
               leadingIcon: const Icon(Icons.search),
               onChanged: document.search,
-              onSubmitted: (_) => unawaited(document.nextMatch()),
+              // Keeps the field focused, so the next Enter steps again.
+              onEditingComplete: () =>
+                  _step(back: HardwareKeyboard.instance.isShiftPressed),
             ),
           ),
           const SizedBox(width: SoliplexSpacing.s2),
@@ -1771,7 +1838,15 @@ class _SearchBar extends StatelessWidget {
               return Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(label, style: theme.textTheme.labelMedium),
+                  Semantics(
+                    container: true,
+                    liveRegion: true,
+                    label: current == null
+                        ? null
+                        : 'Match ${current + 1} of ${s.matchCount}',
+                    excludeSemantics: current != null,
+                    child: Text(label, style: theme.textTheme.labelMedium),
+                  ),
                   IconButton(
                     tooltip: 'Previous match',
                     icon: const Icon(Icons.keyboard_arrow_up),
