@@ -594,6 +594,13 @@ void main() {
       expect(path.getBounds().width, closeTo(3, 1e-4));
       expect(path.getBounds().right, closeTo(a.right + 1 + 3, 1e-4));
     });
+
+    test("keeps the open block's bracket its size on screen at any zoom", () {
+      final canvas = _RecordingCanvas();
+      paintPaperTextBlocks(canvas, zoom: 2, blocks: const [], selected: a);
+
+      expect(canvas.draws.single.$2.strokeWidth, 2);
+    });
   });
 
   group('textBlockTargets', () {
@@ -678,6 +685,34 @@ void main() {
       );
 
       expect(targets.first, const Rect.fromLTRB(51, 100, 75, 120));
+    });
+
+    test('lets a block starting on the row below leave a target whole', () {
+      const leftColumn = Rect.fromLTWH(10, 100, 40, 20);
+      // Starts where the left column ends, 10 px to its right.
+      const below = Rect.fromLTWH(60, 120, 50, 20);
+      final targets = textBlockTargets(
+        const [leftColumn, below],
+        zoom: 1,
+        framed: true,
+        textless: false,
+      );
+
+      expect(targets.first, const Rect.fromLTRB(51, 100, 75, 120));
+    });
+
+    test('gives no target beside a block that touches its text', () {
+      const leftColumn = Rect.fromLTWH(10, 100, 40, 20);
+      // Starts where the left column ends, on the same rows.
+      const touching = Rect.fromLTWH(50, 100, 50, 20);
+      final targets = textBlockTargets(
+        const [leftColumn, touching],
+        zoom: 1,
+        framed: true,
+        textless: false,
+      );
+
+      expect(targets.first, const Rect.fromLTRB(51, 100, 51, 120));
     });
 
     test('lets a block over the same columns leave a target whole', () {

@@ -50,6 +50,7 @@ void main() {
       WidgetTester tester, {
       List<Rect> blockRects = blockRects,
       List<Rect> targets = targets,
+      void Function(PdfTextBlock block)? onTap,
     }) async {
       final opened = <PdfTextBlock>[];
       await tester.pumpWidget(
@@ -63,7 +64,7 @@ void main() {
                 blocks: blocks,
                 blockRects: blockRects,
                 targets: targets,
-                onTap: opened.add,
+                onTap: onTap ?? opened.add,
               ),
             ),
           ),
@@ -126,14 +127,35 @@ void main() {
     ) async {
       final semantics = tester.ensureSemantics();
       try {
-        await pumpTargets(tester);
+        void open(PdfTextBlock _) {}
+        await pumpTargets(tester, onTap: open);
         await pumpTargets(
           tester,
           blockRects: [for (final r in blockRects) r.translate(30, 0)],
           targets: [for (final r in targets) r.translate(30, 0)],
+          onTap: open,
         );
 
         expect(buttonRect('First block'), const Rect.fromLTRB(32, 10, 64, 50));
+      } finally {
+        semantics.dispose();
+      }
+    });
+
+    testWidgets("opens a block through the latest tap callback", (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      try {
+        final first = <PdfTextBlock>[];
+        final latest = <PdfTextBlock>[];
+        await pumpTargets(tester, onTap: first.add);
+        await pumpTargets(tester, onTap: latest.add);
+
+        tester.semantics.tap(find.semantics.byLabel('Second block'));
+
+        expect(first, isEmpty);
+        expect(latest, [blocks[1]]);
       } finally {
         semantics.dispose();
       }
