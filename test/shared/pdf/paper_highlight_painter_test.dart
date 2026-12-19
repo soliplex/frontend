@@ -595,4 +595,154 @@ void main() {
       expect(path.getBounds().right, closeTo(a.right + 1 + 3, 1e-4));
     });
   });
+
+  group('textBlockTargets', () {
+    const narrow = Rect.fromLTWH(60, 60, 30, 20);
+
+    test("covers each bracket, 24 px wide from its block's edge", () {
+      final targets = textBlockTargets(
+        const [a, narrow],
+        zoom: 1,
+        framed: true,
+        textless: false,
+      );
+
+      expect(targets, [
+        Rect.fromLTRB(a.right + 1, a.top, a.right + 25, a.bottom),
+        Rect.fromLTRB(
+          narrow.right + 1,
+          narrow.top,
+          narrow.right + 25,
+          narrow.bottom,
+        ),
+      ]);
+    });
+
+    test('covers a bracket beside its block where blocks sit side by side', () {
+      const leftColumn = Rect.fromLTWH(10, 100, 40, 20);
+      const rightColumn = Rect.fromLTWH(90, 105, 50, 20);
+      final targets = textBlockTargets(
+        const [leftColumn, rightColumn],
+        zoom: 1,
+        framed: true,
+        textless: false,
+      );
+
+      expect(targets.map((t) => t.left), [
+        leftColumn.right + 1,
+        rightColumn.right + 1,
+      ]);
+    });
+
+    test("stops a target in a narrow gutter at the next block's bleed", () {
+      const leftColumn = Rect.fromLTWH(10, 100, 40, 20);
+      // 10 px right of the left column.
+      const rightColumn = Rect.fromLTWH(60, 105, 50, 20);
+      final targets = textBlockTargets(
+        const [leftColumn, rightColumn],
+        zoom: 1,
+        framed: true,
+        textless: false,
+      );
+
+      expect(targets, [
+        const Rect.fromLTRB(51, 100, 59, 120),
+        const Rect.fromLTRB(111, 105, 135, 125),
+      ]);
+    });
+
+    test('gives no target, never a negative one, in a gutter under two bleeds',
+        () {
+      const leftColumn = Rect.fromLTWH(10, 100, 40, 20);
+      // 1.5 px right of the left column.
+      const rightColumn = Rect.fromLTWH(51.5, 105, 50, 20);
+      final targets = textBlockTargets(
+        const [leftColumn, rightColumn],
+        zoom: 1,
+        framed: true,
+        textless: false,
+      );
+
+      expect(targets.first, const Rect.fromLTRB(51, 100, 51, 120));
+    });
+
+    test('lets a block to the right on other rows leave a target whole', () {
+      const leftColumn = Rect.fromLTWH(10, 100, 40, 20);
+      // In the gutter, below the left column's last row.
+      const footer = Rect.fromLTWH(55, 130, 10, 8);
+      final targets = textBlockTargets(
+        const [leftColumn, footer],
+        zoom: 1,
+        framed: true,
+        textless: false,
+      );
+
+      expect(targets.first, const Rect.fromLTRB(51, 100, 75, 120));
+    });
+
+    test('lets a block over the same columns leave a target whole', () {
+      const upper = Rect.fromLTWH(10, 100, 40, 20);
+      // Overlaps the upper block's last rows and reaches past its right.
+      const lower = Rect.fromLTWH(20, 110, 40, 20);
+      final targets = textBlockTargets(
+        const [upper, lower],
+        zoom: 1,
+        framed: true,
+        textless: false,
+      );
+
+      expect(targets, [
+        const Rect.fromLTRB(51, 100, 75, 120),
+        const Rect.fromLTRB(61, 110, 85, 130),
+      ]);
+    });
+
+    test('keeps each target 24 px wide on screen at any zoom', () {
+      final targets = textBlockTargets(
+        const [a],
+        zoom: 2,
+        framed: true,
+        textless: false,
+      );
+
+      expect(targets.single.width, 12);
+    });
+
+    test('covers each block and its bracket on a page without text', () {
+      final targets = textBlockTargets(
+        const [a, narrow],
+        zoom: 1,
+        framed: true,
+        textless: true,
+      );
+
+      expect(targets, [
+        Rect.fromLTRB(a.left, a.top, a.right + 25, a.bottom),
+        Rect.fromLTRB(
+            narrow.left, narrow.top, narrow.right + 25, narrow.bottom),
+      ]);
+    });
+
+    test('covers each block alone on a page without text, unframed', () {
+      final targets = textBlockTargets(
+        const [a, narrow],
+        zoom: 1,
+        framed: false,
+        textless: true,
+      );
+
+      expect(targets, [a, narrow]);
+    });
+
+    test('is empty on a page with text while no bracket shows', () {
+      final targets = textBlockTargets(
+        const [a, narrow],
+        zoom: 1,
+        framed: false,
+        textless: false,
+      );
+
+      expect(targets, isEmpty);
+    });
+  });
 }

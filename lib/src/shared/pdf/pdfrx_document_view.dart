@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' show min;
 
+import 'package:collection/collection.dart' show IterableExtension;
 import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
@@ -20,6 +21,7 @@ import 'paper_highlight_painter.dart';
 import 'pdf_document_view.dart';
 import 'pdf_runtime.dart' if (dart.library.js_interop) 'pdf_runtime_web.dart';
 import 'pdf_toc.dart';
+import 'text_block_targets.dart';
 import 'textless_pages.dart';
 
 final _logger = LogManager.instance.getLogger('soliplex_frontend.pdf_viewer');
@@ -58,7 +60,8 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
   final _passageLines =
       <int, ({PdfPageText text, Map<PdfPassageBox, PdfRect> lines})>{};
 
-  List<PdfTextBlock>? _textBlocks;
+  /// The blocks of indexed text, by the page they are on.
+  Map<int, List<PdfTextBlock>>? _textBlocks;
   PdfTextBlock? _selectedBlock;
   var _framed = false;
   Set<int>? _onlyPages;
@@ -420,14 +423,11 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     );
   }
 
-  /// The pages with paragraphs of indexed text, which can be tapped where a
-  /// page has no text of its own ([_blocksOn]).
+  /// The pages with paragraphs of indexed text, for the menu's note on a
+  /// page without text of its own ([textMenuFor]).
   Set<int> get _paragraphPages => widget.request.onTextBlockTap == null
       ? const {}
-      : {
-          for (final block in _textBlocks ?? const <PdfTextBlock>[])
-            block.box.page
-        };
+      : {...?_textBlocks?.keys};
 
   /// The page shown under [local], a point in the viewer; null between
   /// pages and off them.
@@ -511,7 +511,7 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
   }) {
     if (!mounted) return;
     setState(() {
-      _textBlocks = blocks;
+      _textBlocks = blocks?.groupListsBy((block) => block.box.page);
       _selectedBlock = blocks == null ? null : selected;
       _framed = framed;
     });
@@ -533,17 +533,6 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     _update((s) => s.copyWith(onlyPages: () => shown));
   }
 
-  /// The blocks to show on [page]: only where the page has no text of its
-  /// own, since anywhere else the text can be selected as it is.
-  Iterable<PdfTextBlock> _blocksOn(PdfPage page) {
-    final blocks = _textBlocks;
-    if (blocks == null ||
-        !_status.value.textlessPages.contains(page.pageNumber)) {
-      return const [];
-    }
-    return blocks.where((block) => block.box.page == page.pageNumber);
-  }
-
   /// Brackets every block on [page] when framed, and marks the chosen one.
   void _paintTextBlocks(Canvas canvas, Rect pageRect, PdfPage page) {
     final blocks = _textBlocks;
@@ -556,51 +545,56 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     paintPaperTextBlocks(
       canvas,
       zoom: _viewer.currentZoom,
-      blocks: _framed
-          ? [
-              for (final b in blocks)
-                if (b.box.page == page.pageNumber) place(b),
-            ]
-          : const [],
+      blocks: _framed ? [...?blocks[page.pageNumber]?.map(place)] : const [],
       selected: onPage ? place(selected) : null,
     );
   }
 
-  /// A tap target over each block, in the page's own coordinates; the
-  /// viewer still pans and zooms over them.
+  /// The tap targets of the blocks on [page], placed by [textBlockTargets]
+  /// relative to the page's top-left corner as shown, or none. The viewer
+  /// still pans and zooms over them.
   List<Widget> _textBlockTargets(
     BuildContext context,
     Rect pageRect,
     PdfPage page,
   ) {
     final onTap = widget.request.onTextBlockTap;
-    if (onTap == null) return const [];
-    return [
-      for (final block in _blocksOn(page))
-        Positioned.fromRect(
-          rect: _pdfRect(block.box)
-              .toRect(page: page, scaledPageSize: pageRect.size),
-          child: Semantics(
-            button: true,
-            label: block.text,
-            // The hand says the frame opens something, as a link would. It
-            // wraps the region, as pdfrx's own link overlay does: the region
-            // puts its child behind an IgnorePointer, where no hover reaches.
-            // Translucent and not opaque, so pans and selection still pass.
-            child: MouseRegion(
-              cursor: SystemMouseCursors.click,
-              hitTestBehavior: HitTestBehavior.translucent,
-              opaque: false,
-              child: PdfOverlayInteractionRegion(
-                onTap: (_) {
-                  onTap(block);
-                  return true;
-                },
-                child: const SizedBox.expand(),
-              ),
-            ),
+    final onPage = _textBlocks?[page.pageNumber];
+    if (onTap == null || onPage == null) return const [];
+    // The targets are measured as the painter measures the brackets: at the
+    // page's size in the document, where strokes and gaps are divided by
+    // the zoom. Then they are scaled to the page as shown.
+    final pageInDocument = _viewer.layout.pageLayouts[page.pageNumber - 1];
+    final scale = pageRect.width / pageInDocument.width;
+    final targets = textBlockTargets(
+      [
+        for (final block in onPage)
+          _pdfRect(block.box).toRect(
+            page: page,
+            scaledPageSize: pageInDocument.size,
           ),
+      ],
+      zoom: _viewer.currentZoom,
+      framed: _framed,
+      textless: _status.value.textlessPages.contains(page.pageNumber),
+    );
+    if (targets.isEmpty) return const [];
+    return [
+      Positioned.fill(
+        child: TextBlockTargets(
+          blocks: onPage,
+          targets: [
+            for (final target in targets)
+              Rect.fromLTRB(
+                target.left * scale,
+                target.top * scale,
+                target.right * scale,
+                target.bottom * scale,
+              ),
+          ],
+          onTap: onTap,
         ),
+      ),
     ];
   }
 
