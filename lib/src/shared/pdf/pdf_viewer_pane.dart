@@ -156,7 +156,7 @@ class PdfViewerPane extends StatefulWidget {
 
   /// Fetches the document's text as it was indexed, block by block, OCR
   /// included. Its blocks make a scanned page's paragraphs tappable,
-  /// *Show indexed text* frames them all, and its headings give the
+  /// *Show indexed text* brackets them all, and its headings give the
   /// Contents of a document without an outline. Null offers none of these.
   final Future<List<PdfTextBlock>> Function()? loadIndexedText;
 
