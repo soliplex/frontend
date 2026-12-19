@@ -8,6 +8,17 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 
 ## [Unreleased]
 
+### Added
+
+- In the PDF viewer's search, F3 steps to the next match. Shift+Enter and
+  Shift+F3 step to the previous one. Escape closes the search and keeps
+  the cited passage marked.
+- Cmd+F on macOS and iOS, and Ctrl+F elsewhere, opens the PDF viewer's
+  search while focus is in the viewer. With the search open, the same
+  keys select the query.
+- In the PDF viewer's search, screen readers announce "Match n of N" as
+  the current match changes.
+
 ### Changed
 
 - A cited passage in the PDF viewer has a pale green tint round a pale
@@ -46,13 +57,8 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   the next block's text.
 - `PaperHighlights` adds `textBlockBracket` (`#92400E`) and drops `context`
   and `activeMatchOutline`.
-- In the PDF viewer's search, Shift+Enter and Shift+F3 step to the
-  previous match, F3 to the next, and Escape closes the search and keeps
-  the cited passage marked.
-- Cmd+F on macOS and iOS, and Ctrl+F elsewhere, opens the PDF viewer's
-  search while focus is in the viewer. With the search open, it selects
-  the query.
-- Screen readers announce "Match n of N" as the current match changes.
+- The on-screen keyboard's action key in the PDF viewer's search reads
+  Search. It steps to the next match and keeps the keyboard open.
 
 ### Fixed
 

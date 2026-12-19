@@ -1774,12 +1774,21 @@ void main() {
       views.document.calls.clear();
     }
 
+    testWidgets('labels the keyboard action Search', (tester) async {
+      await searchWithMatches(tester);
+
+      expect(
+        tester.testTextInput.setClientArgs?['inputAction'],
+        TextInputAction.search.toString(),
+      );
+    });
+
     testWidgets('Enter steps forward and Shift+Enter back', (tester) async {
       await searchWithMatches(tester);
 
-      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.testTextInput.receiveAction(TextInputAction.search);
       await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
-      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.testTextInput.receiveAction(TextInputAction.search);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
 
       expect(views.document.calls, ['nextMatch', 'previousMatch']);

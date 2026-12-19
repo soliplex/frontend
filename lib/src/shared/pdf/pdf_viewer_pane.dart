@@ -1809,6 +1809,7 @@ class _SearchBar extends StatelessWidget {
               hintText: 'Search in document',
               leadingIcon: const Icon(Icons.search),
               onChanged: document.search,
+              textInputAction: TextInputAction.search,
               // Keeps the field focused, so the next Enter steps again.
               onEditingComplete: () =>
                   _step(back: HardwareKeyboard.instance.isShiftPressed),
