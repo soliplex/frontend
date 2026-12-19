@@ -244,6 +244,46 @@ void main() {
       }
     });
 
+    // The PDF viewer paints the selection over the search outlines.
+    group('search outlines under a selection', () {
+      const matchOutline = PaperHighlights.searchMatchOutline;
+      const currentOutline = PaperHighlights.searchCurrentMatchOutline;
+      const current = PaperHighlights.searchCurrentMatch;
+
+      test('stay findable under a selection outside a citation', () {
+        Color selected(Color c) =>
+            Color.alphaBlend(PaperHighlights.selection, c);
+        for (final (line, under) in [
+          (matchOutline, _paper),
+          (currentOutline, _paper),
+          (currentOutline, current),
+        ]) {
+          expect(
+            contrastRatio(selected(line), selected(under)),
+            greaterThanOrEqualTo(3),
+          );
+        }
+      });
+
+      test('stay findable under a selection inside a citation', () {
+        for (final (line, under) in [
+          (matchOutline, PaperHighlights.citationContext),
+          (matchOutline, PaperHighlights.citationAnchor),
+          (currentOutline, PaperHighlights.citationContext),
+          (currentOutline, PaperHighlights.citationAnchor),
+          (currentOutline, current),
+        ]) {
+          expect(
+            contrastRatio(
+              _inCitationSelection(line),
+              _inCitationSelection(under),
+            ),
+            greaterThanOrEqualTo(3),
+          );
+        }
+      });
+    });
+
     group('frames round indexed text', () {
       test('context is opaque, which multiply assumes', () {
         expect(PaperHighlights.context.a, 1);

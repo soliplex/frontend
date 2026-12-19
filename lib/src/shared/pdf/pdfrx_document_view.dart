@@ -619,6 +619,29 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     return _matchRects(index, page, pageRect);
   }
 
+  void _paintSelection(Canvas canvas, Rect pageRect, PdfPage page) {
+    final ends = _viewer.textSelectionDelegate.textSelectionPointRange;
+    if (ends == null) return;
+    final range = selectionOnPage(
+      ends,
+      page.pageNumber,
+      // pdfrx loads the text of every page it paints while text can be
+      // selected, and repaints once a visible page's text arrives.
+      wholePageText: () =>
+          PdfPageTextCache.forDocument(page.document).get(page.pageNumber),
+    );
+    if (range == null) return;
+    final (:context, :anchor) = _passageOn(page, pageRect);
+    paintPaperSelection(
+      canvas,
+      selected: [
+        for (final fragment in range.enumerateFragmentBoundingRects())
+          fragment.bounds.toRectInDocument(page: page, pageRect: pageRect),
+      ],
+      cited: [...context, ...anchor],
+    );
+  }
+
   void _paintMatches(Canvas canvas, Rect pageRect, PdfPage page) {
     final range = _searcher.getMatchesRangeForPage(page.pageNumber);
     if (range == null) return;
@@ -779,10 +802,18 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
       onKey: _onKey,
       onAnimationEnd: _onViewSettled,
       // The passage first, so a search match shows on top of it.
-      pagePaintCallbacks: [_paintPassage, _paintTextBlocks, _paintMatches],
+      // The selection last, so it covers the marks under it: it tints them,
+      // or inverts them inside a citation.
+      pagePaintCallbacks: [
+        _paintPassage,
+        _paintTextBlocks,
+        _paintMatches,
+        _paintSelection,
+      ],
       pageOverlaysBuilder: _textBlockTargets,
       textSelectionParams: PdfTextSelectionParams(
         enabled: _copyAllowed,
+        buildSelectionHandle: selectionHandle,
         onTextSelectionChange: (selection) => _update(
           (s) => s.copyWith(hasSelection: selection.hasSelectedText),
         ),
@@ -790,7 +821,12 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
       buildContextMenu: _buildTextMenu,
       errorBannerBuilder: (context, error, stackTrace, _) =>
           _onLoadError(error, stackTrace),
-      linkHandlerParams: PdfLinkHandlerParams(onLinkTap: _onLinkTap),
+      // Links stay unmarked: only citations, search matches, indexed text
+      // and a selection mark the page.
+      linkHandlerParams: PdfLinkHandlerParams(
+        onLinkTap: _onLinkTap,
+        linkColor: Colors.transparent,
+      ),
     );
 
     final bytes = request.bytes;
@@ -811,12 +847,11 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
             params: params,
           );
 
-    // Selection is painted on paper, not on the app's surfaces, so it takes
-    // the paper token rather than the theme's selection colour.
+    // pdfrx's own selection fill is clear, so only [_paintSelection] shows.
     return Theme(
       data: theme.copyWith(
         textSelectionTheme: theme.textSelectionTheme.copyWith(
-          selectionColor: PaperHighlights.selection,
+          selectionColor: Colors.transparent,
         ),
       ),
       // On the web the browser's own menu would open over the view's:
@@ -1335,6 +1370,100 @@ bool takesSelectAll(
 }) =>
     !copyAllowed && commandPressed && key == LogicalKeyboardKey.keyA;
 
+/// A selection handle's side, as pdfrx sizes it.
+const _handleSize = 30.0;
+
+/// Builds a selection handle for [anchor] in [state], as pdfrx's
+/// [PdfTextSelectionParams.buildSelectionHandle] asks: raised, with a
+/// shadow, except while dragged.
+@visibleForTesting
+Widget? selectionHandle(
+  BuildContext context,
+  PdfTextSelectionAnchor anchor,
+  PdfViewerTextSelectionAnchorHandleState state,
+) =>
+    CustomPaint(
+      size: const Size.square(_handleSize),
+      painter: _SelectionHandlePainter(
+        anchor.direction,
+        anchor.type,
+        raised: state != PdfViewerTextSelectionAnchorHandleState.dragging,
+      ),
+    );
+
+/// Paints a selection handle in pdfrx's shape for its text [direction] and
+/// end, opaque in [PaperHighlights.selection]'s blue with a white outline:
+/// the blue shows on paper and on every fill, the outline on a selection
+/// inverted inside a citation. A [raised] handle casts a shadow, as
+/// pdfrx's do until dragged.
+class _SelectionHandlePainter extends CustomPainter {
+  const _SelectionHandlePainter(
+    this.direction,
+    this.end, {
+    required this.raised,
+  });
+
+  final PdfTextDirection direction;
+  final PdfTextSelectionAnchorType end;
+  final bool raised;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const s = _handleSize;
+    final corners = switch ((direction, end)) {
+      (PdfTextDirection.ltr, PdfTextSelectionAnchorType.a) => const [
+          Offset(s, 0),
+          Offset(s, s),
+          Offset(0, s),
+        ],
+      (PdfTextDirection.ltr, PdfTextSelectionAnchorType.b) => const [
+          Offset.zero,
+          Offset(s, 0),
+          Offset(0, s),
+        ],
+      (
+        PdfTextDirection.rtl || PdfTextDirection.vrtl,
+        PdfTextSelectionAnchorType.a
+      ) =>
+        const [Offset(0, s), Offset(s, s), Offset.zero],
+      (
+        PdfTextDirection.rtl || PdfTextDirection.vrtl,
+        PdfTextSelectionAnchorType.b
+      ) =>
+        const [Offset.zero, Offset(s, 0), Offset(s, s)],
+      (PdfTextDirection.unknown, _) => const [
+          Offset.zero,
+          Offset(s, 0),
+          Offset(s, s),
+          Offset(0, s),
+        ],
+    };
+    final shape = Path()..addPolygon(corners, true);
+    if (raised) canvas.drawShadow(shape, Colors.black, 4, true);
+    canvas
+      ..drawPath(
+        shape,
+        Paint()..color = PaperHighlights.selection.withValues(alpha: 1),
+      )
+      ..drawPath(
+        shape,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = _handleOutlineWidth
+          ..color = Colors.white,
+      );
+  }
+
+  @override
+  bool shouldRepaint(_SelectionHandlePainter oldDelegate) =>
+      oldDelegate.direction != direction ||
+      oldDelegate.end != end ||
+      oldDelegate.raised != raised;
+}
+
+/// The white edge round a selection handle.
+const _handleOutlineWidth = 1.5;
+
 /// [box] reaching left to where its line of text starts in [text]: back
 /// from its leftmost character through the words before it, up to a line
 /// break, a character on another row or to its right, or a gap between two
@@ -1369,4 +1498,42 @@ PdfRect lineAround(PdfRect box, PdfPageText text) {
     start = r;
   }
   return PdfRect(min(start.left, box.left), box.top, box.right, box.bottom);
+}
+
+/// The part of the selection between [ends] that lies on [pageNumber]. Null
+/// on a page outside it.
+///
+/// A page between the two ends is selected whole, from [wholePageText],
+/// which is asked only for such a page. Null while that text is not loaded.
+@visibleForTesting
+PdfPageTextRange? selectionOnPage(
+  PdfTextSelectionRange ends,
+  int pageNumber, {
+  required PdfPageText? Function() wholePageText,
+}) {
+  final (first, last) = ends.start.text.pageNumber <= ends.end.text.pageNumber
+      ? (ends.start, ends.end)
+      : (ends.end, ends.start);
+  if (first.text.pageNumber == last.text.pageNumber) {
+    return first.text.pageNumber == pageNumber
+        ? first.text.getRangeFromAB(first.index, last.index)
+        : null;
+  }
+  if (first.text.pageNumber == pageNumber) {
+    return PdfPageTextRange(
+      pageText: first.text,
+      start: first.index,
+      end: first.text.charRects.length,
+    );
+  }
+  if (last.text.pageNumber == pageNumber) {
+    return PdfPageTextRange(pageText: last.text, start: 0, end: last.index + 1);
+  }
+  if (pageNumber < first.text.pageNumber || last.text.pageNumber < pageNumber) {
+    return null;
+  }
+  final text = wholePageText();
+  return text == null
+      ? null
+      : PdfPageTextRange(pageText: text, start: 0, end: text.fullText.length);
 }

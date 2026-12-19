@@ -297,6 +297,45 @@ void main() {
     });
   });
 
+  group('paintPaperSelection', () {
+    // A line selected across the page, through a.
+    const line = Rect.fromLTWH(20, 10, 160, 8);
+    const selection = PaperHighlights.selection;
+    const inCitation = PaperHighlights.selectionInCitation;
+
+    test('draws nothing without a selection', () {
+      final canvas = _RecordingCanvas();
+      paintPaperSelection(canvas, selected: const [], cited: const [a]);
+      expect(canvas.draws, isEmpty);
+    });
+
+    test('fills the selection plainly, unclipped, with no citation near', () {
+      const far = Rect.fromLTWH(60, 200, 40, 8);
+      final canvas = _RecordingCanvas();
+      paintPaperSelection(canvas, selected: const [line], cited: const [far]);
+
+      final (path, paint) = canvas.draws.single;
+      expect(paint.color.toARGB32(), selection.toARGB32());
+      expect(paint.blendMode, BlendMode.srcOver);
+      expect(path.getBounds(), line);
+      expect(canvas._clipsAt.single, isEmpty);
+    });
+
+    test('inverts the selection inside a citation and fills it plainly outside',
+        () {
+      final canvas = _RecordingCanvas();
+      paintPaperSelection(canvas, selected: const [line], cited: const [a]);
+
+      final (_, inverted) = canvas.withColor(inCitation).single;
+      expect(inverted.blendMode, BlendMode.difference);
+      expect(canvas.paints(inCitation, a.center), isTrue);
+      expect(canvas.paints(selection, a.center), isFalse);
+      const outside = Offset(30, 14);
+      expect(canvas.paints(selection, outside), isTrue);
+      expect(canvas.paints(inCitation, outside), isFalse);
+    });
+  });
+
   group('paintPaperMatches', () {
     (Path, Paint) currentRing(_RecordingCanvas canvas) => canvas
         .withColor(PaperHighlights.searchCurrentMatchOutline)

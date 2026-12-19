@@ -10,7 +10,14 @@ import 'package:pdfrx/pdfrx.dart'
         PdfPage,
         PdfPageRotation,
         PdfPageText,
-        PdfRect;
+        PdfRect,
+        PdfTextDirection,
+        PdfTextSelectionAnchor,
+        PdfTextSelectionAnchorType,
+        PdfTextSelectionPoint,
+        PdfTextSelectionRange,
+        PdfViewerTextSelectionAnchorHandleState;
+import 'package:soliplex_design/soliplex_design.dart' show PaperHighlights;
 import 'package:soliplex_frontend/src/shared/pdf/pdf_document_view.dart';
 import 'package:soliplex_frontend/src/shared/pdf/pdf_toc.dart';
 import 'package:soliplex_frontend/src/shared/pdf/pdfrx_document_view.dart';
@@ -425,6 +432,190 @@ void main() {
       ]);
 
       expect(lineAround(box, text), box);
+    });
+  });
+
+  group('selectionOnPage', () {
+    PdfPageText page(int number) =>
+        _text('abcdefghij', _row(10, left: 10), page: number);
+
+    PdfTextSelectionRange ends(
+            PdfPageText a, int aIndex, PdfPageText b, int bIndex) =>
+        PdfTextSelectionRange.fromPoints(
+          PdfTextSelectionPoint(a, aIndex),
+          PdfTextSelectionPoint(b, bIndex),
+        );
+
+    ({int page, int start, int end})? on(
+      PdfTextSelectionRange ends,
+      int pageNumber, {
+      PdfPageText? whole,
+    }) {
+      final range =
+          selectionOnPage(ends, pageNumber, wholePageText: () => whole);
+      return range == null
+          ? null
+          : (page: range.pageNumber, start: range.start, end: range.end);
+    }
+
+    group('over one page', () {
+      test('runs from one end to the other, the last character included', () {
+        final selection = ends(page(2), 7, page(2), 3);
+
+        expect(on(selection, 2), (page: 2, start: 3, end: 8));
+      });
+
+      test('is null on any other page', () {
+        final selection = ends(page(2), 3, page(2), 7);
+
+        expect(on(selection, 1, whole: page(1)), isNull);
+        expect(on(selection, 3, whole: page(3)), isNull);
+      });
+    });
+
+    group('over several pages', () {
+      final selection = ends(page(1), 3, page(3), 2);
+
+      test('runs the first page from the start index to the end of its text',
+          () {
+        expect(on(selection, 1), (page: 1, start: 3, end: 10));
+      });
+
+      test('runs the last page from its start to the end index, included', () {
+        expect(on(selection, 3), (page: 3, start: 0, end: 3));
+      });
+
+      test('covers the whole text of a page in between', () {
+        expect(on(selection, 2, whole: page(2)), (page: 2, start: 0, end: 10));
+      });
+
+      test('is null on a page outside the selection', () {
+        expect(on(selection, 4, whole: page(4)), isNull);
+      });
+
+      test('is null on a page in between whose text is not loaded', () {
+        expect(on(selection, 2), isNull);
+      });
+    });
+  });
+
+  group('selectionHandle', () {
+    final text = _text('a', _row(1, left: 10));
+    final blue = PaperHighlights.selection.withValues(alpha: 1);
+
+    Future<RenderObject> pumpHandle(
+      WidgetTester tester, {
+      PdfTextDirection direction = PdfTextDirection.ltr,
+      PdfTextSelectionAnchorType end = PdfTextSelectionAnchorType.a,
+      PdfViewerTextSelectionAnchorHandleState state =
+          PdfViewerTextSelectionAnchorHandleState.normal,
+    }) async {
+      final anchor = PdfTextSelectionAnchor(Rect.zero, direction, end, text, 0);
+      await tester.pumpWidget(
+        Center(
+          child: Builder(
+            builder: (context) => selectionHandle(context, anchor, state)!,
+          ),
+        ),
+      );
+      return tester.renderObject(find.byType(CustomPaint));
+    }
+
+    testWidgets('fills opaque in the selection blue, outlined in white',
+        (tester) async {
+      final handle = await pumpHandle(tester);
+
+      expect(
+        handle,
+        paints
+          ..path(style: PaintingStyle.fill, color: blue)
+          ..path(
+            style: PaintingStyle.stroke,
+            strokeWidth: 1.5,
+            color: const Color(0xFFFFFFFF),
+          ),
+      );
+    });
+
+    testWidgets('casts a shadow at rest and under the pointer', (tester) async {
+      for (final state in [
+        PdfViewerTextSelectionAnchorHandleState.normal,
+        PdfViewerTextSelectionAnchorHandleState.hover,
+      ]) {
+        final handle = await pumpHandle(tester, state: state);
+
+        expect(handle, paintsExactlyCountTimes(#drawShadow, 1));
+      }
+    });
+
+    testWidgets('casts no shadow while dragged', (tester) async {
+      final handle = await pumpHandle(
+        tester,
+        state: PdfViewerTextSelectionAnchorHandleState.dragging,
+      );
+
+      expect(handle, paintsExactlyCountTimes(#drawShadow, 0));
+    });
+
+    // Each handle fills the corner of its 30 px square that points at the
+    // selected text, as pdfrx's own do.
+    for (final (direction, end, filled, empty) in [
+      (
+        PdfTextDirection.ltr,
+        PdfTextSelectionAnchorType.a,
+        const Offset(28, 28),
+        const Offset(2, 2),
+      ),
+      (
+        PdfTextDirection.ltr,
+        PdfTextSelectionAnchorType.b,
+        const Offset(2, 2),
+        const Offset(28, 28),
+      ),
+      (
+        PdfTextDirection.rtl,
+        PdfTextSelectionAnchorType.a,
+        const Offset(2, 28),
+        const Offset(28, 2),
+      ),
+      (
+        PdfTextDirection.rtl,
+        PdfTextSelectionAnchorType.b,
+        const Offset(28, 2),
+        const Offset(2, 28),
+      ),
+    ]) {
+      testWidgets('points the ${end.name} end of ${direction.name} text',
+          (tester) async {
+        final handle = await pumpHandle(tester, direction: direction, end: end);
+
+        expect(
+          handle,
+          paints
+            ..path(
+              style: PaintingStyle.fill,
+              includes: [filled],
+              excludes: [empty],
+            ),
+        );
+      });
+    }
+
+    testWidgets('fills the whole square for text of unknown direction',
+        (tester) async {
+      final handle = await pumpHandle(
+        tester,
+        direction: PdfTextDirection.unknown,
+      );
+
+      expect(
+        handle,
+        paints
+          ..path(
+            style: PaintingStyle.fill,
+            includes: const [Offset(2, 2), Offset(28, 28)],
+          ),
+      );
     });
   });
 

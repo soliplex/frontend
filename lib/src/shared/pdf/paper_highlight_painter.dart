@@ -12,12 +12,15 @@ import 'package:soliplex_design/soliplex_design.dart';
 //
 // Tints multiply, as their tokens were measured: ink stays dark and paper
 // takes the tint's colour. Lines and outlines blend normally, over the tints.
+// The selection is the exception: it blends normally outside a citation and
+// inverts the page inside one.
 //
 // Each tint is drawn as one path, which paints every pixel once, so
 // rectangles that overlap do not stack it. A path operation's cost grows
 // faster than the number of rectangles it takes, so it runs on as few as it
-// can. A tint is clipped round its merged holes, not cut. Search matches are
-// merged one match at a time, as a page can hold hundreds.
+// can. A tint is clipped round its merged holes, not cut. A selection is
+// clipped round the merged citation near it. Search matches are merged one
+// match at a time, as a page can hold hundreds.
 
 /// Paints a cited passage on a page.
 ///
@@ -78,6 +81,46 @@ void paintPaperPassage(
   if (anchorBars.isNotEmpty) {
     _solid(canvas, anchorBars, PaperHighlights.citationAnchorBar);
   }
+}
+
+/// Paints a text selection's [selected] rectangles.
+///
+/// Where they cross the [cited] rectangles, a passage's context and anchor,
+/// each reaching [_bleed] past its glyphs, they take
+/// [PaperHighlights.selectionInCitation]. Elsewhere they take
+/// [PaperHighlights.selection].
+void paintPaperSelection(
+  Canvas canvas, {
+  required Iterable<Rect> selected,
+  required Iterable<Rect> cited,
+}) {
+  if (selected.isEmpty) return;
+  final selection = _rects(selected);
+  final plain = Paint()..color = PaperHighlights.selection;
+  final bounds = selection.getBounds();
+  final near = [
+    for (final rect in cited)
+      if (rect.inflate(_bleed).overlaps(bounds)) rect,
+  ];
+  if (near.isEmpty) {
+    canvas.drawPath(selection, plain);
+    return;
+  }
+  final citation = _merged(near);
+  canvas
+    ..save()
+    ..clipPath(_outside(bounds, citation))
+    ..drawPath(selection, plain)
+    ..restore()
+    ..save()
+    ..clipPath(citation)
+    ..drawPath(
+      selection,
+      Paint()
+        ..color = PaperHighlights.selectionInCitation
+        ..blendMode = BlendMode.difference,
+    )
+    ..restore();
 }
 
 /// [boxes] in columns. Boxes whose lines' spans across the page overlap,
