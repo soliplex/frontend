@@ -51,6 +51,13 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
   /// Completes as the view goes, ending its walk of the document's tags.
   final _disposed = Completer<void>();
   PdfPassage? _passage;
+
+  /// The passage's lines on each page, from [lineAround], with the page text
+  /// they were read from. They are in the page's own coordinates, so zoom
+  /// and scroll leave them as they are.
+  final _passageLines =
+      <int, ({PdfPageText text, Map<PdfPassageBox, PdfRect> lines})>{};
+
   List<PdfTextBlock>? _textBlocks;
   PdfTextBlock? _selectedBlock;
   var _framed = false;
@@ -381,6 +388,7 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
   @override
   Future<void> showPassage(PdfPassage? passage, {bool reveal = true}) async {
     _passage = passage;
+    _passageLines.clear();
     _viewer.invalidate();
     if (!reveal) return;
     // Pages shown or hidden a moment ago are laid out in the coming frame,
@@ -431,18 +439,67 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     );
   }
 
-  void _paintPassage(Canvas canvas, Rect pageRect, PdfPage page) {
+  /// The passage's context and anchor boxes on [page]. Empty without one.
+  ({List<Rect> context, List<Rect> anchor}) _passageOn(
+    PdfPage page,
+    Rect pageRect,
+  ) {
     final passage = _passage;
-    if (passage == null) return;
-    Iterable<Rect> onPage(List<PdfPassageBox> boxes) =>
-        boxes.where((box) => box.page == page.pageNumber).map(
-              (box) => _pdfRect(box)
-                  .toRectInDocument(page: page, pageRect: pageRect),
-            );
+    List<Rect> onPage(List<PdfPassageBox>? boxes) => [
+          for (final box in boxes ?? const <PdfPassageBox>[])
+            if (box.page == page.pageNumber)
+              _pdfRect(box).toRectInDocument(page: page, pageRect: pageRect),
+        ];
+    return (
+      context: onPage(passage?.context),
+      anchor: onPage(passage?.anchor),
+    );
+  }
+
+  /// Each passage box on [page], placed by [pageRect], with its line of
+  /// text from [lineAround]: the box itself while the page's text is not
+  /// loaded. A page whose text is not loaded keeps its bars beside the
+  /// boxes.
+  Map<Rect, Rect> _passageLinesOn(PdfPage page, Rect pageRect) {
+    final passage = _passage;
+    if (passage == null) return const {};
+    // pdfrx loads the text of every page it paints while text can be
+    // selected, and repaints once a visible page's text arrives.
+    final text =
+        PdfPageTextCache.forDocument(page.document).get(page.pageNumber);
+    final boxes = [
+      for (final box in [...passage.context, ...passage.anchor])
+        if (box.page == page.pageNumber) box,
+    ];
+    var lines = const <PdfPassageBox, PdfRect>{};
+    if (text != null) {
+      final cached = _passageLines[page.pageNumber];
+      if (identical(cached?.text, text)) {
+        lines = cached!.lines;
+      } else {
+        lines = {for (final box in boxes) box: lineAround(_pdfRect(box), text)};
+        _passageLines[page.pageNumber] = (text: text, lines: lines);
+      }
+    }
+    Rect place(PdfRect rect) =>
+        rect.toRectInDocument(page: page, pageRect: pageRect);
+    return {
+      for (final box in boxes)
+        place(_pdfRect(box)): place(lines[box] ?? _pdfRect(box)),
+    };
+  }
+
+  void _paintPassage(Canvas canvas, Rect pageRect, PdfPage page) {
+    final (:context, :anchor) = _passageOn(page, pageRect);
+    if (context.isEmpty && anchor.isEmpty) return;
+    final lines = _passageLinesOn(page, pageRect);
     paintPaperPassage(
       canvas,
-      context: onPage(passage.context),
-      anchor: onPage(passage.anchor),
+      zoom: _viewer.currentZoom,
+      context: context,
+      anchor: anchor,
+      untinted: const [],
+      lineOf: (box) => lines[box]!,
     );
   }
 
@@ -559,6 +616,8 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
   }
 
   void _onViewerReady(PdfDocument document, PdfViewerController viewer) {
+    // The cached lines belong to the last document's text.
+    _passageLines.clear();
     final copyAllowed = document.permissions?.allowsCopying != false;
     if (copyAllowed != _copyAllowed) setState(() => _copyAllowed = copyAllowed);
     _update((s) => s.copyWith(pageCount: document.pages.length));
@@ -1256,3 +1315,39 @@ bool takesSelectAll(
   required bool copyAllowed,
 }) =>
     !copyAllowed && commandPressed && key == LogicalKeyboardKey.keyA;
+
+/// [box] reaching left to where its line of text starts in [text]: back
+/// from its leftmost character through the words before it, up to a line
+/// break, a character on another row or to its right, or a gap between two
+/// characters wider than the later one is tall, such as a column's gutter.
+/// [box] itself when no character of [text] other than a space lies in it.
+@visibleForTesting
+PdfRect lineAround(PdfRect box, PdfPageText text) {
+  final rects = text.charRects;
+  bool isSpace(int i) => text.fullText[i] == ' ';
+  int? first;
+  for (var i = 0; i < rects.length; i++) {
+    if (isSpace(i)) continue;
+    final r = rects[i];
+    final x = (r.left + r.right) / 2;
+    final y = (r.top + r.bottom) / 2;
+    if (x < box.left || x > box.right || y < box.bottom || y > box.top) {
+      continue;
+    }
+    if (first == null || r.left < rects[first].left) first = i;
+  }
+  if (first == null) return box;
+  var start = rects[first];
+  for (var i = first - 1; i >= 0; i--) {
+    if (text.fullText[i] == '\n') break;
+    // pdfrx gives a run of spaces a box reaching into the gap after the
+    // character before it, so the gap is measured between characters.
+    if (isSpace(i)) continue;
+    final r = rects[i];
+    final sameRow = r.top > start.bottom && r.bottom < start.top;
+    if (!sameRow || r.left > start.left) break;
+    if (start.left - r.right > start.height) break;
+    start = r;
+  }
+  return PdfRect(min(start.left, box.left), box.top, box.right, box.bottom);
+}

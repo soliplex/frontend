@@ -4,7 +4,13 @@ import 'package:flutter/services.dart'
     show LogicalKeyboardKey, MethodCall, PlatformException, SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pdfrx/pdfrx.dart'
-    show PdfDest, PdfDestCommand, PdfPage, PdfPageRotation;
+    show
+        PdfDest,
+        PdfDestCommand,
+        PdfPage,
+        PdfPageRotation,
+        PdfPageText,
+        PdfRect;
 import 'package:soliplex_frontend/src/shared/pdf/pdf_document_view.dart';
 import 'package:soliplex_frontend/src/shared/pdf/pdf_toc.dart';
 import 'package:soliplex_frontend/src/shared/pdf/pdfrx_document_view.dart';
@@ -29,6 +35,23 @@ PdfPassageBox _box(int page, double left, double top) => PdfPassageBox(
       right: left + 100,
       bottom: top - 50,
     );
+
+/// Page [page]'s text: each of [chars] in the box at the same index of
+/// [rects].
+PdfPageText _text(String chars, List<PdfRect> rects, {int page = 1}) =>
+    PdfPageText(
+      pageNumber: page,
+      fullText: chars,
+      charRects: rects,
+      fragments: const [],
+    );
+
+/// Boxes for [count] characters side by side from [left], each 6 points wide
+/// and 10 tall, on the row whose bottom is [bottom].
+List<PdfRect> _row(int count, {required double left, double bottom = 100}) => [
+      for (var i = 0; i < count; i++)
+        PdfRect(left + 6 * i, bottom + 10, left + 6 * (i + 1), bottom),
+    ];
 
 void main() {
   group('nextMatchIndex', () {
@@ -343,6 +366,65 @@ void main() {
 
     test('is null for a passage with no boxes', () {
       expect(passagePlace(const PdfPassage(anchor: []), pages), isNull);
+    });
+  });
+
+  group('lineAround', () {
+    // Each box covers "cd", at 28 to 40 unless the text puts it elsewhere.
+    const cd = PdfRect(28, 110, 40, 100);
+
+    test('reaches back through the words before the box to the line start', () {
+      final text = _text('ab cd', _row(5, left: 10));
+
+      expect(lineAround(cd, text), const PdfRect(10, 110, 40, 100));
+    });
+
+    test('stops at a line break', () {
+      final text = _text('ab\ncd', _row(5, left: 10));
+
+      expect(lineAround(cd, text), cd);
+    });
+
+    test('stops at a character on another row', () {
+      final text = _text(
+        'abcd',
+        [..._row(2, left: 10, bottom: 120), ..._row(2, left: 28)],
+      );
+
+      expect(lineAround(cd, text), cd);
+    });
+
+    test('stops at a gap wider than a character is tall, a column gutter', () {
+      const box = PdfRect(40, 110, 52, 100);
+      // 18 points between "b" and "c", characters 10 tall.
+      final text = _text('abcd', [..._row(2, left: 10), ..._row(2, left: 40)]);
+
+      expect(lineAround(box, text), box);
+    });
+
+    test('measures a gap between the characters either side of its spaces', () {
+      const box = PdfRect(80, 110, 92, 100);
+      // pdfrx gives the spaces boxes that fill the 58 point gap.
+      final text = _text('ab  cd', [
+        ..._row(2, left: 10),
+        const PdfRect(22, 110, 51, 100),
+        const PdfRect(51, 110, 80, 100),
+        ..._row(2, left: 80),
+      ]);
+
+      expect(lineAround(box, text), box);
+    });
+
+    test('is the box itself when only spaces lie in it', () {
+      const box = PdfRect(30, 110, 70, 100);
+      final text = _text('ab  cd', [
+        ..._row(2, left: 10),
+        const PdfRect(22, 110, 51, 100),
+        const PdfRect(51, 110, 80, 100),
+        ..._row(2, left: 80),
+      ]);
+
+      expect(lineAround(box, text), box);
     });
   });
 

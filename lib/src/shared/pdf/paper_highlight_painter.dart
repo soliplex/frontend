@@ -1,6 +1,21 @@
+import 'dart:math';
 import 'dart:ui';
 
 import 'package:soliplex_design/soliplex_design.dart';
+
+// The painters take rectangles in the canvas's coordinates, already placed
+// on the page. The canvas is scaled by `zoom`, so bar widths and gaps are
+// divided by it and stay the same number of logical pixels on screen.
+// `_bleed` is not: it frames the glyphs, so it is measured on the page and
+// grows with them.
+//
+// Tints multiply, as their tokens were measured: ink stays dark and paper
+// takes the tint's colour. Bars blend normally, over the tints.
+//
+// Each tint is drawn as one path, which paints every pixel once, so
+// rectangles that overlap do not stack it. A path operation's cost grows
+// faster than the number of rectangles it takes, so it runs on as few as it
+// can. A tint is clipped round its merged holes, not cut.
 
 /// Paints search matches on a page: [others] in [PaperHighlights.match], the
 /// current one's rectangles, [active], in [PaperHighlights.activeMatch] with
@@ -23,22 +38,91 @@ void paintPaperMatches(
   _outline(canvas, activePath);
 }
 
-/// Paints a cited passage on a page: its [context] in
-/// [PaperHighlights.context], then its [anchor] as the current match is
-/// painted, in [PaperHighlights.activeMatch] with an outline.
+/// Paints a cited passage on a page.
 ///
-/// Fills multiply, as in [paintPaperMatches]. Rectangles are in the canvas's
-/// coordinates, already placed on the page.
+/// Its [context] takes [PaperHighlights.citationContext] and its [anchor]
+/// the stronger [PaperHighlights.citationAnchor]. The context's tint leaves
+/// out the anchor, so the two never stack. Both tints leave out the
+/// [untinted] rectangles, such as the current search match, so a mark
+/// painted there shows its own colour. Two bars run left of each column's
+/// leftmost line: [PaperHighlights.citationAnchorBar] beside the anchor's
+/// boxes, next to the text, and [PaperHighlights.citationBar] beside every
+/// box, one lane further out. [lineOf] gives a box's line of text, which
+/// starts left of the box when the box starts mid-line.
 void paintPaperPassage(
   Canvas canvas, {
+  required double zoom,
   required Iterable<Rect> context,
   required Iterable<Rect> anchor,
+  required Iterable<Rect> untinted,
+  required Rect Function(Rect box) lineOf,
 }) {
-  _fill(canvas, context, PaperHighlights.context);
-  final anchorPath = _fill(canvas, anchor, PaperHighlights.activeMatch);
-  if (anchorPath == null) return;
-  _outline(canvas, anchorPath);
+  if (context.isEmpty && anchor.isEmpty) return;
+  if (anchor.isNotEmpty) {
+    _multiplyWithout(
+      canvas,
+      anchor,
+      untinted,
+      PaperHighlights.citationAnchor,
+    );
+  }
+  if (context.isNotEmpty) {
+    _multiplyWithout(
+      canvas,
+      context,
+      [...anchor, ...untinted],
+      PaperHighlights.citationContext,
+    );
+  }
+  final anchorBoxes = anchor.toSet();
+  final width = _barWidth / zoom;
+  final bars = <Rect>[];
+  final anchorBars = <Rect>[];
+  for (final column in _columns([...context, ...anchor], lineOf)) {
+    final anchorRight = column.map((box) => lineOf(box).left).reduce(min) -
+        _bleed -
+        _gap / zoom;
+    final right = anchorRight - width - _laneGap / zoom;
+    for (final box in column) {
+      final row = box.inflate(_bleed);
+      bars.add(Rect.fromLTRB(right - width, row.top, right, row.bottom));
+      if (anchorBoxes.contains(box)) {
+        anchorBars.add(
+          Rect.fromLTRB(anchorRight - width, row.top, anchorRight, row.bottom),
+        );
+      }
+    }
+  }
+  _solid(canvas, bars, PaperHighlights.citationBar);
+  if (anchorBars.isNotEmpty) {
+    _solid(canvas, anchorBars, PaperHighlights.citationAnchorBar);
+  }
 }
+
+/// [boxes] in columns. Boxes whose lines' spans across the page overlap,
+/// directly or through other boxes, share a column.
+List<List<Rect>> _columns(List<Rect> boxes, Rect Function(Rect box) lineOf) {
+  final columns = <List<Rect>>[];
+  var right = double.negativeInfinity;
+  final byLeft = [for (final box in boxes) (box: box, line: lineOf(box))]
+    ..sort((a, b) => a.line.left.compareTo(b.line.left));
+  for (final (:box, :line) in byLeft) {
+    if (line.left >= right) columns.add([]);
+    columns.last.add(box);
+    right = max(right, line.right);
+  }
+  return columns;
+}
+
+/// A citation bar's width.
+const _barWidth = 4.0;
+
+/// The space between the anchor's bar and the passage's bar.
+const _laneGap = 2.0;
+
+/// The space between the anchor's lane and the [_bleed] left of its
+/// column's leftmost line.
+const _gap = 4.0;
 
 /// Paints the blocks of recovered text on a page as targets: each of
 /// [blocks] framed by a hairline in [PaperHighlights.activeMatchOutline],
@@ -79,21 +163,92 @@ const _hairlineWidth = 1.0;
 /// The outline's width in logical pixels, as `PaperHighlights` specifies.
 const _outlineWidth = 2.0;
 
+void _solid(Canvas canvas, Iterable<Rect> rects, Color color) =>
+    canvas.drawPath(_rects(rects), Paint()..color = color);
+
 /// The marks reach a little past the glyphs, so the fill frames the text
 /// rather than cutting through ascenders.
 const _bleed = 1.0;
 
 Path? _fill(Canvas canvas, Iterable<Rect> rects, Color color) {
   if (rects.isEmpty) return null;
-  final path = Path();
-  for (final rect in rects) {
-    path.addRect(rect.inflate(_bleed));
-  }
-  canvas.drawPath(
-    path,
-    Paint()
-      ..color = color
-      ..blendMode = BlendMode.multiply,
-  );
+  final path = _rects(rects.map((rect) => rect.inflate(_bleed)));
+  _multiply(canvas, path, color);
   return path;
 }
+
+/// [rects] as one path, a contour each.
+Path _rects(Iterable<Rect> rects) {
+  final path = Path();
+  for (final rect in rects) {
+    path.addRect(rect);
+  }
+  return path;
+}
+
+/// [rects], each reaching [_bleed] past its glyphs, as one path with
+/// overlapping rectangles merged, so an outline stroked on it runs round its
+/// edge only.
+Path _merged(List<Rect> rects) {
+  final joined = _joined(rects);
+  final path = _rects(joined);
+  return joined.length == 1
+      ? path
+      : Path.combine(PathOperation.union, path, Path());
+}
+
+/// [rects], each reaching [_bleed] past its glyphs, with each run of
+/// neighbours that overlap on exactly the same rows joined into their
+/// bounds, which is their union. pdfrx gives a match a rectangle per word
+/// and per space, so a match on one line usually joins into one rectangle,
+/// and a match of one rectangle needs no path operation.
+List<Rect> _joined(List<Rect> rects) {
+  final joined = <Rect>[];
+  for (final rect in rects.map((rect) => rect.inflate(_bleed))) {
+    final last = joined.isEmpty ? null : joined.last;
+    if (last != null &&
+        last.top == rect.top &&
+        last.bottom == rect.bottom &&
+        last.overlaps(rect)) {
+      joined.last = last.expandToInclude(rect);
+    } else {
+      joined.add(rect);
+    }
+  }
+  return joined;
+}
+
+/// Multiplies [color] over [shape], each rectangle reaching [_bleed] past
+/// its glyphs, less [_merged] of [hole].
+void _multiplyWithout(
+  Canvas canvas,
+  Iterable<Rect> shape,
+  Iterable<Rect> hole,
+  Color color,
+) {
+  final path = _rects(shape.map((rect) => rect.inflate(_bleed)));
+  if (hole.isEmpty) {
+    _multiply(canvas, path, color);
+    return;
+  }
+  canvas
+    ..save()
+    ..clipPath(_outside(path.getBounds(), _merged([...hole])));
+  _multiply(canvas, path, color);
+  canvas.restore();
+}
+
+/// [bounds] with [merged], a shape whose contours do not overlap, cut out
+/// by even-odd filling. Any part of [merged] past [bounds] is filled, where
+/// nothing is drawn.
+Path _outside(Rect bounds, Path merged) => Path()
+  ..fillType = PathFillType.evenOdd
+  ..addRect(bounds)
+  ..addPath(merged, Offset.zero);
+
+void _multiply(Canvas canvas, Path path, Color color) => canvas.drawPath(
+      path,
+      Paint()
+        ..color = color
+        ..blendMode = BlendMode.multiply,
+    );
