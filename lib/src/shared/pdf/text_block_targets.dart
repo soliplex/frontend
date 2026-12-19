@@ -54,8 +54,8 @@ class TextBlockTargets extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             PdfOverlayInteractionRegion(
-              // A miss returns false, so the tap goes on to links, then to
-              // the selection.
+              // Links are tried first. A miss returns false, so the viewer
+              // handles the tap as usual.
               onTap: (details) {
                 final i = textBlockAt(targets, details.localPosition);
                 if (i == null) return false;
@@ -68,8 +68,8 @@ class TextBlockTargets extends StatelessWidget {
             // fixed cursor on each target follows the target as the page
             // moves under a still pointer. The region puts its child behind
             // an IgnorePointer, where no hover reaches, so these sit beside
-            // it. Translucent and not opaque, so pans, selection and the
-            // text cursor still reach the page.
+            // it. Translucent and not opaque, so pans, selection and hover
+            // still reach the page.
             for (final target in targets)
               Positioned.fromRect(
                 rect: target,
