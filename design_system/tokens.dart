@@ -226,7 +226,8 @@ const soliplexRadii = SoliplexRadii(sm: 6, md: 12, lg: 16, xl: 24);
 
 // ---------- Paper highlights ----------
 //
-// Marks drawn on a document page (selection, search match, cited passage).
+// Marks drawn on a document page (selection, search match, cited passage,
+// block of indexed text).
 // Fixed across themes: a page is white paper in light and dark mode alike.
 // Each value assumes the blend mode noted; see README "Paper highlights".
 
@@ -258,11 +259,10 @@ class PaperHighlights {
   /// 2.4 px outline round the current search match, and its margin marker.
   static const searchCurrentMatchOutline = Color(0xFF3B0764);
 
-  /// Multiply. The chosen block of indexed text.
-  static const context = Color(0xFFFEF3C7);
-
-  /// Frame round each block of indexed text, normal blending.
-  static const activeMatchOutline = Color(0xFFB45309);
+  /// 2 px bracket right of each block of indexed text, 4 px beside the
+  /// chosen block, normal blending. Also the indexed badge's text and
+  /// border.
+  static const textBlockBracket = Color(0xFF92400E);
 }
 
 // ---------- Breakpoints ----------

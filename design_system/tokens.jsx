@@ -38,15 +38,15 @@ const SP_DARK = {
 
 // Paper highlights: marks on a document page, fixed across themes.
 // selection blends normally outside a citation, and selectionInCitation with
-// difference inside one. citationContext, citationAnchor, searchCurrentMatch
-// and context multiply. Bars and outlines blend normally.
+// difference inside one. citationContext, citationAnchor and
+// searchCurrentMatch multiply. Bars, outlines and brackets blend normally.
 const SP_PAPER = {
   selection:'rgba(9,71,171,0.30)', selectionInCitation:'#FFFFFF',
   citationContext:'#F0F9F1', citationAnchor:'#C6DAFB',
   citationBar:'#15803D', citationAnchorBar:'#1A4E9C',
   searchMatchOutline:'#6B21A8',
   searchCurrentMatch:'#F6C453', searchCurrentMatchOutline:'#3B0764',
-  context:'#FEF3C7', activeMatchOutline:'#B45309',
+  textBlockBracket:'#92400E',
 };
 
 const SP_FONT = 'system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';

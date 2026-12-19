@@ -154,7 +154,7 @@ Future<List<PdfTextBlock>> _indexedText(
     database: database,
   );
   return [
-    // A block with no text would get a frame and a tap target that opens
+    // A block with no text would get a bracket and a tap target that opens
     // an empty sheet.
     for (final block in text.blocks)
       if (block.text.trim().isNotEmpty)
