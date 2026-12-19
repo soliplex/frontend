@@ -8,97 +8,489 @@ import 'package:soliplex_frontend/src/shared/pdf/paper_highlight_painter.dart';
 class _RecordingCanvas extends Fake implements Canvas {
   final draws = <(Path, Paint)>[];
 
+  /// The clips in force at each of [draws], at the same index.
+  final _clipsAt = <List<Path>>[];
+  final _clips = <List<Path>>[[]];
+
   @override
-  void drawPath(Path path, Paint paint) => draws.add((path, paint));
+  void save() => _clips.add([..._clips.last]);
+
+  @override
+  void restore() => _clips.removeLast();
+
+  @override
+  void clipPath(Path path, {bool doAntiAlias = true}) => _clips.last.add(path);
+
+  @override
+  void drawPath(Path path, Paint paint) {
+    draws.add((path, paint));
+    _clipsAt.add(_clips.last);
+  }
+
+  Iterable<(Path, Paint)> withColor(Color color) =>
+      draws.where((d) => d.$2.color.toARGB32() == color.toARGB32());
+
+  /// Whether a draw in [color] covers [point], inside its clips.
+  bool paints(Color color, Offset point) => [
+        for (final (i, (path, paint)) in draws.indexed)
+          if (paint.color.toARGB32() == color.toARGB32() &&
+              path.contains(point) &&
+              _clipsAt[i].every((clip) => clip.contains(point)))
+            i,
+      ].isNotEmpty;
 }
 
+int _contours(Path path) => path.computeMetrics().toList().length;
+
+/// The bounds of each of [path]'s contours, left to right.
+List<Rect> _contourBounds(Path path) => [
+      for (final metric in path.computeMetrics())
+        metric.extractPath(0, metric.length).getBounds(),
+    ]..sort((a, b) => a.left.compareTo(b.left));
+
+/// Each box's line of text, where every box starts its own line.
+Rect _ownLine(Rect box) => box;
+
 void main() {
-  const a = Rect.fromLTWH(10, 10, 40, 8);
-  const b = Rect.fromLTWH(10, 30, 40, 8);
-
-  test('draws nothing without matches', () {
-    final canvas = _RecordingCanvas();
-    paintPaperMatches(canvas, others: const [], active: const []);
-    expect(canvas.draws, isEmpty);
-  });
-
-  test('fills the other matches once, multiplied, in the match colour', () {
-    final canvas = _RecordingCanvas();
-    paintPaperMatches(canvas, others: const [a, b], active: const []);
-
-    final (path, paint) = canvas.draws.single;
-    expect(paint.color.toARGB32(), PaperHighlights.match.toARGB32());
-    expect(paint.blendMode, BlendMode.multiply);
-    expect(paint.style, PaintingStyle.fill);
-    expect(path.contains(a.center), isTrue);
-    expect(path.contains(b.center), isTrue);
-  });
-
-  test('fills the current match, then outlines it', () {
-    final canvas = _RecordingCanvas();
-    paintPaperMatches(canvas, others: const [b], active: const [a]);
-
-    expect(canvas.draws, hasLength(3));
-    final (_, others) = canvas.draws[0];
-    final (activePath, fill) = canvas.draws[1];
-    final (outlinePath, outline) = canvas.draws[2];
-    expect(others.color.toARGB32(), PaperHighlights.match.toARGB32());
-    expect(fill.color.toARGB32(), PaperHighlights.activeMatch.toARGB32());
-    expect(fill.blendMode, BlendMode.multiply);
-    expect(activePath.contains(a.center), isTrue);
-    expect(activePath.contains(b.center), isFalse);
-    expect(outline.style, PaintingStyle.stroke);
-    expect(outline.strokeWidth, 2);
-    expect(outline.color.toARGB32(),
-        PaperHighlights.activeMatchOutline.toARGB32());
-    expect(outline.blendMode, BlendMode.srcOver);
-    expect(identical(outlinePath, activePath), isTrue);
-  });
-
-  test('reaches a little past the glyphs', () {
-    final canvas = _RecordingCanvas();
-    paintPaperMatches(canvas, others: const [a], active: const []);
-
-    final (path, _) = canvas.draws.single;
-    expect(path.getBounds(), a.inflate(1));
-  });
+  const a = Rect.fromLTWH(60, 10, 40, 8);
+  const b = Rect.fromLTWH(60, 30, 40, 8);
+  const page = Rect.fromLTWH(0, 0, 200, 300);
 
   group('paintPaperPassage', () {
     test('draws nothing without boxes', () {
       final canvas = _RecordingCanvas();
-      paintPaperPassage(canvas, context: const [], anchor: const []);
+      paintPaperPassage(
+        canvas,
+        zoom: 1,
+        context: const [],
+        anchor: const [],
+        untinted: const [],
+        lineOf: _ownLine,
+      );
       expect(canvas.draws, isEmpty);
     });
 
-    test('washes the context, then fills and outlines the anchor', () {
+    test('tints context and anchor, multiplied', () {
       final canvas = _RecordingCanvas();
-      paintPaperPassage(canvas, context: const [b], anchor: const [a]);
-
-      expect(canvas.draws, hasLength(3));
-      final (contextPath, wash) = canvas.draws[0];
-      final (anchorPath, fill) = canvas.draws[1];
-      final (outlinePath, outline) = canvas.draws[2];
-      expect(wash.color.toARGB32(), PaperHighlights.context.toARGB32());
-      expect(wash.blendMode, BlendMode.multiply);
-      expect(contextPath.contains(b.center), isTrue);
-      expect(fill.color.toARGB32(), PaperHighlights.activeMatch.toARGB32());
-      expect(fill.blendMode, BlendMode.multiply);
-      expect(anchorPath.contains(a.center), isTrue);
-      expect(anchorPath.contains(b.center), isFalse);
-      expect(outline.style, PaintingStyle.stroke);
-      expect(
-        outline.color.toARGB32(),
-        PaperHighlights.activeMatchOutline.toARGB32(),
+      paintPaperPassage(
+        canvas,
+        zoom: 1,
+        context: const [b],
+        anchor: const [a],
+        untinted: const [],
+        lineOf: _ownLine,
       );
-      expect(identical(outlinePath, anchorPath), isTrue);
+
+      final (contextPath, contextTint) =
+          canvas.withColor(PaperHighlights.citationContext).single;
+      final (anchorPath, anchorTint) =
+          canvas.withColor(PaperHighlights.citationAnchor).single;
+      for (final tint in [contextTint, anchorTint]) {
+        expect(tint.blendMode, BlendMode.multiply);
+        expect(tint.style, PaintingStyle.fill);
+      }
+      expect(contextPath.getBounds(), b.inflate(1));
+      expect(anchorPath.getBounds(), a.inflate(1));
     });
 
-    test('a passage with only context has no outline', () {
+    test('bars an anchor beside its text and the passage one lane further out',
+        () {
       final canvas = _RecordingCanvas();
-      paintPaperPassage(canvas, context: const [b], anchor: const []);
+      paintPaperPassage(
+        canvas,
+        zoom: 1,
+        context: const [],
+        anchor: const [a],
+        untinted: const [],
+        lineOf: _ownLine,
+      );
 
-      final (_, wash) = canvas.draws.single;
-      expect(wash.color.toARGB32(), PaperHighlights.context.toARGB32());
+      // The anchor's bar ends the bleed and a 4 px gap left of the text; the
+      // passage's ends a 2 px lane gap left of that. Each is 4 px wide.
+      final (anchorBar, anchorPaint) =
+          canvas.withColor(PaperHighlights.citationAnchorBar).single;
+      final (bar, paint) = canvas.withColor(PaperHighlights.citationBar).single;
+      expect(anchorBar.getBounds(), const Rect.fromLTRB(51, 9, 55, 19));
+      expect(bar.getBounds(), const Rect.fromLTRB(45, 9, 49, 19));
+      for (final paint in [anchorPaint, paint]) {
+        expect(paint.blendMode, BlendMode.srcOver);
+        expect(paint.style, PaintingStyle.fill);
+      }
+    });
+
+    test('runs the passage bar beside every box, the anchor bar beside its own',
+        () {
+      final canvas = _RecordingCanvas();
+      paintPaperPassage(
+        canvas,
+        zoom: 1,
+        context: const [b],
+        anchor: const [a],
+        untinted: const [],
+        lineOf: _ownLine,
+      );
+
+      const passageLane = 47.0;
+      const anchorLane = 53.0;
+      expect(
+          canvas.paints(
+              PaperHighlights.citationBar, Offset(passageLane, a.center.dy)),
+          isTrue);
+      expect(
+          canvas.paints(
+              PaperHighlights.citationBar, Offset(passageLane, b.center.dy)),
+          isTrue);
+      expect(
+          canvas.paints(PaperHighlights.citationAnchorBar,
+              Offset(anchorLane, a.center.dy)),
+          isTrue);
+      expect(
+          canvas.paints(PaperHighlights.citationAnchorBar,
+              Offset(anchorLane, b.center.dy)),
+          isFalse);
+    });
+
+    test('bars boxes whose lines overlap across the page as one column', () {
+      // Its line spans 80 to 100, inside a's 60 to 100.
+      const indented = Rect.fromLTWH(80, 50, 20, 8);
+      final canvas = _RecordingCanvas();
+      paintPaperPassage(
+        canvas,
+        zoom: 1,
+        context: const [indented],
+        anchor: const [a],
+        untinted: const [],
+        lineOf: _ownLine,
+      );
+
+      final (bar, _) = canvas.withColor(PaperHighlights.citationBar).single;
+      expect(
+        _contourBounds(bar).map((bar) => bar.right),
+        everyElement(closeTo(49, 1e-4)),
+      );
+    });
+
+    test('joins boxes into one column through a box that overlaps both', () {
+      const left = Rect.fromLTWH(20, 10, 40, 8);
+      const middle = Rect.fromLTWH(50, 30, 40, 8);
+      const right = Rect.fromLTWH(80, 50, 40, 8);
+      final canvas = _RecordingCanvas();
+      paintPaperPassage(
+        canvas,
+        zoom: 1,
+        context: const [left, middle, right],
+        anchor: const [],
+        untinted: const [],
+        lineOf: _ownLine,
+      );
+
+      final (bar, _) = canvas.withColor(PaperHighlights.citationBar).single;
+      expect(
+        _contourBounds(bar).map((bar) => bar.right),
+        everyElement(closeTo(left.left - 11, 1e-4)),
+      );
+    });
+
+    test("bars each column beside that column's leftmost line", () {
+      const leftColumn = Rect.fromLTWH(10, 200, 80, 8);
+      const rightColumn = Rect.fromLTWH(110, 20, 80, 8);
+      final canvas = _RecordingCanvas();
+      paintPaperPassage(
+        canvas,
+        zoom: 1,
+        context: const [leftColumn],
+        anchor: const [rightColumn],
+        untinted: const [],
+        lineOf: _ownLine,
+      );
+
+      final (bar, _) = canvas.withColor(PaperHighlights.citationBar).single;
+      expect(_contourBounds(bar), [
+        const Rect.fromLTRB(-5, 199, -1, 209),
+        const Rect.fromLTRB(95, 19, 99, 29),
+      ]);
+      final (anchorBar, _) =
+          canvas.withColor(PaperHighlights.citationAnchorBar).single;
+      expect(anchorBar.getBounds(), const Rect.fromLTRB(101, 19, 105, 29));
+    });
+
+    test("bars a box that starts mid-line beside its line's left edge", () {
+      // a's line starts 40 left of it.
+      Rect lineOf(Rect box) =>
+          Rect.fromLTRB(20, box.top, box.right, box.bottom);
+      final canvas = _RecordingCanvas();
+      paintPaperPassage(
+        canvas,
+        zoom: 1,
+        context: const [],
+        anchor: const [a],
+        untinted: const [],
+        lineOf: lineOf,
+      );
+
+      final (anchorBar, _) =
+          canvas.withColor(PaperHighlights.citationAnchorBar).single;
+      final (bar, _) = canvas.withColor(PaperHighlights.citationBar).single;
+      expect(anchorBar.getBounds(), const Rect.fromLTRB(11, 9, 15, 19));
+      expect(bar.getBounds(), const Rect.fromLTRB(5, 9, 9, 19));
+    });
+
+    test('leaves the anchor out of the context tint, so tints never stack', () {
+      const passage = Rect.fromLTWH(60, 10, 40, 30);
+      final canvas = _RecordingCanvas();
+      paintPaperPassage(
+        canvas,
+        zoom: 1,
+        context: const [passage],
+        anchor: const [b],
+        untinted: const [],
+        lineOf: _ownLine,
+      );
+
+      const tint = PaperHighlights.citationContext;
+      expect(canvas.paints(tint, b.center), isFalse);
+      expect(canvas.paints(tint, const Offset(80, 15)), isTrue);
+    });
+
+    test('leaves the current match out of both tints, bars untouched', () {
+      const passage = Rect.fromLTWH(60, 10, 40, 30);
+      const onContext = Rect.fromLTWH(62, 12, 10, 4);
+      const onAnchor = Rect.fromLTWH(62, 32, 10, 4);
+      final canvas = _RecordingCanvas();
+      paintPaperPassage(
+        canvas,
+        zoom: 1,
+        context: const [passage],
+        anchor: const [b],
+        untinted: const [onContext, onAnchor],
+        lineOf: _ownLine,
+      );
+
+      const context = PaperHighlights.citationContext;
+      const anchor = PaperHighlights.citationAnchor;
+      expect(canvas.paints(context, onContext.center), isFalse);
+      expect(canvas.paints(context, const Offset(90, 15)), isTrue);
+      expect(canvas.paints(anchor, onAnchor.center), isFalse);
+      expect(canvas.paints(anchor, const Offset(90, 34)), isTrue);
+      final (bar, _) = canvas.withColor(PaperHighlights.citationBar).single;
+      expect(bar.getBounds().top, passage.top - 1);
+      expect(bar.getBounds().bottom, passage.bottom + 1);
+    });
+
+    test('keeps the bars and their gaps their size on screen at any zoom', () {
+      final canvas = _RecordingCanvas();
+      paintPaperPassage(
+        canvas,
+        zoom: 2,
+        context: const [],
+        anchor: const [a],
+        untinted: const [],
+        lineOf: _ownLine,
+      );
+
+      // Widths and gaps halve. The bleed frames the glyphs, so it does not.
+      final (anchorBar, _) =
+          canvas.withColor(PaperHighlights.citationAnchorBar).single;
+      final (bar, _) = canvas.withColor(PaperHighlights.citationBar).single;
+      expect(anchorBar.getBounds(), const Rect.fromLTRB(55, 9, 57, 19));
+      expect(bar.getBounds(), const Rect.fromLTRB(52, 9, 54, 19));
+    });
+  });
+
+  group('paintPaperSelection', () {
+    // A line selected across the page, through a.
+    const line = Rect.fromLTWH(20, 10, 160, 8);
+    const selection = PaperHighlights.selection;
+    const inCitation = PaperHighlights.selectionInCitation;
+
+    test('draws nothing without a selection', () {
+      final canvas = _RecordingCanvas();
+      paintPaperSelection(canvas, selected: const [], cited: const [a]);
+      expect(canvas.draws, isEmpty);
+    });
+
+    test('fills the selection plainly, unclipped, with no citation near', () {
+      const far = Rect.fromLTWH(60, 200, 40, 8);
+      final canvas = _RecordingCanvas();
+      paintPaperSelection(canvas, selected: const [line], cited: const [far]);
+
+      final (path, paint) = canvas.draws.single;
+      expect(paint.color.toARGB32(), selection.toARGB32());
+      expect(paint.blendMode, BlendMode.srcOver);
+      expect(path.getBounds(), line);
+      expect(canvas._clipsAt.single, isEmpty);
+    });
+
+    test('inverts the selection inside a citation and fills it plainly outside',
+        () {
+      final canvas = _RecordingCanvas();
+      paintPaperSelection(canvas, selected: const [line], cited: const [a]);
+
+      final (_, inverted) = canvas.withColor(inCitation).single;
+      expect(inverted.blendMode, BlendMode.difference);
+      expect(canvas.paints(inCitation, a.center), isTrue);
+      expect(canvas.paints(selection, a.center), isFalse);
+      const outside = Offset(30, 14);
+      expect(canvas.paints(selection, outside), isTrue);
+      expect(canvas.paints(inCitation, outside), isFalse);
+    });
+
+    test('inverts only the selected part of a citation', () {
+      // A citation over three lines, the middle one of them selected.
+      const citation = Rect.fromLTWH(60, 0, 40, 30);
+      final canvas = _RecordingCanvas();
+      paintPaperSelection(canvas, selected: const [a], cited: const [citation]);
+
+      expect(canvas.paints(inCitation, a.center), isTrue);
+      const unselected = Offset(80, 25);
+      expect(canvas.paints(inCitation, unselected), isFalse);
+      expect(canvas.paints(selection, unselected), isFalse);
+    });
+  });
+
+  group('paintPaperMatches', () {
+    (Path, Paint) currentRing(_RecordingCanvas canvas) => canvas
+        .withColor(PaperHighlights.searchCurrentMatchOutline)
+        .firstWhere((d) => d.$2.style == PaintingStyle.stroke);
+    (Path, Paint) currentMarker(_RecordingCanvas canvas) => canvas
+        .withColor(PaperHighlights.searchCurrentMatchOutline)
+        .firstWhere((d) => d.$2.style == PaintingStyle.fill);
+
+    test('draws nothing without matches', () {
+      final canvas = _RecordingCanvas();
+      paintPaperMatches(
+        canvas,
+        zoom: 1,
+        page: page,
+        others: const [],
+        current: const [],
+      );
+      expect(canvas.draws, isEmpty);
+    });
+
+    test('outlines the other matches without a fill', () {
+      final canvas = _RecordingCanvas();
+      paintPaperMatches(
+        canvas,
+        zoom: 1,
+        page: page,
+        others: const [
+          [a],
+          [b]
+        ],
+        current: const [],
+      );
+
+      final (path, outline) = canvas.draws.single;
+      expect(outline.style, PaintingStyle.stroke);
+      expect(outline.strokeWidth, closeTo(1.1, 1e-4));
+      expect(
+        outline.color.toARGB32(),
+        PaperHighlights.searchMatchOutline.toARGB32(),
+      );
+      expect(outline.blendMode, BlendMode.srcOver);
+      expect(path.getBounds(), a.expandToInclude(b).inflate(1));
+    });
+
+    test('outlines a match split into fragments as one shape', () {
+      const left = Rect.fromLTWH(60, 10, 20, 8);
+      const right = Rect.fromLTWH(80, 10, 20, 8);
+      final canvas = _RecordingCanvas();
+      paintPaperMatches(
+        canvas,
+        zoom: 1,
+        page: page,
+        others: const [
+          [left, right]
+        ],
+        current: const [left, right],
+      );
+
+      final (others, _) =
+          canvas.withColor(PaperHighlights.searchMatchOutline).single;
+      expect(_contours(others), 1);
+      expect(_contours(currentRing(canvas).$1), 1);
+    });
+
+    test('outlines fragments that overlap on different rows as one shape', () {
+      const word = Rect.fromLTWH(60, 10, 20, 8);
+      // A superscript, raised and overlapping the word's end.
+      const raised = Rect.fromLTWH(75, 6, 10, 6);
+      final canvas = _RecordingCanvas();
+      paintPaperMatches(
+        canvas,
+        zoom: 1,
+        page: page,
+        others: const [
+          [word, raised]
+        ],
+        current: const [],
+      );
+
+      final (outline, _) =
+          canvas.withColor(PaperHighlights.searchMatchOutline).single;
+      expect(_contours(outline), 1);
+    });
+
+    test('fills the current match amber, multiplied, with a thick outline', () {
+      final canvas = _RecordingCanvas();
+      paintPaperMatches(
+        canvas,
+        zoom: 1,
+        page: page,
+        others: const [
+          [b]
+        ],
+        current: const [a],
+      );
+
+      final (fillPath, fill) =
+          canvas.withColor(PaperHighlights.searchCurrentMatch).single;
+      expect(fill.blendMode, BlendMode.multiply);
+      expect(fillPath.getBounds(), a.inflate(1));
+      final (ringPath, ring) = currentRing(canvas);
+      expect(ring.strokeWidth, closeTo(2.4, 1e-4));
+      expect(ringPath.getBounds(), a.inflate(1));
+    });
+
+    test('marks the current match in the left margin, level with it', () {
+      final canvas = _RecordingCanvas();
+      paintPaperMatches(
+        canvas,
+        zoom: 1,
+        page: page,
+        others: const [],
+        current: const [b, a],
+      );
+
+      final (marker, paint) = currentMarker(canvas);
+      final bounds = marker.getBounds();
+      // 4 px in from the page's left edge.
+      expect(bounds.left, closeTo(page.left + 4, 1e-4));
+      expect(bounds.right, lessThan(a.left));
+      expect(bounds.center.dy, closeTo(a.center.dy, 1e-4));
+      expect(paint.blendMode, BlendMode.srcOver);
+    });
+
+    test('keeps strokes and the marker their size on screen at any zoom', () {
+      final canvas = _RecordingCanvas();
+      paintPaperMatches(
+        canvas,
+        zoom: 2,
+        page: page,
+        others: const [
+          [b]
+        ],
+        current: const [a],
+      );
+
+      final (_, others) =
+          canvas.withColor(PaperHighlights.searchMatchOutline).single;
+      expect(others.strokeWidth, closeTo(0.55, 1e-4));
+      expect(currentRing(canvas).$2.strokeWidth, closeTo(1.2, 1e-4));
+      final marker = currentMarker(canvas).$1.getBounds();
+      expect(marker.width, closeTo(4, 1e-4));
+      expect(marker.left, closeTo(page.left + 2, 1e-4));
     });
   });
 
@@ -136,6 +528,12 @@ void main() {
       expect(fillPath.getBounds(), b.inflate(1));
       expect(outline.strokeWidth, 2);
       expect(frame.strokeWidth, 1);
+      for (final paint in [outline, frame]) {
+        expect(
+          paint.color.toARGB32(),
+          PaperHighlights.activeMatchOutline.toARGB32(),
+        );
+      }
       expect(framePath.getBounds(), a.inflate(1));
     });
   });

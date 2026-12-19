@@ -162,24 +162,43 @@ Conventions:
 
 ### Paper highlights
 
-Marks drawn on a document page — a PDF's text selection, search matches, and
-cited passages. A page is white paper with dark ink in both themes, so these
-are fixed values (`PaperHighlights` in Flutter, `--sp-paper-*` in CSS), not
-theme tokens. Each holds its contrast only when painted with the blend mode
-listed.
+Marks drawn on a document page: a PDF's text selection, cited passages, search
+matches and blocks of indexed text. A page is white paper with dark ink in both
+themes, so these are fixed values (`PaperHighlights` in Flutter, `--sp-paper-*`
+in CSS), not theme tokens. Each holds its contrast only when painted with the
+blend mode listed. Ink is checked in black and in `#333333`.
 
-| Token                | Value              | Painted with                | Contrast held                                      |
-|----------------------|--------------------|-----------------------------|----------------------------------------------------|
-| `selection`          | `#0B57D0` at 30 %  | normal blend, over ink      | ink ≥ 4.5:1; handles (70 % and opaque) ≥ 3:1       |
-| `match`              | `#FDE68A`          | multiply                    | ink ≥ 4.5:1                                        |
-| `activeMatch`        | `#FCD34D`          | multiply, plus the outline  | ink ≥ 4.5:1                                        |
-| `activeMatchOutline` | `#B45309`          | 2 px stroke, normal blend   | ≥ 3:1 against paper, `match` and `context`         |
-| `context`            | `#FEF3C7`          | multiply                    | ink ≥ 4.5:1; paler than `match`                    |
+| Token                       | Value             | Painted with                                         | Contrast held                                                                             |
+|-----------------------------|-------------------|------------------------------------------------------|-------------------------------------------------------------------------------------------|
+| `selection`                 | `#0947AB` at 30 % | normal blend, outside a citation                     | ink ≥ 4.5:1, also over `searchCurrentMatch`                                               |
+| `selectionInCitation`       | `#FFFFFF`         | difference blend, inside a citation                  | inverted ink ≥ 4.5:1 on every fill, ΔE ≥ 15 from both citation tints                      |
+| `citationContext`           | `#F0F9F1`         | multiply                                             | ink ≥ 4.5:1, paler than `citationAnchor`                                                  |
+| `citationAnchor`            | `#C6DAFB`         | multiply                                             | ink ≥ 4.5:1                                                                               |
+| `citationBar`               | `#15803D`         | 4 px bar, outer lane                                 | ≥ 3:1 against paper and both citation tints                                               |
+| `citationAnchorBar`         | `#1A4E9C`         | 4 px bar, inner lane, by the anchor's boxes          | ≥ 3:1 against paper and both citation tints                                               |
+| `searchMatchOutline`        | `#6B21A8`         | 1.1 px outline round each other match, no fill       | ≥ 3:1 against paper and both citation tints, also under a selection                       |
+| `searchCurrentMatch`        | `#F6C453`         | multiply, over paper, left out of the citation tints | ink ≥ 4.5:1, ΔE ≥ 50 from paper and both citation tints                                   |
+| `searchCurrentMatchOutline` | `#3B0764`         | 2.4 px outline, 8 × 10 px marker in the margin       | ≥ 3:1 against paper, both citation tints and `searchCurrentMatch`, also under a selection |
+| `context`                   | `#FEF3C7`         | multiply, on the chosen block of indexed text        | ink ≥ 4.5:1                                                                               |
+| `activeMatchOutline`        | `#B45309`         | frame round each block of indexed text               | ≥ 3:1 against paper and `context`                                                         |
 
-The fills are deliberately pale: under multiply the ink stays dark. That also
-means they are too faint to find by shape alone, which is what the active
-match's outline is for. A cited passage is drawn as the active match, over a
-`context` wash marking the rest of what the model read.
+Tints multiply, so ink stays dark and paper takes the tint. Bars, search
+outlines and the current match's marker blend normally over them, and keep
+their width on screen at any zoom. The frames round indexed text grow with the
+page. The context's tint leaves out the anchor, and both citation tints leave
+out the current search match.
+
+Both bars sit left of each column of a cited passage, level with each of its
+boxes. They line up with the start of the column's leftmost line of text, the
+anchor's bar next to the text and the passage's bar one lane further out. Until
+the page's text is loaded, they line up with the column's leftmost box. In a
+PDF that does not allow copying, a search is what loads the text.
+
+The selection is painted last. Outside a citation it comes close to
+`citationAnchor`, and the anchor's bars tell the two apart. Inside a citation
+it inverts the page. Selection handles are the selection blue, opaque, with a
+1.5 px white outline. The blue holds 3:1 against paper, a selection and every
+fill. The outline holds 3:1 against a selection inverted inside a citation.
 
 ### Breakpoints
 | Name    | Min width | Layout                                 |

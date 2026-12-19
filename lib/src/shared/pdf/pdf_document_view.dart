@@ -178,8 +178,8 @@ class PdfPassageBox {
   int get hashCode => Object.hash(page, left, top, right, bottom);
 }
 
-/// A passage to mark in the document: the [anchor] it is about, drawn as the
-/// current match is, over a fainter wash on its [context].
+/// A passage to mark in the document: the [anchor] it is about, and the
+/// [context] around it, drawn fainter.
 @immutable
 class PdfPassage {
   const PdfPassage({required this.anchor, this.context = const []});

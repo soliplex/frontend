@@ -51,6 +51,13 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
   /// Completes as the view goes, ending its walk of the document's tags.
   final _disposed = Completer<void>();
   PdfPassage? _passage;
+
+  /// The passage's lines on each page, from [lineAround], with the page text
+  /// they were read from. They are in the page's own coordinates, so zoom
+  /// and scroll leave them as they are.
+  final _passageLines =
+      <int, ({PdfPageText text, Map<PdfPassageBox, PdfRect> lines})>{};
+
   List<PdfTextBlock>? _textBlocks;
   PdfTextBlock? _selectedBlock;
   var _framed = false;
@@ -381,6 +388,7 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
   @override
   Future<void> showPassage(PdfPassage? passage, {bool reveal = true}) async {
     _passage = passage;
+    _passageLines.clear();
     _viewer.invalidate();
     if (!reveal) return;
     // Pages shown or hidden a moment ago are laid out in the coming frame,
@@ -431,18 +439,67 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     );
   }
 
-  void _paintPassage(Canvas canvas, Rect pageRect, PdfPage page) {
+  /// The passage's context and anchor boxes on [page]. Empty without one.
+  ({List<Rect> context, List<Rect> anchor}) _passageOn(
+    PdfPage page,
+    Rect pageRect,
+  ) {
     final passage = _passage;
-    if (passage == null) return;
-    Iterable<Rect> onPage(List<PdfPassageBox> boxes) =>
-        boxes.where((box) => box.page == page.pageNumber).map(
-              (box) => _pdfRect(box)
-                  .toRectInDocument(page: page, pageRect: pageRect),
-            );
+    List<Rect> onPage(List<PdfPassageBox>? boxes) => [
+          for (final box in boxes ?? const <PdfPassageBox>[])
+            if (box.page == page.pageNumber)
+              _pdfRect(box).toRectInDocument(page: page, pageRect: pageRect),
+        ];
+    return (
+      context: onPage(passage?.context),
+      anchor: onPage(passage?.anchor),
+    );
+  }
+
+  /// Each passage box on [page], placed by [pageRect], with its line of
+  /// text from [lineAround]: the box itself while the page's text is not
+  /// loaded. A page whose text is not loaded keeps its bars beside the
+  /// boxes.
+  Map<Rect, Rect> _passageLinesOn(PdfPage page, Rect pageRect) {
+    final passage = _passage;
+    if (passage == null) return const {};
+    // pdfrx loads the text of every page it paints while text can be
+    // selected, and repaints once a visible page's text arrives.
+    final text =
+        PdfPageTextCache.forDocument(page.document).get(page.pageNumber);
+    final boxes = [
+      for (final box in [...passage.context, ...passage.anchor])
+        if (box.page == page.pageNumber) box,
+    ];
+    var lines = const <PdfPassageBox, PdfRect>{};
+    if (text != null) {
+      final cached = _passageLines[page.pageNumber];
+      if (identical(cached?.text, text)) {
+        lines = cached!.lines;
+      } else {
+        lines = {for (final box in boxes) box: lineAround(_pdfRect(box), text)};
+        _passageLines[page.pageNumber] = (text: text, lines: lines);
+      }
+    }
+    Rect place(PdfRect rect) =>
+        rect.toRectInDocument(page: page, pageRect: pageRect);
+    return {
+      for (final box in boxes)
+        place(_pdfRect(box)): place(lines[box] ?? _pdfRect(box)),
+    };
+  }
+
+  void _paintPassage(Canvas canvas, Rect pageRect, PdfPage page) {
+    final (:context, :anchor) = _passageOn(page, pageRect);
+    if (context.isEmpty && anchor.isEmpty) return;
+    final lines = _passageLinesOn(page, pageRect);
     paintPaperPassage(
       canvas,
-      context: onPage(passage.context),
-      anchor: onPage(passage.anchor),
+      zoom: _viewer.currentZoom,
+      context: context,
+      anchor: anchor,
+      untinted: _currentMatchOn(page, pageRect),
+      lineOf: (box) => lines[box]!,
     );
   }
 
@@ -543,22 +600,66 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     ];
   }
 
+  /// The rectangles of the search match at [index], on [page], placed in
+  /// the document by [pageRect].
+  List<Rect> _matchRects(int index, PdfPage page, Rect pageRect) => [
+        for (final fragment
+            in _searcher.matches[index].enumerateFragmentBoundingRects())
+          fragment.bounds.toRectInDocument(page: page, pageRect: pageRect),
+      ];
+
+  /// The current search match's rectangles on [page]. Empty when it is on
+  /// another page or there is none.
+  List<Rect> _currentMatchOn(PdfPage page, Rect pageRect) {
+    final index = _searcher.currentIndex;
+    if (index == null ||
+        _searcher.matches[index].pageNumber != page.pageNumber) {
+      return const [];
+    }
+    return _matchRects(index, page, pageRect);
+  }
+
+  void _paintSelection(Canvas canvas, Rect pageRect, PdfPage page) {
+    final ends = _viewer.textSelectionDelegate.textSelectionPointRange;
+    if (ends == null) return;
+    final range = selectionOnPage(
+      ends,
+      page.pageNumber,
+      // pdfrx loads the text of every page it paints while text can be
+      // selected, and repaints once a visible page's text arrives.
+      wholePageText: () =>
+          PdfPageTextCache.forDocument(page.document).get(page.pageNumber),
+    );
+    if (range == null) return;
+    final (:context, :anchor) = _passageOn(page, pageRect);
+    paintPaperSelection(
+      canvas,
+      selected: [
+        for (final fragment in range.enumerateFragmentBoundingRects())
+          fragment.bounds.toRectInDocument(page: page, pageRect: pageRect),
+      ],
+      cited: [...context, ...anchor],
+    );
+  }
+
   void _paintMatches(Canvas canvas, Rect pageRect, PdfPage page) {
     final range = _searcher.getMatchesRangeForPage(page.pageNumber);
     if (range == null) return;
-    final others = <Rect>[];
-    final active = <Rect>[];
-    for (var i = range.start; i < range.end; i++) {
-      final rects = _searcher.matches[i].enumerateFragmentBoundingRects().map(
-            (fragment) => fragment.bounds
-                .toRectInDocument(page: page, pageRect: pageRect),
-          );
-      (i == _searcher.currentIndex ? active : others).addAll(rects);
-    }
-    paintPaperMatches(canvas, others: others, active: active);
+    paintPaperMatches(
+      canvas,
+      zoom: _viewer.currentZoom,
+      page: pageRect,
+      others: [
+        for (var i = range.start; i < range.end; i++)
+          if (i != _searcher.currentIndex) _matchRects(i, page, pageRect),
+      ],
+      current: _currentMatchOn(page, pageRect),
+    );
   }
 
   void _onViewerReady(PdfDocument document, PdfViewerController viewer) {
+    // The cached lines belong to the last document's text.
+    _passageLines.clear();
     final copyAllowed = document.permissions?.allowsCopying != false;
     if (copyAllowed != _copyAllowed) setState(() => _copyAllowed = copyAllowed);
     _update((s) => s.copyWith(pageCount: document.pages.length));
@@ -701,10 +802,18 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
       onKey: _onKey,
       onAnimationEnd: _onViewSettled,
       // The passage first, so a search match shows on top of it.
-      pagePaintCallbacks: [_paintPassage, _paintTextBlocks, _paintMatches],
+      // The selection last, so it covers the marks under it: it tints them,
+      // or inverts them inside a citation.
+      pagePaintCallbacks: [
+        _paintPassage,
+        _paintTextBlocks,
+        _paintMatches,
+        _paintSelection,
+      ],
       pageOverlaysBuilder: _textBlockTargets,
       textSelectionParams: PdfTextSelectionParams(
         enabled: _copyAllowed,
+        buildSelectionHandle: selectionHandle,
         onTextSelectionChange: (selection) => _update(
           (s) => s.copyWith(hasSelection: selection.hasSelectedText),
         ),
@@ -712,7 +821,12 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
       buildContextMenu: _buildTextMenu,
       errorBannerBuilder: (context, error, stackTrace, _) =>
           _onLoadError(error, stackTrace),
-      linkHandlerParams: PdfLinkHandlerParams(onLinkTap: _onLinkTap),
+      // Links stay unmarked: only citations, search matches, indexed text
+      // and a selection mark the page.
+      linkHandlerParams: PdfLinkHandlerParams(
+        onLinkTap: _onLinkTap,
+        linkColor: Colors.transparent,
+      ),
     );
 
     final bytes = request.bytes;
@@ -733,12 +847,11 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
             params: params,
           );
 
-    // Selection is painted on paper, not on the app's surfaces, so it takes
-    // the paper token rather than the theme's selection colour.
+    // pdfrx's own selection fill is clear, so only [_paintSelection] shows.
     return Theme(
       data: theme.copyWith(
         textSelectionTheme: theme.textSelectionTheme.copyWith(
-          selectionColor: PaperHighlights.selection,
+          selectionColor: Colors.transparent,
         ),
       ),
       // On the web the browser's own menu would open over the view's:
@@ -1256,3 +1369,171 @@ bool takesSelectAll(
   required bool copyAllowed,
 }) =>
     !copyAllowed && commandPressed && key == LogicalKeyboardKey.keyA;
+
+/// A selection handle's side, as pdfrx sizes it.
+const _handleSize = 30.0;
+
+/// Builds a selection handle for [anchor] in [state], as pdfrx's
+/// [PdfTextSelectionParams.buildSelectionHandle] asks: raised, with a
+/// shadow, except while dragged.
+@visibleForTesting
+Widget? selectionHandle(
+  BuildContext context,
+  PdfTextSelectionAnchor anchor,
+  PdfViewerTextSelectionAnchorHandleState state,
+) =>
+    CustomPaint(
+      size: const Size.square(_handleSize),
+      painter: _SelectionHandlePainter(
+        anchor.direction,
+        anchor.type,
+        raised: state != PdfViewerTextSelectionAnchorHandleState.dragging,
+      ),
+    );
+
+/// Paints a selection handle in pdfrx's shape for its text [direction] and
+/// end, opaque in [PaperHighlights.selection]'s blue with a white outline:
+/// the blue shows on paper and on every fill, the outline on a selection
+/// inverted inside a citation. A [raised] handle casts a shadow, as
+/// pdfrx's do until dragged.
+class _SelectionHandlePainter extends CustomPainter {
+  const _SelectionHandlePainter(
+    this.direction,
+    this.end, {
+    required this.raised,
+  });
+
+  final PdfTextDirection direction;
+  final PdfTextSelectionAnchorType end;
+  final bool raised;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const s = _handleSize;
+    final corners = switch ((direction, end)) {
+      (PdfTextDirection.ltr, PdfTextSelectionAnchorType.a) => const [
+          Offset(s, 0),
+          Offset(s, s),
+          Offset(0, s),
+        ],
+      (PdfTextDirection.ltr, PdfTextSelectionAnchorType.b) => const [
+          Offset.zero,
+          Offset(s, 0),
+          Offset(0, s),
+        ],
+      (
+        PdfTextDirection.rtl || PdfTextDirection.vrtl,
+        PdfTextSelectionAnchorType.a
+      ) =>
+        const [Offset(0, s), Offset(s, s), Offset.zero],
+      (
+        PdfTextDirection.rtl || PdfTextDirection.vrtl,
+        PdfTextSelectionAnchorType.b
+      ) =>
+        const [Offset.zero, Offset(s, 0), Offset(s, s)],
+      (PdfTextDirection.unknown, _) => const [
+          Offset.zero,
+          Offset(s, 0),
+          Offset(s, s),
+          Offset(0, s),
+        ],
+    };
+    final shape = Path()..addPolygon(corners, true);
+    if (raised) canvas.drawShadow(shape, Colors.black, 4, true);
+    canvas
+      ..drawPath(
+        shape,
+        Paint()..color = PaperHighlights.selection.withValues(alpha: 1),
+      )
+      ..drawPath(
+        shape,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = _handleOutlineWidth
+          ..color = Colors.white,
+      );
+  }
+
+  @override
+  bool shouldRepaint(_SelectionHandlePainter oldDelegate) =>
+      oldDelegate.direction != direction ||
+      oldDelegate.end != end ||
+      oldDelegate.raised != raised;
+}
+
+/// The white edge round a selection handle.
+const _handleOutlineWidth = 1.5;
+
+/// [box] reaching left to where its line of text starts in [text]: back
+/// from its leftmost character through the words before it, up to a line
+/// break, a character on another row or to its right, or a gap between two
+/// characters wider than the later one is tall, such as a column's gutter.
+/// [box] itself when no character of [text] other than a space lies in it.
+@visibleForTesting
+PdfRect lineAround(PdfRect box, PdfPageText text) {
+  final rects = text.charRects;
+  bool isSpace(int i) => text.fullText[i] == ' ';
+  int? first;
+  for (var i = 0; i < rects.length; i++) {
+    if (isSpace(i)) continue;
+    final r = rects[i];
+    final x = (r.left + r.right) / 2;
+    final y = (r.top + r.bottom) / 2;
+    if (x < box.left || x > box.right || y < box.bottom || y > box.top) {
+      continue;
+    }
+    if (first == null || r.left < rects[first].left) first = i;
+  }
+  if (first == null) return box;
+  var start = rects[first];
+  for (var i = first - 1; i >= 0; i--) {
+    if (text.fullText[i] == '\n') break;
+    // pdfrx gives a run of spaces a box reaching into the gap after the
+    // character before it, so the gap is measured between characters.
+    if (isSpace(i)) continue;
+    final r = rects[i];
+    final sameRow = r.top > start.bottom && r.bottom < start.top;
+    if (!sameRow || r.left > start.left) break;
+    if (start.left - r.right > start.height) break;
+    start = r;
+  }
+  return PdfRect(min(start.left, box.left), box.top, box.right, box.bottom);
+}
+
+/// The part of the selection between [ends] that lies on [pageNumber]. Null
+/// on a page outside it.
+///
+/// A page between the two ends is selected whole, from [wholePageText],
+/// which is asked only for such a page. Null while that text is not loaded.
+@visibleForTesting
+PdfPageTextRange? selectionOnPage(
+  PdfTextSelectionRange ends,
+  int pageNumber, {
+  required PdfPageText? Function() wholePageText,
+}) {
+  final (first, last) = ends.start.text.pageNumber <= ends.end.text.pageNumber
+      ? (ends.start, ends.end)
+      : (ends.end, ends.start);
+  if (first.text.pageNumber == last.text.pageNumber) {
+    return first.text.pageNumber == pageNumber
+        ? first.text.getRangeFromAB(first.index, last.index)
+        : null;
+  }
+  if (first.text.pageNumber == pageNumber) {
+    return PdfPageTextRange(
+      pageText: first.text,
+      start: first.index,
+      end: first.text.charRects.length,
+    );
+  }
+  if (last.text.pageNumber == pageNumber) {
+    return PdfPageTextRange(pageText: last.text, start: 0, end: last.index + 1);
+  }
+  if (pageNumber < first.text.pageNumber || last.text.pageNumber < pageNumber) {
+    return null;
+  }
+  final text = wholePageText();
+  return text == null
+      ? null
+      : PdfPageTextRange(pageText: text, start: 0, end: text.fullText.length);
+}
