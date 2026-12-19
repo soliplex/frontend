@@ -334,6 +334,18 @@ void main() {
       expect(canvas.paints(selection, outside), isTrue);
       expect(canvas.paints(inCitation, outside), isFalse);
     });
+
+    test('inverts only the selected part of a citation', () {
+      // A citation over three lines, the middle one of them selected.
+      const citation = Rect.fromLTWH(60, 0, 40, 30);
+      final canvas = _RecordingCanvas();
+      paintPaperSelection(canvas, selected: const [a], cited: const [citation]);
+
+      expect(canvas.paints(inCitation, a.center), isTrue);
+      const unselected = Offset(80, 25);
+      expect(canvas.paints(inCitation, unselected), isFalse);
+      expect(canvas.paints(selection, unselected), isFalse);
+    });
   });
 
   group('paintPaperMatches', () {
@@ -400,6 +412,26 @@ void main() {
       expect(_contours(currentRing(canvas).$1), 1);
     });
 
+    test('outlines fragments that overlap on different rows as one shape', () {
+      const word = Rect.fromLTWH(60, 10, 20, 8);
+      // A superscript, raised and overlapping the word's end.
+      const raised = Rect.fromLTWH(75, 6, 10, 6);
+      final canvas = _RecordingCanvas();
+      paintPaperMatches(
+        canvas,
+        zoom: 1,
+        page: page,
+        others: const [
+          [word, raised]
+        ],
+        current: const [],
+      );
+
+      final (outline, _) =
+          canvas.withColor(PaperHighlights.searchMatchOutline).single;
+      expect(_contours(outline), 1);
+    });
+
     test('fills the current match amber, multiplied, with a thick outline', () {
       final canvas = _RecordingCanvas();
       paintPaperMatches(
@@ -433,7 +465,8 @@ void main() {
 
       final (marker, paint) = currentMarker(canvas);
       final bounds = marker.getBounds();
-      expect(bounds.left, greaterThanOrEqualTo(page.left));
+      // 4 px in from the page's left edge.
+      expect(bounds.left, closeTo(page.left + 4, 1e-4));
       expect(bounds.right, lessThan(a.left));
       expect(bounds.center.dy, closeTo(a.center.dy, 1e-4));
       expect(paint.blendMode, BlendMode.srcOver);
@@ -455,7 +488,9 @@ void main() {
           canvas.withColor(PaperHighlights.searchMatchOutline).single;
       expect(others.strokeWidth, closeTo(0.55, 1e-4));
       expect(currentRing(canvas).$2.strokeWidth, closeTo(1.2, 1e-4));
-      expect(currentMarker(canvas).$1.getBounds().width, closeTo(4, 1e-4));
+      final marker = currentMarker(canvas).$1.getBounds();
+      expect(marker.width, closeTo(4, 1e-4));
+      expect(marker.left, closeTo(page.left + 2, 1e-4));
     });
   });
 
@@ -493,6 +528,12 @@ void main() {
       expect(fillPath.getBounds(), b.inflate(1));
       expect(outline.strokeWidth, 2);
       expect(frame.strokeWidth, 1);
+      for (final paint in [outline, frame]) {
+        expect(
+          paint.color.toARGB32(),
+          PaperHighlights.activeMatchOutline.toARGB32(),
+        );
+      }
       expect(framePath.getBounds(), a.inflate(1));
     });
   });
