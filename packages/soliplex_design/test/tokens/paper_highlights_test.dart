@@ -320,6 +320,10 @@ void main() {
         }
       });
 
+      test('read as text on paper, as the indexed badge sets them', () {
+        expect(contrastRatio(bracket, _paper), greaterThanOrEqualTo(4.5));
+      });
+
       test('stay findable under the current match', () {
         expect(
           contrastRatio(_multiply(current, bracket), current),
