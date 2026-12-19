@@ -37,12 +37,20 @@ void main() {
 
   group('TextBlockTargets', () {
     final blocks = [_block('First block'), _block('Second block')];
+    const blockRects = [
+      Rect.fromLTRB(2, 10, 9, 50),
+      Rect.fromLTRB(60, 60, 99, 100),
+    ];
     const targets = [
-      Rect.fromLTWH(10, 10, 24, 40),
-      Rect.fromLTWH(100, 60, 24, 40),
+      Rect.fromLTRB(10, 10, 34, 50),
+      Rect.fromLTRB(100, 60, 124, 100),
     ];
 
-    Future<List<PdfTextBlock>> pumpTargets(WidgetTester tester) async {
+    Future<List<PdfTextBlock>> pumpTargets(
+      WidgetTester tester, {
+      List<Rect> blockRects = blockRects,
+      List<Rect> targets = targets,
+    }) async {
       final opened = <PdfTextBlock>[];
       await tester.pumpWidget(
         MaterialApp(
@@ -53,6 +61,7 @@ void main() {
               height: 200,
               child: TextBlockTargets(
                 blocks: blocks,
+                blockRects: blockRects,
                 targets: targets,
                 onTap: opened.add,
               ),
@@ -63,50 +72,68 @@ void main() {
       return opened;
     }
 
-    testWidgets('gives a screen reader a button at each target', (
+    Rect buttonRect(String label) =>
+        find.semantics.byLabel(label).evaluate().single.rect;
+
+    testWidgets('gives a screen reader a button over each block and target', (
       tester,
     ) async {
       final semantics = tester.ensureSemantics();
       try {
         await pumpTargets(tester);
 
-        for (final (i, block) in blocks.indexed) {
-          final node = find.semantics.byLabel(block.text).evaluate().single;
-          expect(node.rect, targets[i]);
-          expect(node.flagsCollection.isButton, isTrue);
-        }
+        expect(buttonRect('First block'), const Rect.fromLTRB(2, 10, 34, 50));
+        expect(
+          buttonRect('Second block'),
+          const Rect.fromLTRB(60, 60, 124, 100),
+        );
+        final node = find.semantics.byLabel('First block').evaluate().single;
+        expect(node.flagsCollection.isButton, isTrue);
       } finally {
         semantics.dispose();
       }
     });
 
-    testWidgets('moves each button with its target', (tester) async {
+    testWidgets('keeps a button over a block whose target is empty', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      try {
+        await pumpTargets(
+          tester,
+          blockRects: const [
+            Rect.fromLTRB(10, 100, 50, 120),
+            Rect.fromLTRB(60, 60, 99, 100),
+          ],
+          // Squeezed to nothing by a gutter narrower than two bleeds.
+          targets: const [
+            Rect.fromLTRB(51, 100, 51, 120),
+            Rect.fromLTRB(100, 60, 124, 100),
+          ],
+        );
+
+        expect(
+          buttonRect('First block'),
+          const Rect.fromLTRB(10, 100, 51, 120),
+        );
+      } finally {
+        semantics.dispose();
+      }
+    });
+
+    testWidgets('moves each button with its block and target', (
+      tester,
+    ) async {
       final semantics = tester.ensureSemantics();
       try {
         await pumpTargets(tester);
-        const moved = [
-          Rect.fromLTWH(40, 10, 24, 40),
-          Rect.fromLTWH(130, 60, 24, 40),
-        ];
-        await tester.pumpWidget(
-          MaterialApp(
-            home: Align(
-              alignment: Alignment.topLeft,
-              child: SizedBox(
-                width: 200,
-                height: 200,
-                child: TextBlockTargets(
-                  blocks: blocks,
-                  targets: moved,
-                  onTap: (_) {},
-                ),
-              ),
-            ),
-          ),
+        await pumpTargets(
+          tester,
+          blockRects: [for (final r in blockRects) r.translate(30, 0)],
+          targets: [for (final r in targets) r.translate(30, 0)],
         );
 
-        final node = find.semantics.byLabel('First block').evaluate().single;
-        expect(node.rect, moved.first);
+        expect(buttonRect('First block'), const Rect.fromLTRB(32, 10, 64, 50));
       } finally {
         semantics.dispose();
       }
@@ -132,6 +159,7 @@ void main() {
                 height: 200,
                 child: TextBlockTargets(
                   blocks: blocks,
+                  blockRects: blockRects,
                   targets: targets,
                   onTap: (_) {},
                 ),
