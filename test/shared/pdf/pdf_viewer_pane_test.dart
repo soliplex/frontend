@@ -1857,21 +1857,29 @@ void main() {
         );
       }
 
-      /// Presses F with [modifier] held. Returns whether the app handled
-      /// the F, which keeps it from the browser on the web.
-      Future<bool> pressF(
+      /// Presses [key] with [held] down. Returns whether the app handled
+      /// [key], which keeps it from the browser on the web.
+      Future<bool> press(
         WidgetTester tester,
-        LogicalKeyboardKey modifier,
-      ) async {
-        await tester.sendKeyDownEvent(modifier);
-        final handled = await tester.sendKeyDownEvent(LogicalKeyboardKey.keyF);
-        await tester.sendKeyUpEvent(LogicalKeyboardKey.keyF);
-        await tester.sendKeyUpEvent(modifier);
-        // The field asks for focus after the frame that builds it.
+        LogicalKeyboardKey key, {
+        required List<LogicalKeyboardKey> held,
+      }) async {
+        for (final modifier in held) {
+          await tester.sendKeyDownEvent(modifier);
+        }
+        final handled = await tester.sendKeyDownEvent(key);
+        await tester.sendKeyUpEvent(key);
+        for (final modifier in held.reversed) {
+          await tester.sendKeyUpEvent(modifier);
+        }
+        // Cmd+F's field asks for focus after the frame that builds it.
         await tester.pump();
         await tester.pump();
         return handled;
       }
+
+      Future<bool> pressF(WidgetTester tester, LogicalKeyboardKey modifier) =>
+          press(tester, LogicalKeyboardKey.keyF, held: [modifier]);
 
       EditableText field(WidgetTester tester) =>
           tester.widget<EditableText>(find.byType(EditableText));
@@ -1989,6 +1997,73 @@ void main() {
           await tester.pump();
 
           expect(find.byType(TextField), findsNothing);
+        },
+        variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+      );
+
+      for (final (name, modifier, platforms) in [
+        (
+          'Cmd',
+          LogicalKeyboardKey.metaLeft,
+          {TargetPlatform.macOS, TargetPlatform.iOS},
+        ),
+        ('Ctrl', LogicalKeyboardKey.controlLeft, {TargetPlatform.windows}),
+      ]) {
+        testWidgets(
+          '$name+G steps forward and Shift+$name+G back, in the field and out',
+          (tester) async {
+            await searchWithMatches(tester);
+            final shift = LogicalKeyboardKey.shiftLeft;
+            final g = LogicalKeyboardKey.keyG;
+            expect(field(tester).focusNode.hasFocus, isTrue);
+            expect(await press(tester, g, held: [modifier]), isTrue);
+            expect(await press(tester, g, held: [shift, modifier]), isTrue);
+
+            await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+            await tester.pump();
+            expect(field(tester).focusNode.hasFocus, isFalse);
+            expect(await press(tester, g, held: [modifier]), isTrue);
+            expect(await press(tester, g, held: [shift, modifier]), isTrue);
+
+            expect(views.document.calls, [
+              'nextMatch',
+              'previousMatch',
+              'nextMatch',
+              'previousMatch',
+            ]);
+          },
+          variant: TargetPlatformVariant(platforms),
+        );
+      }
+
+      testWidgets(
+        'Ctrl+G on a Mac does not step',
+        (tester) async {
+          await searchWithMatches(tester);
+
+          final handled = await press(
+            tester,
+            LogicalKeyboardKey.keyG,
+            held: [LogicalKeyboardKey.controlLeft],
+          );
+
+          expect(handled, isFalse);
+          expect(views.document.calls, isEmpty);
+        },
+        variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+      );
+
+      testWidgets(
+        'Cmd+G and Shift+Cmd+G with the search closed pass the key on',
+        (tester) async {
+          await focusPane(tester);
+          final meta = LogicalKeyboardKey.metaLeft;
+          final shift = LogicalKeyboardKey.shiftLeft;
+          final g = LogicalKeyboardKey.keyG;
+
+          expect(await press(tester, g, held: [meta]), isFalse);
+          expect(await press(tester, g, held: [shift, meta]), isFalse);
+          expect(views.document.calls, isEmpty);
         },
         variant: TargetPlatformVariant.only(TargetPlatform.macOS),
       );

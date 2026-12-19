@@ -19,6 +19,9 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   the viewer puts focus in it. Focus in the viewer stays there as the
   viewer moves beside the chat, into a dialog or into full screen. With
   the search open, the same keys select the query.
+- Cmd+G on macOS and iOS, and Ctrl+G elsewhere, steps to the next match
+  in the PDF viewer's search. With Shift, it steps to the previous one.
+  The keys work anywhere in the viewer while the search is open.
 - In the PDF viewer's search, screen readers announce "Match n of N" as
   the current match changes.
 

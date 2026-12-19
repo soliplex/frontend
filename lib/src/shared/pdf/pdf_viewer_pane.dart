@@ -998,7 +998,7 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
     final document = _document;
     final controls = _headerControls;
     // Fires only while focus is inside the pane. On the web, a handled key
-    // keeps the browser's find bar closed. It is never a Tab stop. It adds
+    // never reaches the browser's own find. It is never a Tab stop. It adds
     // no semantics, because an annotation around the pane merges every
     // label in it into one node.
     return Focus(
@@ -1007,12 +1007,22 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
       skipTraversal: true,
       includeSemantics: false,
       onKeyEvent: (node, event) {
-        if (_document == null ||
-            !_findShortcut.accepts(event, HardwareKeyboard.instance)) {
-          return KeyEventResult.ignored;
+        final document = _document;
+        if (document == null) return KeyEventResult.ignored;
+        final keyboard = HardwareKeyboard.instance;
+        if (_findShortcut.accepts(event, keyboard)) {
+          _openSearch();
+          return KeyEventResult.handled;
         }
-        _openSearch();
-        return KeyEventResult.handled;
+        if (_searching && _findNext.accepts(event, keyboard)) {
+          unawaited(document.nextMatch());
+          return KeyEventResult.handled;
+        }
+        if (_searching && _findPrevious.accepts(event, keyboard)) {
+          unawaited(document.previousMatch());
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
       },
       // A click inside the pane leaves focus inside it, so its keys still
       // work. Without this, a click on a spot that takes no focus leaves
@@ -1036,13 +1046,24 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
     );
   }
 
-  /// Cmd+F on Apple platforms, Ctrl+F elsewhere. Ctrl+F on a Mac moves the
-  /// caret in a text field.
-  static SingleActivator get _findShortcut => switch (defaultTargetPlatform) {
+  static SingleActivator get _findShortcut =>
+      _platformShortcut(LogicalKeyboardKey.keyF);
+  static SingleActivator get _findNext =>
+      _platformShortcut(LogicalKeyboardKey.keyG);
+  static SingleActivator get _findPrevious =>
+      _platformShortcut(LogicalKeyboardKey.keyG, shift: true);
+
+  /// [key] with Cmd on Apple platforms and with Ctrl elsewhere. Ctrl+F on a
+  /// Mac moves the caret in a text field.
+  static SingleActivator _platformShortcut(
+    LogicalKeyboardKey key, {
+    bool shift = false,
+  }) =>
+      switch (defaultTargetPlatform) {
         TargetPlatform.macOS ||
         TargetPlatform.iOS =>
-          const SingleActivator(LogicalKeyboardKey.keyF, meta: true),
-        _ => const SingleActivator(LogicalKeyboardKey.keyF, control: true),
+          SingleActivator(key, meta: true, shift: shift),
+        _ => SingleActivator(key, control: true, shift: shift),
       };
 
   Widget _content(
