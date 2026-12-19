@@ -37,9 +37,9 @@ const SP_DARK = {
 };
 
 // Paper highlights: marks on a document page, fixed across themes.
-// selection blends normally outside a citation and selectionInCitation with
-// difference inside one; citationContext, citationAnchor, searchCurrentMatch
-// and context multiply; bars and outlines blend normally.
+// selection blends normally outside a citation, and selectionInCitation with
+// difference inside one. citationContext, citationAnchor, searchCurrentMatch
+// and context multiply. Bars and outlines blend normally.
 const SP_PAPER = {
   selection:'rgba(9,71,171,0.30)', selectionInCitation:'#FFFFFF',
   citationContext:'#F0F9F1', citationAnchor:'#C6DAFB',

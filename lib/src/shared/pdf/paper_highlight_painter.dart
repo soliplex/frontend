@@ -216,7 +216,7 @@ const _markerInset = 4.0;
 /// Paints the blocks of recovered text on a page as targets: each of
 /// [blocks] framed by a hairline in [PaperHighlights.activeMatchOutline],
 /// and the [selected] one, if any, filled with [PaperHighlights.context] and
-/// framed as the current match is.
+/// framed in a heavier line of the same colour.
 ///
 /// The frame keeps the outline token's 3:1 against the page, so each target
 /// can be told from the paper. Rectangles are in the canvas's coordinates,
@@ -264,7 +264,7 @@ void _outline(
 /// A target's frame: present, but quieter than a match's outline.
 const _hairlineWidth = 1.0;
 
-/// The outline's width in logical pixels, as `PaperHighlights` specifies.
+/// The chosen block's frame.
 const _outlineWidth = 2.0;
 
 void _solid(Canvas canvas, Iterable<Rect> rects, Color color) =>

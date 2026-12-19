@@ -12,9 +12,9 @@ import 'package:flutter/painting.dart';
 /// - text under any mark stays at WCAG AA (4.5:1) or better against the
 ///   marked paper;
 /// - a mark that has to be found on the page by its shape alone reaches 3:1
-///   against white and against any fill it crosses: a selection handle, a
-///   citation's bar, a search match's outline, the current match's marker,
-///   the frame round a block of indexed text.
+///   against white and against each fill its test lists: a selection
+///   handle, a citation's bar, a search match's outline, the current match's
+///   marker, the frame round a block of indexed text.
 ///
 /// The tests in `test/tokens/paper_highlights_test.dart` hold every value to
 /// those bars.
@@ -63,7 +63,7 @@ abstract final class PaperHighlights {
   /// left margin, with normal blending.
   static const searchCurrentMatchOutline = Color(0xFF3B0764);
 
-  /// A chosen block of indexed text. Opaque; painted with
+  /// A chosen block of indexed text. Opaque. Painted with
   /// [BlendMode.multiply], so ink stays dark and paper takes exactly this
   /// colour.
   static const context = Color(0xFFFEF3C7);

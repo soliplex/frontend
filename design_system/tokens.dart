@@ -237,10 +237,10 @@ class PaperHighlights {
   /// Difference blending, inside a citation.
   static const selectionInCitation = Color(0xFFFFFFFF);
 
-  /// Multiply; the context around a cited passage.
+  /// Multiply. The context around a cited passage.
   static const citationContext = Color(0xFFF0F9F1);
 
-  /// Multiply; a cited passage's anchor.
+  /// Multiply. A cited passage's anchor.
   static const citationAnchor = Color(0xFFC6DAFB);
 
   /// 4 px bar left of each column of a cited passage, normal blending.
@@ -252,13 +252,13 @@ class PaperHighlights {
   /// 1.1 px outline round each search match but the current one.
   static const searchMatchOutline = Color(0xFF6B21A8);
 
-  /// Multiply; the current search match.
+  /// Multiply. The current search match.
   static const searchCurrentMatch = Color(0xFFF6C453);
 
   /// 2.4 px outline round the current search match, and its margin marker.
   static const searchCurrentMatchOutline = Color(0xFF3B0764);
 
-  /// Multiply; the chosen block of indexed text.
+  /// Multiply. The chosen block of indexed text.
   static const context = Color(0xFFFEF3C7);
 
   /// Frame round each block of indexed text, normal blending.

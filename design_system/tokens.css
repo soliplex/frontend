@@ -186,10 +186,10 @@
   --sp-fs-label-sm:    12px;  --sp-fw-label-sm:    500;  --sp-lh-label-sm:    1.5;
 
   /* Paper highlights: marks on a document page, fixed across themes.
-     selection: normal blend outside a citation; selection-in-citation:
-     mix-blend-mode difference inside one; citation-context, citation-anchor,
-     search-current-match, context: mix-blend-mode multiply; bars and
-     outlines: normal blend. */
+     selection blends normally outside a citation. selection-in-citation
+     uses mix-blend-mode difference inside one. citation-context,
+     citation-anchor, search-current-match and context use mix-blend-mode
+     multiply. Bars and outlines blend normally. */
   --sp-paper-selection:                    rgba(9, 71, 171, 0.30);
   --sp-paper-selection-in-citation:        #FFFFFF;
   --sp-paper-citation-context:             #F0F9F1;

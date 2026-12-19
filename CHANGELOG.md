@@ -13,11 +13,12 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 - A cited passage in the PDF viewer has a pale green tint round a pale
   blue anchor. The context's tint leaves out the anchor, so the tints never
   stack.
-- Two bars run left of each column a cited passage spans, at the start of
-  each line of text: a blue bar beside the anchor, next to the text, and a
-  green bar beside the whole passage, one lane further out. In a PDF that
-  does not allow copying, the page's text is not loaded, so the bars sit
-  beside each box until a search loads that page's text.
+- Two bars run left of each column a cited passage spans, lined up with
+  the start of the column's leftmost line of text: a blue bar beside the
+  anchor, next to the text, and a green bar beside the whole passage, one
+  lane further out. In a PDF that does not allow copying, the page's text
+  is not loaded, so the bars line up with the column's leftmost box until
+  a search loads that page's text.
 - Search matches in the PDF viewer are outlined in purple with no fill, so
   they show over a citation. The current match has an amber fill, a thick
   dark outline and a marker in the left margin. The citation tints leave
@@ -28,9 +29,9 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 - Links in the PDF viewer carry no tint. The PDF's own styling marks
   them, and a mouse gets the hand cursor over them.
 - Bars, outlines and the current match's marker keep their width on screen
-  at any zoom. Each holds 3:1 or better against what it touches (WCAG
-  1.4.11), and text under a tint or a selection holds 4.5:1 or better
-  (WCAG 1.4.3).
+  at any zoom. Each holds 3:1 or better against paper and the citation
+  tints (WCAG 1.4.11), and text under a tint or a selection holds 4.5:1 or
+  better (WCAG 1.4.3).
 - `PaperHighlights` adds `selectionInCitation`, `citationContext`,
   `citationAnchor`, `citationBar`, `citationAnchorBar`,
   `searchMatchOutline`, `searchCurrentMatch` and

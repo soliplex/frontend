@@ -168,27 +168,31 @@ themes, so these are fixed values (`PaperHighlights` in Flutter, `--sp-paper-*`
 in CSS), not theme tokens. Each holds its contrast only when painted with the
 blend mode listed. Ink is checked in black and in `#333333`.
 
-| Token                       | Value             | Painted with                                            | Contrast held                                                                  |
-|-----------------------------|-------------------|---------------------------------------------------------|--------------------------------------------------------------------------------|
-| `selection`                 | `#0947AB` at 30 % | normal blend, outside a citation                        | ink ≥ 4.5:1, also over `searchCurrentMatch`                                    |
-| `selectionInCitation`       | `#FFFFFF`         | difference blend, inside a citation                     | inverted ink ≥ 4.5:1 on every fill; ΔE ≥ 15 from both citation tints           |
-| `citationContext`           | `#F0F9F1`         | multiply                                                | ink ≥ 4.5:1; paler than `citationAnchor`                                       |
-| `citationAnchor`            | `#C6DAFB`         | multiply                                                | ink ≥ 4.5:1                                                                    |
-| `citationBar`               | `#15803D`         | 4 px bar left of each column, beside every box          | ≥ 3:1 against paper                                                            |
-| `citationAnchorBar`         | `#1A4E9C`         | 4 px bar between `citationBar` and the text, by the anchor | ≥ 3:1 against paper                                                         |
-| `searchMatchOutline`        | `#6B21A8`         | 1.1 px outline round each other match, no fill          | ≥ 3:1 against paper and both citation tints, also under a selection            |
-| `searchCurrentMatch`        | `#F6C453`         | multiply, over paper; the citation tints leave it out   | ink ≥ 4.5:1; ΔE ≥ 50 from paper and both citation tints                        |
-| `searchCurrentMatchOutline` | `#3B0764`         | 2.4 px outline, and an 8 × 10 px marker in the margin   | ≥ 3:1 against paper, both citation tints and `searchCurrentMatch`, also under a selection |
-| `context`                   | `#FEF3C7`         | multiply, on the chosen block of indexed text           | ink ≥ 4.5:1                                                                    |
-| `activeMatchOutline`        | `#B45309`         | frame round each block of indexed text                  | ≥ 3:1 against paper and `context`                                              |
+| Token                       | Value             | Painted with                                         | Contrast held                                                                             |
+|-----------------------------|-------------------|------------------------------------------------------|-------------------------------------------------------------------------------------------|
+| `selection`                 | `#0947AB` at 30 % | normal blend, outside a citation                     | ink ≥ 4.5:1, also over `searchCurrentMatch`                                               |
+| `selectionInCitation`       | `#FFFFFF`         | difference blend, inside a citation                  | inverted ink ≥ 4.5:1 on every fill, ΔE ≥ 15 from both citation tints                      |
+| `citationContext`           | `#F0F9F1`         | multiply                                             | ink ≥ 4.5:1, paler than `citationAnchor`                                                  |
+| `citationAnchor`            | `#C6DAFB`         | multiply                                             | ink ≥ 4.5:1                                                                               |
+| `citationBar`               | `#15803D`         | 4 px bar, outer lane                                 | ≥ 3:1 against paper and both citation tints                                               |
+| `citationAnchorBar`         | `#1A4E9C`         | 4 px bar, inner lane, by the anchor's boxes          | ≥ 3:1 against paper and both citation tints                                               |
+| `searchMatchOutline`        | `#6B21A8`         | 1.1 px outline round each other match, no fill       | ≥ 3:1 against paper and both citation tints, also under a selection                       |
+| `searchCurrentMatch`        | `#F6C453`         | multiply, over paper, left out of the citation tints | ink ≥ 4.5:1, ΔE ≥ 50 from paper and both citation tints                                   |
+| `searchCurrentMatchOutline` | `#3B0764`         | 2.4 px outline, 8 × 10 px marker in the margin       | ≥ 3:1 against paper, both citation tints and `searchCurrentMatch`, also under a selection |
+| `context`                   | `#FEF3C7`         | multiply, on the chosen block of indexed text        | ink ≥ 4.5:1                                                                               |
+| `activeMatchOutline`        | `#B45309`         | frame round each block of indexed text               | ≥ 3:1 against paper and `context`                                                         |
 
-Tints multiply, so ink stays dark and paper takes the tint. Bars, outlines and
-the marker blend normally over them, and keep their width on screen at any
-zoom. The context's tint leaves out the anchor, and both citation tints leave
-out the current search match. Each bar sits at the start of its box's line of
-text: the anchor's bar next to the text, the passage's bar one lane further
-out. Until the page's text is loaded, the bars sit beside each box. In a PDF
-that does not allow copying, a search is what loads it.
+Tints multiply, so ink stays dark and paper takes the tint. Bars, search
+outlines and the current match's marker blend normally over them, and keep
+their width on screen at any zoom. The frames round indexed text grow with the
+page. The context's tint leaves out the anchor, and both citation tints leave
+out the current search match.
+
+Both bars sit left of each column of a cited passage, level with each of its
+boxes. They line up with the start of the column's leftmost line of text, the
+anchor's bar next to the text and the passage's bar one lane further out. Until
+the page's text is loaded, they line up with the column's leftmost box. In a
+PDF that does not allow copying, a search is what loads the text.
 
 The selection is painted last. Outside a citation it comes close to
 `citationAnchor`, and the anchor's bars tell the two apart. Inside a citation

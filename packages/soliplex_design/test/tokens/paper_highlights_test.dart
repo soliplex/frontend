@@ -211,8 +211,24 @@ void main() {
 
     group('lines, painted with normal blending', () {
       for (final (name, line, backgrounds) in [
-        ('citationBar', PaperHighlights.citationBar, [_paper]),
-        ('citationAnchorBar', PaperHighlights.citationAnchorBar, [_paper]),
+        (
+          'citationBar',
+          PaperHighlights.citationBar,
+          [
+            _paper,
+            PaperHighlights.citationContext,
+            PaperHighlights.citationAnchor,
+          ],
+        ),
+        (
+          'citationAnchorBar',
+          PaperHighlights.citationAnchorBar,
+          [
+            _paper,
+            PaperHighlights.citationContext,
+            PaperHighlights.citationAnchor,
+          ],
+        ),
         (
           'searchMatchOutline',
           PaperHighlights.searchMatchOutline,
@@ -290,13 +306,15 @@ void main() {
       });
 
       test('context keeps ink legible: AA against the marked paper', () {
-        expect(
-          contrastRatio(
-            _multiply(PaperHighlights.context, _ink),
-            _multiply(PaperHighlights.context, _paper),
-          ),
-          greaterThanOrEqualTo(4.5),
-        );
+        for (final ink in [_ink, _greyInk]) {
+          expect(
+            contrastRatio(
+              _multiply(PaperHighlights.context, ink),
+              _multiply(PaperHighlights.context, _paper),
+            ),
+            greaterThanOrEqualTo(4.5),
+          );
+        }
       });
 
       test('the outline is findable against paper and the chosen block', () {
