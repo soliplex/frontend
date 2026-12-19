@@ -1938,6 +1938,26 @@ void main() {
         variant: TargetPlatformVariant.only(TargetPlatform.macOS),
       );
 
+      testWidgets(
+        'Cmd+F after a click on blank header focuses the field again',
+        (tester) async {
+          await searchFor(tester, 'retrieval');
+          final copy = tester.getRect(find.byTooltip('Copy file name'));
+          final zoom = tester.getRect(find.byTooltip('Zoom out'));
+          expect(copy.right, lessThan(zoom.left), reason: 'a gap between');
+          await tester.tapAt(
+            Offset((copy.right + zoom.left) / 2, zoom.center.dy),
+          );
+          await tester.pump();
+          expect(field(tester).focusNode.hasFocus, isFalse);
+
+          expect(await pressF(tester, LogicalKeyboardKey.metaLeft), isTrue);
+
+          expect(field(tester).focusNode.hasFocus, isTrue);
+        },
+        variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+      );
+
       // The field already holds focus, so its select-all on focus does not
       // run.
       testWidgets(

@@ -217,6 +217,7 @@ class _RoomInfoBody extends StatelessWidget {
           loadIndexedText: indexedTextFor(target, api),
           documentViewFactory: pdfDocumentViewFactory,
           onClose: close,
+          autofocus: true,
         ),
       ),
     );
@@ -553,6 +554,7 @@ class _UploadedFilesCardState extends State<_UploadedFilesCard> {
             ),
             documentViewFactory: widget.pdfDocumentViewFactory,
             onClose: close,
+            autofocus: true,
             download: PdfDownload(
               state: () => _downloads.stateOf(file),
               start: (context) => startDownload(context, _downloads, file),

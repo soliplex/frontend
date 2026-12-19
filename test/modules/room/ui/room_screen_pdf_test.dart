@@ -1702,6 +1702,22 @@ void main() {
       expect(find.byType(ChatInput, skipOffstage: false), findsOneWidget);
     }
 
+    /// Presses Cmd+F with no click first, and expects the viewer's search
+    /// open with its field focused.
+    Future<void> expectCmdFOpensSearch(WidgetTester tester) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pumpAndSettle();
+
+      final field = find.descendant(
+        of: find.byType(PdfViewerPane),
+        matching: find.byType(EditableText),
+      );
+      expect(field, findsOneWidget);
+      expect(tester.widget<EditableText>(field).focusNode.hasFocus, isTrue);
+    }
+
     testWidgets(
         'beside the chat, Full screen shows the same viewer as a page, chat '
         'kept mounted', (tester) async {
@@ -1722,6 +1738,24 @@ void main() {
       expect(timeline(tester), same(scrollable));
       expect(tester.state(find.byType(PdfViewerPane)), same(viewer));
       expect(api.fetched, isEmpty, reason: 'moved, not opened again');
+    });
+
+    testWidgets('the search field keeps focus as the viewer moves to a dialog',
+        (tester) async {
+      await openAt(tester, const Size(1600, 900));
+      await tapTooltip(tester, 'Search in document');
+      final field = find.descendant(
+        of: find.byType(PdfViewerPane),
+        matching: find.byType(EditableText),
+      );
+      await tester.enterText(field, 'passage');
+      expect(tester.widget<EditableText>(field).focusNode.hasFocus, isTrue);
+
+      setWindow(tester, const Size(900, 800));
+      await tester.pumpAndSettle();
+
+      expect(inDialog, findsOneWidget);
+      expect(tester.widget<EditableText>(field).focusNode.hasFocus, isTrue);
     });
 
     testWidgets('from the dialog, and back to it', (tester) async {
@@ -1768,6 +1802,28 @@ void main() {
       expect(find.byType(ChatInput), findsOneWidget, reason: 'beside');
       expect(tester.state(find.byType(PdfViewerPane)), same(viewer));
     });
+
+    testWidgets(
+      'Cmd+F opens the search as soon as full screen shows',
+      (tester) async {
+        await openAt(tester, const Size(1600, 900));
+        await tapTooltip(tester, 'Full screen');
+
+        await expectCmdFOpensSearch(tester);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
+
+    testWidgets(
+      'Cmd+F opens the search as soon as the dialog shows',
+      (tester) async {
+        await openAt(tester, const Size(900, 800));
+        expect(inDialog, findsOneWidget);
+
+        await expectCmdFOpensSearch(tester);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
 
     testWidgets('Escape leaves full screen after a click leaves its search',
         (tester) async {

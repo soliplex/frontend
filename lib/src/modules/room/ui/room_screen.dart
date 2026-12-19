@@ -2564,6 +2564,7 @@ class _RoomScreenState extends State<RoomScreen> {
     VoidCallback? onQuoteAdded,
     PdfFullScreen? fullScreen,
     PdfExpand? expand,
+    bool autofocus = false,
   }) {
     final api = widget.serverEntry.connection.api;
     if (target is CitationPdfTarget) {
@@ -2592,6 +2593,7 @@ class _RoomScreenState extends State<RoomScreen> {
           onQuoteAdded: onQuoteAdded,
           fullScreen: fullScreen,
           expand: expand,
+          autofocus: autofocus,
         ),
       );
     }
@@ -2603,6 +2605,7 @@ class _RoomScreenState extends State<RoomScreen> {
       onQuoteAdded: onQuoteAdded,
       fullScreen: fullScreen,
       expand: expand,
+      autofocus: autofocus,
     );
   }
 
@@ -2618,6 +2621,7 @@ class _RoomScreenState extends State<RoomScreen> {
     void Function(int pageCount)? onPageCount,
     PdfFullScreen? fullScreen,
     PdfExpand? expand,
+    required bool autofocus,
   }) =>
       PdfViewerPane(
         source: source,
@@ -2646,6 +2650,7 @@ class _RoomScreenState extends State<RoomScreen> {
         download: _pdfDownloadFor(target),
         fullScreen: fullScreen,
         expand: expand,
+        autofocus: autofocus,
       );
 
   /// [target]'s download, the one its row in the files panel shows when a
@@ -2745,6 +2750,7 @@ class _RoomScreenState extends State<RoomScreen> {
               target,
               page: _pdfPage,
               onClose: close,
+              autofocus: true,
               fullScreen: atDialogWidths
                   ? PdfFullScreen(
                       exit: fullScreen,

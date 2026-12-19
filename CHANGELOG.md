@@ -14,8 +14,11 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   Shift+F3 step to the previous one. Escape closes the search and keeps
   the cited passage marked.
 - Cmd+F on macOS and iOS, and Ctrl+F elsewhere, opens the PDF viewer's
-  search while focus is in the viewer. With the search open, the same
-  keys select the query.
+  search while focus is in the viewer. A viewer in a dialog, on a page of
+  its own or in full screen takes focus as it opens. A click anywhere in
+  the viewer puts focus in it. Focus in the viewer stays there as the
+  viewer moves beside the chat, into a dialog or into full screen. With
+  the search open, the same keys select the query.
 - In the PDF viewer's search, screen readers announce "Match n of N" as
   the current match changes.
 
