@@ -231,19 +231,37 @@ const soliplexRadii = SoliplexRadii(sm: 6, md: 12, lg: 16, xl: 24);
 // Each value assumes the blend mode noted; see README "Paper highlights".
 
 class PaperHighlights {
-  /// Normal blending, over ink and paper.
-  static const selection = Color(0x4D0B57D0);
+  /// Normal blending, outside a citation.
+  static const selection = Color(0x4D0947AB);
 
-  /// Multiply.
-  static const match = Color(0xFFFDE68A);
+  /// Difference blending, inside a citation.
+  static const selectionInCitation = Color(0xFFFFFFFF);
 
-  /// Multiply, outlined with [activeMatchOutline].
-  static const activeMatch = Color(0xFFFCD34D);
+  /// Multiply; the context around a cited passage.
+  static const citationContext = Color(0xFFF0F9F1);
 
-  /// Multiply; a cited passage's surrounding context.
+  /// Multiply; a cited passage's anchor.
+  static const citationAnchor = Color(0xFFC6DAFB);
+
+  /// 4 px bar left of each column of a cited passage, normal blending.
+  static const citationBar = Color(0xFF15803D);
+
+  /// 4 px bar beside the anchor's boxes, normal blending.
+  static const citationAnchorBar = Color(0xFF1A4E9C);
+
+  /// 1.1 px outline round each search match but the current one.
+  static const searchMatchOutline = Color(0xFF6B21A8);
+
+  /// Multiply; the current search match.
+  static const searchCurrentMatch = Color(0xFFF6C453);
+
+  /// 2.4 px outline round the current search match, and its margin marker.
+  static const searchCurrentMatchOutline = Color(0xFF3B0764);
+
+  /// Multiply; the chosen block of indexed text.
   static const context = Color(0xFFFEF3C7);
 
-  /// 2 px stroke, normal blending.
+  /// Frame round each block of indexed text, normal blending.
   static const activeMatchOutline = Color(0xFFB45309);
 }
 

@@ -68,8 +68,8 @@ abstract final class PaperHighlights {
   /// colour.
   static const context = Color(0xFFFEF3C7);
 
-  /// The frame round each block of indexed text, stroked 1 logical pixel
-  /// wide, and 2 round the chosen block, with normal blending. The fill
-  /// alone is too pale to find by shape against white.
+  /// The frame round each block of indexed text, heavier round the chosen
+  /// block, with normal blending. The fill alone is too pale to find by
+  /// shape against white.
   static const activeMatchOutline = Color(0xFFB45309);
 }
