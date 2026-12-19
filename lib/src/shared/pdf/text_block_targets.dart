@@ -31,7 +31,10 @@ class TextBlockTargets extends StatefulWidget {
     required this.targets,
     required this.onTap,
     super.key,
-  });
+  }) : assert(
+          blockRects.length == blocks.length && targets.length == blocks.length,
+          'blockRects and targets line up with blocks by index',
+        );
 
   final List<PdfTextBlock> blocks;
   final List<Rect> blockRects;
