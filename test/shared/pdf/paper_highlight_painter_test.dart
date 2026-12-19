@@ -658,8 +658,7 @@ void main() {
       ]);
     });
 
-    test('gives no target, never a negative one, in a gutter under two bleeds',
-        () {
+    test('keeps a target over the bracket in a gutter under two bleeds', () {
       const leftColumn = Rect.fromLTWH(10, 100, 40, 20);
       // 1.5 px right of the left column.
       const rightColumn = Rect.fromLTWH(51.5, 105, 50, 20);
@@ -670,7 +669,22 @@ void main() {
         textless: false,
       );
 
-      expect(targets.first, const Rect.fromLTRB(51, 100, 51, 120));
+      // Over the drawn bracket: its gap and half the heavy stroke.
+      expect(targets.first, const Rect.fromLTRB(51, 100, 59, 120));
+    });
+
+    test('keeps the target over the bracket its size on screen at any zoom',
+        () {
+      const leftColumn = Rect.fromLTWH(10, 100, 40, 20);
+      const touching = Rect.fromLTWH(50, 100, 50, 20);
+      final targets = textBlockTargets(
+        const [leftColumn, touching],
+        zoom: 2,
+        framed: true,
+        textless: false,
+      );
+
+      expect(targets.first, const Rect.fromLTRB(51, 100, 55, 120));
     });
 
     test('lets a block to the right on other rows leave a target whole', () {
@@ -701,7 +715,7 @@ void main() {
       expect(targets.first, const Rect.fromLTRB(51, 100, 75, 120));
     });
 
-    test('gives no target beside a block that touches its text', () {
+    test('keeps only the bracket beside a block that touches its text', () {
       const leftColumn = Rect.fromLTWH(10, 100, 40, 20);
       // Starts where the left column ends, on the same rows.
       const touching = Rect.fromLTWH(50, 100, 50, 20);
@@ -712,7 +726,7 @@ void main() {
         textless: false,
       );
 
-      expect(targets.first, const Rect.fromLTRB(51, 100, 51, 120));
+      expect(targets.first, const Rect.fromLTRB(51, 100, 59, 120));
     });
 
     test('lets a block over the same columns leave a target whole', () {

@@ -259,7 +259,8 @@ void paintPaperTextBlocks(
 /// While [framed], each target starts [_bleed] past its block's text and
 /// reaches [_bracketTargetWidth] on screen, over the bracket. It stops at
 /// the [_bleed] round the text of the nearest block to its right on the
-/// same rows, so a narrow gutter gives a narrower target, down to none. On
+/// same rows, so a narrow gutter gives a narrower target. It always covers
+/// the drawn bracket, [_bracketReach] wide, even over that block's text. On
 /// a [textless] page, where no text can be selected, each target also
 /// covers its block, and is the block alone while not [framed]. Empty on a
 /// page with text while not [framed].
@@ -274,9 +275,11 @@ List<Rect> textBlockTargets(
   final targets = <Rect>[];
   for (final (i, block) in blocks.indexed) {
     final left = block.right + _bleed;
-    final right = min(left + _bracketTargetWidth / zoom, ends[i] - _bleed);
-    final target =
-        Rect.fromLTRB(left, block.top, max(left, right), block.bottom);
+    final right = max(
+      min(left + _bracketTargetWidth / zoom, ends[i] - _bleed),
+      left + _bracketReach / zoom,
+    );
+    final target = Rect.fromLTRB(left, block.top, right, block.bottom);
     targets.add(textless ? block.expandToInclude(target) : target);
   }
   return targets;
@@ -314,6 +317,10 @@ const _bracketTargetWidth = 24.0;
 /// The space between the [_bleed] round a block and its bracket's centre
 /// line.
 const _bracketGap = 6.0;
+
+/// How far a bracket reaches past the [_bleed] round its block: its gap and
+/// half the heavier stroke.
+const _bracketReach = _bracketGap + _selectedBracketWidth / 2;
 
 /// The bracket's top and bottom arms, pointing back at the block.
 const _bracketArm = 6.0;

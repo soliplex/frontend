@@ -17,8 +17,7 @@ int? textBlockAt(List<Rect> targets, Offset point) {
 /// [blocks], which sits at [blockRects]. Over a target the cursor is a
 /// hand, and a tap opens the block.
 ///
-/// A screen reader finds a button over each block and its target. A gutter
-/// can squeeze a target to nothing, but never the button.
+/// A screen reader finds a button over each block and its target.
 ///
 /// One layer serves the whole page, as one serves the whole view for
 /// pdfrx's links: pdfrx rebuilds every page overlay on each scroll and

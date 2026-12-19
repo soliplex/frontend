@@ -127,7 +127,7 @@ void main() {
             Rect.fromLTRB(10, 100, 50, 120),
             Rect.fromLTRB(60, 60, 99, 100),
           ],
-          // Squeezed to nothing by a gutter narrower than two bleeds.
+          // A target of no width, which leaves the button the block's.
           targets: const [
             Rect.fromLTRB(51, 100, 51, 120),
             Rect.fromLTRB(100, 60, 124, 100),
