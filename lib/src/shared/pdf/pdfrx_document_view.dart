@@ -582,32 +582,32 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     // the zoom. Then they are scaled to the page as shown.
     final pageInDocument = _viewer.layout.pageLayouts[page.pageNumber - 1];
     final scale = pageRect.width / pageInDocument.width;
-    final blockRects = [
-      for (final block in onPage)
-        _pdfRect(block.box).toRect(
-          page: page,
-          scaledPageSize: pageInDocument.size,
-        ),
-    ];
     final targets = textBlockTargets(
-      blockRects,
+      [
+        for (final block in onPage)
+          _pdfRect(block.box).toRect(
+            page: page,
+            scaledPageSize: pageInDocument.size,
+          ),
+      ],
       zoom: _viewer.currentZoom,
       framed: _framed,
       textless: _status.value.textlessPages.contains(page.pageNumber),
     );
     if (targets.isEmpty) return const [];
-    Rect shown(Rect rect) => Rect.fromLTRB(
-          rect.left * scale,
-          rect.top * scale,
-          rect.right * scale,
-          rect.bottom * scale,
-        );
     return [
       Positioned.fill(
         child: TextBlockTargets(
           blocks: onPage,
-          blockRects: [for (final rect in blockRects) shown(rect)],
-          targets: [for (final target in targets) shown(target)],
+          targets: [
+            for (final target in targets)
+              Rect.fromLTRB(
+                target.left * scale,
+                target.top * scale,
+                target.right * scale,
+                target.bottom * scale,
+              ),
+          ],
           onTap: onTap,
         ),
       ),
