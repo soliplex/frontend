@@ -260,6 +260,65 @@ void paintPaperTextBlocks(
   );
 }
 
+/// Where to tap each of [blocks], the blocks of indexed text on a page, at
+/// the same index. [blocks] are relative to the page's top-left corner, at
+/// its size in the document.
+///
+/// While [framed], each target starts [_bleed] past its block's text and
+/// reaches [_bracketTargetWidth] on screen, over the bracket. It stops at
+/// the [_bleed] round the text of the nearest block to its right on the
+/// same rows, so a narrow gutter gives a narrower target, down to none. On
+/// a [textless] page, where no text can be selected, each target also
+/// covers its block, and is the block alone while not [framed]. Empty on a
+/// page with text while not [framed].
+List<Rect> textBlockTargets(
+  List<Rect> blocks, {
+  required double zoom,
+  required bool framed,
+  required bool textless,
+}) {
+  if (!framed) return textless ? blocks : const [];
+  final ends = _nextOnRows(blocks);
+  final targets = <Rect>[];
+  for (final (i, block) in blocks.indexed) {
+    final left = block.right + _bleed;
+    final right = min(left + _bracketTargetWidth / zoom, ends[i] - _bleed);
+    final target =
+        Rect.fromLTRB(left, block.top, max(left, right), block.bottom);
+    targets.add(textless ? block.expandToInclude(target) : target);
+  }
+  return targets;
+}
+
+/// For each of [blocks], at the same index, the left edge of the nearest
+/// block to its right on some of the same rows, or infinity.
+List<double> _nextOnRows(List<Rect> blocks) {
+  final byTop = [for (var i = 0; i < blocks.length; i++) i]
+    ..sort((a, b) => blocks[a].top.compareTo(blocks[b].top));
+  final end = List.filled(blocks.length, double.infinity);
+  for (var i = 0; i < byTop.length; i++) {
+    final a = byTop[i];
+    // Sorted by top: the blocks up to the first that starts below [a]
+    // share a row with it, and none after.
+    for (var j = i + 1;
+        j < byTop.length && blocks[byTop[j]].top < blocks[a].bottom;
+        j++) {
+      final b = byTop[j];
+      // A block over some of the same columns is above or below [a].
+      if (blocks[a].right > blocks[b].left &&
+          blocks[b].right > blocks[a].left) {
+        continue;
+      }
+      final (left, right) = blocks[a].right <= blocks[b].left ? (a, b) : (b, a);
+      end[left] = min(end[left], blocks[right].left);
+    }
+  }
+  return end;
+}
+
+/// A bracket's tap target at most, the 24 px that WCAG 2.5.8 asks for.
+const _bracketTargetWidth = 24.0;
+
 /// The space between the [_bleed] round a block and its bracket's centre
 /// line.
 const _bracketGap = 6.0;
