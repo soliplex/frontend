@@ -37,10 +37,6 @@ void main() {
 
   group('TextBlockTargets', () {
     final blocks = [_block('First block'), _block('Second block')];
-    const blockRects = [
-      Rect.fromLTRB(2, 10, 9, 50),
-      Rect.fromLTRB(60, 60, 99, 100),
-    ];
     const targets = [
       Rect.fromLTRB(10, 10, 34, 50),
       Rect.fromLTRB(100, 60, 124, 100),
@@ -48,7 +44,6 @@ void main() {
 
     Future<List<PdfTextBlock>> pumpTargets(
       WidgetTester tester, {
-      List<Rect> blockRects = blockRects,
       List<Rect> targets = targets,
       void Function(PdfTextBlock block)? onTap,
     }) async {
@@ -62,7 +57,6 @@ void main() {
               height: 200,
               child: TextBlockTargets(
                 blocks: blocks,
-                blockRects: blockRects,
                 targets: targets,
                 onTap: onTap ?? opened.add,
               ),
@@ -77,17 +71,7 @@ void main() {
       expect(
         () => TextBlockTargets(
           blocks: blocks,
-          blockRects: blockRects,
           targets: const [],
-          onTap: (_) {},
-        ),
-        throwsAssertionError,
-      );
-      expect(
-        () => TextBlockTargets(
-          blocks: blocks,
-          blockRects: const [],
-          targets: targets,
           onTap: (_) {},
         ),
         throwsAssertionError,
@@ -97,18 +81,15 @@ void main() {
     Rect buttonRect(String label) =>
         find.semantics.byLabel(label).evaluate().single.rect;
 
-    testWidgets('gives a screen reader a button over each block and target', (
+    testWidgets('gives a screen reader a button over each target only', (
       tester,
     ) async {
       final semantics = tester.ensureSemantics();
       try {
         await pumpTargets(tester);
 
-        expect(buttonRect('First block'), const Rect.fromLTRB(2, 10, 34, 50));
-        expect(
-          buttonRect('Second block'),
-          const Rect.fromLTRB(60, 60, 124, 100),
-        );
+        expect(buttonRect('First block'), targets[0]);
+        expect(buttonRect('Second block'), targets[1]);
         final node = find.semantics.byLabel('First block').evaluate().single;
         expect(node.flagsCollection.isButton, isTrue);
       } finally {
@@ -116,34 +97,7 @@ void main() {
       }
     });
 
-    testWidgets('keeps a button over a block whose target is empty', (
-      tester,
-    ) async {
-      final semantics = tester.ensureSemantics();
-      try {
-        await pumpTargets(
-          tester,
-          blockRects: const [
-            Rect.fromLTRB(10, 100, 50, 120),
-            Rect.fromLTRB(60, 60, 99, 100),
-          ],
-          // A target of no width, which leaves the button the block's.
-          targets: const [
-            Rect.fromLTRB(51, 100, 51, 120),
-            Rect.fromLTRB(100, 60, 124, 100),
-          ],
-        );
-
-        expect(
-          buttonRect('First block'),
-          const Rect.fromLTRB(10, 100, 51, 120),
-        );
-      } finally {
-        semantics.dispose();
-      }
-    });
-
-    testWidgets('moves each button with its block and target', (
+    testWidgets('moves each button with its target', (
       tester,
     ) async {
       final semantics = tester.ensureSemantics();
@@ -152,12 +106,11 @@ void main() {
         await pumpTargets(tester, onTap: open);
         await pumpTargets(
           tester,
-          blockRects: [for (final r in blockRects) r.translate(30, 0)],
           targets: [for (final r in targets) r.translate(30, 0)],
           onTap: open,
         );
 
-        expect(buttonRect('First block'), const Rect.fromLTRB(32, 10, 64, 50));
+        expect(buttonRect('First block'), const Rect.fromLTRB(40, 10, 64, 50));
       } finally {
         semantics.dispose();
       }
@@ -202,7 +155,6 @@ void main() {
                 height: 200,
                 child: TextBlockTargets(
                   blocks: blocks,
-                  blockRects: blockRects,
                   targets: targets,
                   onTap: (_) {},
                 ),

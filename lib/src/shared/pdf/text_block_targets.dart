@@ -14,10 +14,11 @@ int? textBlockAt(List<Rect> targets, Offset point) {
 
 /// One page's tap targets for its blocks of indexed text, each at
 /// [targets] in the page as shown, for the block at the same index in
-/// [blocks], which sits at [blockRects]. Over a target the cursor is a
-/// hand, and a tap opens the block.
+/// [blocks]. Over a target the cursor is a hand, and a tap opens the block.
 ///
-/// A screen reader finds a button over each block and its target.
+/// A screen reader finds a button over each target. A button stays off its
+/// block's text. On the web, once accessibility is on, a click on a button
+/// runs its tap, and text under a button can't be selected.
 ///
 /// One layer serves the whole page, as one serves the whole view for
 /// pdfrx's links: pdfrx rebuilds every page overlay on each scroll and
@@ -26,17 +27,15 @@ int? textBlockAt(List<Rect> targets, Offset point) {
 class TextBlockTargets extends StatefulWidget {
   const TextBlockTargets({
     required this.blocks,
-    required this.blockRects,
     required this.targets,
     required this.onTap,
     super.key,
   }) : assert(
-          blockRects.length == blocks.length && targets.length == blocks.length,
-          'blockRects and targets line up with blocks by index',
+          targets.length == blocks.length,
+          'targets line up with blocks by index',
         );
 
   final List<PdfTextBlock> blocks;
-  final List<Rect> blockRects;
   final List<Rect> targets;
   final void Function(PdfTextBlock block) onTap;
 
@@ -57,10 +56,7 @@ class _TextBlockTargetsState extends State<TextBlockTargets> {
         // blocks the semantic actions of its child.
         painter: _TextBlockSemantics(
           blocks: widget.blocks,
-          buttons: [
-            for (final (i, target) in widget.targets.indexed)
-              widget.blockRects[i].expandToInclude(target),
-          ],
+          buttons: widget.targets,
           onTap: widget.onTap,
           textDirection: Directionality.of(context),
         ),
