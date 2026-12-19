@@ -184,7 +184,7 @@ blend mode listed. Ink is checked in black and in `#333333`.
 Tints multiply, so ink stays dark and paper takes the tint. Bars, search
 outlines, the current match's marker and the brackets beside indexed text blend
 normally over them, and keep their width on screen at any zoom. A bracket sits
-just right of its block's text, so a gutter narrower than a bracket puts it over
+just right of its block's text. A gutter narrower than a bracket puts it over
 the next block's text. `textBlockBracket` also sets the text and border of the
 indexed badge, at 4.5:1 or better on paper. The context's tint leaves out the
 anchor, and both citation tints leave out the current search match.

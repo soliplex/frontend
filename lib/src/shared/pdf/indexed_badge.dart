@@ -3,8 +3,8 @@ import 'package:soliplex_design/soliplex_design.dart';
 
 import 'pdf_document_view.dart';
 
-/// Whether [page] carries the badge that says its text is indexed: while
-/// every block is marked, on a page that has one.
+/// Whether [page] carries the indexed badge: while [framed], on a page with
+/// a block of indexed text.
 bool showsIndexedBadge(
   Map<int, List<PdfTextBlock>>? blocksByPage, {
   required bool framed,
