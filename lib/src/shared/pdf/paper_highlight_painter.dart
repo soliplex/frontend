@@ -304,7 +304,7 @@ List<double> _nextOnRows(List<Rect> blocks) {
         j < byTop.length && blocks[byTop[j]].top < blocks[a].bottom;
         j++) {
       final b = byTop[j];
-      // A block over some of the same columns is above or below [a].
+      // A block that overlaps [a] is neither left nor right of it.
       if (blocks[a].right > blocks[b].left &&
           blocks[b].right > blocks[a].left) {
         continue;
