@@ -14,8 +14,11 @@ int? textBlockAt(List<Rect> targets, Offset point) {
 
 /// One page's tap targets for its blocks of indexed text, each at
 /// [targets] in the page as shown, for the block at the same index in
-/// [blocks]. Over a target the cursor is a hand, a tap opens the block,
-/// and a screen reader finds a button.
+/// [blocks], which sits at [blockRects]. Over a target the cursor is a
+/// hand, and a tap opens the block.
+///
+/// A screen reader finds a button over each block and its target. A gutter
+/// can squeeze a target to nothing, but never the button.
 ///
 /// One layer serves the whole page, as one serves the whole view for
 /// pdfrx's links: pdfrx rebuilds every page overlay on each scroll and
@@ -24,12 +27,14 @@ int? textBlockAt(List<Rect> targets, Offset point) {
 class TextBlockTargets extends StatefulWidget {
   const TextBlockTargets({
     required this.blocks,
+    required this.blockRects,
     required this.targets,
     required this.onTap,
     super.key,
   });
 
   final List<PdfTextBlock> blocks;
+  final List<Rect> blockRects;
   final List<Rect> targets;
   final void Function(PdfTextBlock block) onTap;
 
@@ -50,7 +55,10 @@ class _TextBlockTargetsState extends State<TextBlockTargets> {
         // blocks the semantic actions of its child.
         painter: _TextBlockSemantics(
           blocks: widget.blocks,
-          targets: widget.targets,
+          buttons: [
+            for (final (i, target) in widget.targets.indexed)
+              widget.blockRects[i].expandToInclude(target),
+          ],
           onTap: widget.onTap,
           textDirection: Directionality.of(context),
         ),
@@ -80,18 +88,18 @@ class _TextBlockTargetsState extends State<TextBlockTargets> {
       );
 }
 
-/// Gives a screen reader a button at each of [targets] that opens the
+/// Gives a screen reader a button at each of [buttons] that opens the
 /// block at the same index in [blocks]. Paints nothing.
 class _TextBlockSemantics extends CustomPainter {
   _TextBlockSemantics({
     required this.blocks,
-    required this.targets,
+    required this.buttons,
     required this.onTap,
     required this.textDirection,
   });
 
   final List<PdfTextBlock> blocks;
-  final List<Rect> targets;
+  final List<Rect> buttons;
   final void Function(PdfTextBlock block) onTap;
   final TextDirection textDirection;
 
@@ -105,9 +113,9 @@ class _TextBlockSemantics extends CustomPainter {
 
   @override
   SemanticsBuilderCallback get semanticsBuilder => (_) => [
-        for (final (i, target) in targets.indexed)
+        for (final (i, button) in buttons.indexed)
           CustomPainterSemantics(
-            rect: target,
+            rect: button,
             properties: SemanticsProperties(
               button: true,
               label: blocks[i].text,
@@ -123,7 +131,7 @@ class _TextBlockSemantics extends CustomPainter {
   @override
   bool shouldRebuildSemantics(_TextBlockSemantics oldDelegate) =>
       !identical(blocks, oldDelegate.blocks) ||
-      !listEquals(targets, oldDelegate.targets) ||
+      !listEquals(buttons, oldDelegate.buttons) ||
       onTap != oldDelegate.onTap ||
       textDirection != oldDelegate.textDirection;
 }
