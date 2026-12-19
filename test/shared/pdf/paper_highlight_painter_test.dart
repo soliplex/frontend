@@ -697,6 +697,55 @@ void main() {
       ]);
     });
 
+    test('stops a target at the nearest of several blocks to its right', () {
+      const first = Rect.fromLTWH(10, 100, 40, 20);
+      const second = Rect.fromLTWH(60, 100, 40, 20);
+      const third = Rect.fromLTWH(110, 100, 40, 20);
+      final targets = textBlockTargets(
+        const [first, second, third],
+        zoom: 1,
+        framed: true,
+        textless: false,
+      );
+
+      expect(targets.first, const Rect.fromLTRB(51, 100, 59, 120));
+    });
+
+    test('stops a target at the next block, whichever is listed first', () {
+      const leftColumn = Rect.fromLTWH(10, 100, 40, 20);
+      // Starts higher than the left column, 10 px right of it.
+      const rightColumn = Rect.fromLTWH(60, 95, 50, 20);
+      final targets = textBlockTargets(
+        const [rightColumn, leftColumn],
+        zoom: 1,
+        framed: true,
+        textless: false,
+      );
+
+      expect(targets, [
+        const Rect.fromLTRB(111, 95, 135, 115),
+        const Rect.fromLTRB(51, 100, 59, 120),
+      ]);
+    });
+
+    test('pairs blocks by their rows, in whatever order they are listed', () {
+      const upper = Rect.fromLTWH(10, 0, 40, 40);
+      const lower = Rect.fromLTWH(10, 100, 40, 20);
+      // Right of the upper block only, 10 px from it.
+      const beside = Rect.fromLTWH(60, 10, 40, 20);
+      final targets = textBlockTargets(
+        const [upper, lower, beside],
+        zoom: 1,
+        framed: true,
+        textless: false,
+      );
+
+      expect(targets.take(2), [
+        const Rect.fromLTRB(51, 0, 59, 40),
+        const Rect.fromLTRB(51, 100, 75, 120),
+      ]);
+    });
+
     test('keeps each target 24 px wide on screen at any zoom', () {
       final targets = textBlockTargets(
         const [a],

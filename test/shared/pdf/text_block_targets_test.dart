@@ -80,6 +80,72 @@ void main() {
       }
     });
 
+    testWidgets('moves each button with its target', (tester) async {
+      final semantics = tester.ensureSemantics();
+      try {
+        await pumpTargets(tester);
+        const moved = [
+          Rect.fromLTWH(40, 10, 24, 40),
+          Rect.fromLTWH(130, 60, 24, 40),
+        ];
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: 200,
+                height: 200,
+                child: TextBlockTargets(
+                  blocks: blocks,
+                  targets: moved,
+                  onTap: (_) {},
+                ),
+              ),
+            ),
+          ),
+        );
+
+        final node = find.semantics.byLabel('First block').evaluate().single;
+        expect(node.rect, moved.first);
+      } finally {
+        semantics.dispose();
+      }
+    });
+
+    testWidgets('lets a tap off every target reach the page under it', (
+      tester,
+    ) async {
+      var pageTapped = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Stack(
+            children: [
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => pageTapped = true,
+                child: const SizedBox.expand(),
+              ),
+              Positioned(
+                left: 0,
+                top: 0,
+                width: 200,
+                height: 200,
+                child: TextBlockTargets(
+                  blocks: blocks,
+                  targets: targets,
+                  onTap: (_) {},
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+
+      await tester.tapAt(const Offset(60, 20));
+
+      expect(pageTapped, isTrue);
+    });
+
     testWidgets("opens a block from its button's tap action", (tester) async {
       final semantics = tester.ensureSemantics();
       try {
