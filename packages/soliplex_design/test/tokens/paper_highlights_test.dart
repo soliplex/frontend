@@ -268,40 +268,5 @@ void main() {
         }
       });
     });
-
-    group('matches, painted with multiply', () {
-      for (final (name, fill) in [
-        ('match', PaperHighlights.match),
-        ('activeMatch', PaperHighlights.activeMatch),
-      ]) {
-        test('$name is opaque, which multiply assumes', () {
-          expect(fill.a, 1);
-        });
-
-        test('$name keeps ink legible: AA against the marked paper', () {
-          expect(
-            contrastRatio(_multiply(fill, _ink), _multiply(fill, _paper)),
-            greaterThanOrEqualTo(4.5),
-          );
-        });
-      }
-
-      test('context is paler than match, so a search hit shows inside it', () {
-        expect(
-          PaperHighlights.context.computeLuminance(),
-          greaterThan(PaperHighlights.match.computeLuminance()),
-        );
-      });
-
-      test('the active outline sets the active fill apart from the others', () {
-        expect(
-          contrastRatio(
-            PaperHighlights.activeMatchOutline,
-            PaperHighlights.match,
-          ),
-          greaterThanOrEqualTo(3),
-        );
-      });
-    });
   });
 }

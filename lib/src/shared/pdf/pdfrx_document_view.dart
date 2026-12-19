@@ -498,7 +498,7 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
       zoom: _viewer.currentZoom,
       context: context,
       anchor: anchor,
-      untinted: const [],
+      untinted: _currentMatchOn(page, pageRect),
       lineOf: (box) => lines[box]!,
     );
   }
@@ -600,19 +600,38 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     ];
   }
 
+  /// The rectangles of the search match at [index], on [page], placed in
+  /// the document by [pageRect].
+  List<Rect> _matchRects(int index, PdfPage page, Rect pageRect) => [
+        for (final fragment
+            in _searcher.matches[index].enumerateFragmentBoundingRects())
+          fragment.bounds.toRectInDocument(page: page, pageRect: pageRect),
+      ];
+
+  /// The current search match's rectangles on [page]. Empty when it is on
+  /// another page or there is none.
+  List<Rect> _currentMatchOn(PdfPage page, Rect pageRect) {
+    final index = _searcher.currentIndex;
+    if (index == null ||
+        _searcher.matches[index].pageNumber != page.pageNumber) {
+      return const [];
+    }
+    return _matchRects(index, page, pageRect);
+  }
+
   void _paintMatches(Canvas canvas, Rect pageRect, PdfPage page) {
     final range = _searcher.getMatchesRangeForPage(page.pageNumber);
     if (range == null) return;
-    final others = <Rect>[];
-    final active = <Rect>[];
-    for (var i = range.start; i < range.end; i++) {
-      final rects = _searcher.matches[i].enumerateFragmentBoundingRects().map(
-            (fragment) => fragment.bounds
-                .toRectInDocument(page: page, pageRect: pageRect),
-          );
-      (i == _searcher.currentIndex ? active : others).addAll(rects);
-    }
-    paintPaperMatches(canvas, others: others, active: active);
+    paintPaperMatches(
+      canvas,
+      zoom: _viewer.currentZoom,
+      page: pageRect,
+      others: [
+        for (var i = range.start; i < range.end; i++)
+          if (i != _searcher.currentIndex) _matchRects(i, page, pageRect),
+      ],
+      current: _currentMatchOn(page, pageRect),
+    );
   }
 
   void _onViewerReady(PdfDocument document, PdfViewerController viewer) {

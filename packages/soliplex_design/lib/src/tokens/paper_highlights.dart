@@ -1,7 +1,7 @@
 import 'package:flutter/painting.dart';
 
 /// Highlight colours for marks drawn on a document page: a text selection, a
-/// search match, a cited passage.
+/// search match, a cited passage, a block of indexed text.
 ///
 /// Fixed rather than themed. A page is paper — white, with dark ink — in the
 /// light and the dark theme alike, so a colour picked from the app's palette
@@ -13,7 +13,8 @@ import 'package:flutter/painting.dart';
 ///   marked paper;
 /// - a mark that has to be found on the page by its shape alone reaches 3:1
 ///   against white and against any fill it crosses: a selection handle, a
-///   citation's bar, a search match's outline, the current match's marker.
+///   citation's bar, a search match's outline, the current match's marker,
+///   the frame round a block of indexed text.
 ///
 /// The tests in `test/tokens/paper_highlights_test.dart` hold every value to
 /// those bars.
@@ -62,23 +63,13 @@ abstract final class PaperHighlights {
   /// left margin, with normal blending.
   static const searchCurrentMatchOutline = Color(0xFF3B0764);
 
-  /// A match that is not the current one — another search hit, another cited
-  /// passage. Opaque; painted with [BlendMode.multiply], so ink stays dark
-  /// and paper takes exactly this colour.
-  static const match = Color(0xFFFDE68A);
-
-  /// The current match. Opaque; painted with [BlendMode.multiply], like
-  /// [match], and outlined with [activeMatchOutline].
-  static const activeMatch = Color(0xFFFCD34D);
-
-  /// The context around a cited passage: the rest of what the model read,
-  /// drawn fainter than the passage itself ([activeMatch] and its outline).
-  /// Opaque; painted with [BlendMode.multiply]. Paler than [match], so a
-  /// search hit still stands out inside it.
+  /// A chosen block of indexed text. Opaque; painted with
+  /// [BlendMode.multiply], so ink stays dark and paper takes exactly this
+  /// colour.
   static const context = Color(0xFFFEF3C7);
 
-  /// The outline that sets the current match apart from paper and from the
-  /// other matches, stroked 2 logical pixels wide with normal blending. The
-  /// fills alone are too pale to find by shape against white.
+  /// The frame round each block of indexed text, stroked 1 logical pixel
+  /// wide, and 2 round the chosen block, with normal blending. The fill
+  /// alone is too pale to find by shape against white.
   static const activeMatchOutline = Color(0xFFB45309);
 }

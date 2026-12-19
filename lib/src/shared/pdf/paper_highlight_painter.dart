@@ -4,39 +4,20 @@ import 'dart:ui';
 import 'package:soliplex_design/soliplex_design.dart';
 
 // The painters take rectangles in the canvas's coordinates, already placed
-// on the page. The canvas is scaled by `zoom`, so bar widths and gaps are
-// divided by it and stay the same number of logical pixels on screen.
-// `_bleed` is not: it frames the glyphs, so it is measured on the page and
-// grows with them.
+// on the page. The canvas is scaled by `zoom`. The passage and match
+// painters divide stroke widths, bar widths, gaps and marker sizes by it, so
+// they stay the same number of logical pixels on screen. `_bleed` is not
+// divided: it frames the glyphs, so it is measured on the page and grows
+// with them.
 //
 // Tints multiply, as their tokens were measured: ink stays dark and paper
-// takes the tint's colour. Bars blend normally, over the tints.
+// takes the tint's colour. Lines and outlines blend normally, over the tints.
 //
 // Each tint is drawn as one path, which paints every pixel once, so
 // rectangles that overlap do not stack it. A path operation's cost grows
 // faster than the number of rectangles it takes, so it runs on as few as it
-// can. A tint is clipped round its merged holes, not cut.
-
-/// Paints search matches on a page: [others] in [PaperHighlights.match], the
-/// current one's rectangles, [active], in [PaperHighlights.activeMatch] with
-/// an outline.
-///
-/// The fills multiply, as their tokens were measured: ink stays dark and
-/// paper takes the fill's colour, where pdfrx's own match painter tints the
-/// ink along with the paper. Each set is one path, so a match whose
-/// rectangles overlap — characters on a line — does not stack its tint.
-///
-/// Rectangles are in the canvas's coordinates, already placed on the page.
-void paintPaperMatches(
-  Canvas canvas, {
-  required Iterable<Rect> others,
-  required Iterable<Rect> active,
-}) {
-  _fill(canvas, others, PaperHighlights.match);
-  final activePath = _fill(canvas, active, PaperHighlights.activeMatch);
-  if (activePath == null) return;
-  _outline(canvas, activePath);
-}
+// can. A tint is clipped round its merged holes, not cut. Search matches are
+// merged one match at a time, as a page can hold hundreds.
 
 /// Paints a cited passage on a page.
 ///
@@ -124,6 +105,71 @@ const _laneGap = 2.0;
 /// column's leftmost line.
 const _gap = 4.0;
 
+/// Paints search matches on a page.
+///
+/// The [others], the rectangles of each match, are outlined in
+/// [PaperHighlights.searchMatchOutline], with no fill, so a match shows over
+/// any citation. The [current] match's rectangles take an opaque
+/// [PaperHighlights.searchCurrentMatch] fill, a thicker outline in
+/// [PaperHighlights.searchCurrentMatchOutline], and a marker of the same
+/// colour in the left margin of [page], level with the match's first line.
+/// A match's rectangles that overlap merge into one outline.
+void paintPaperMatches(
+  Canvas canvas, {
+  required double zoom,
+  required Rect page,
+  required List<List<Rect>> others,
+  required List<Rect> current,
+}) {
+  if (others.isNotEmpty) {
+    final outlines = Path();
+    for (final match in others) {
+      outlines.addPath(_merged(match), Offset.zero);
+    }
+    _outline(
+      canvas,
+      outlines,
+      PaperHighlights.searchMatchOutline,
+      width: _matchOutlineWidth / zoom,
+    );
+  }
+  if (current.isEmpty) return;
+  final currentPath = _merged(current);
+  _multiply(canvas, currentPath, PaperHighlights.searchCurrentMatch);
+  _outline(
+    canvas,
+    currentPath,
+    PaperHighlights.searchCurrentMatchOutline,
+    width: _currentOutlineWidth / zoom,
+  );
+  final first = current.reduce((a, b) => a.top <= b.top ? a : b);
+  final left = page.left + _markerInset / zoom;
+  final width = _markerWidth / zoom;
+  final half = _markerHeight / zoom / 2;
+  final middle = first.center.dy;
+  canvas.drawPath(
+    Path()
+      ..moveTo(left, middle - half)
+      ..lineTo(left + width, middle)
+      ..lineTo(left, middle + half)
+      ..close(),
+    Paint()..color = PaperHighlights.searchCurrentMatchOutline,
+  );
+}
+
+/// The outline round a match that is not the current one.
+const _matchOutlineWidth = 1.1;
+
+/// The current match's outline.
+const _currentOutlineWidth = 2.4;
+
+/// The current match's marker, a triangle pointing at its line.
+const _markerWidth = 8.0;
+const _markerHeight = 10.0;
+
+/// The space between the page's left edge and the marker.
+const _markerInset = 4.0;
+
 /// Paints the blocks of recovered text on a page as targets: each of
 /// [blocks] framed by a hairline in [PaperHighlights.activeMatchOutline],
 /// and the [selected] one, if any, filled with [PaperHighlights.context] and
@@ -138,23 +184,38 @@ void paintPaperTextBlocks(
   Rect? selected,
 }) {
   if (selected != null) {
-    _outline(canvas, _fill(canvas, [selected], PaperHighlights.context)!);
+    _outline(
+      canvas,
+      _fill(canvas, [selected], PaperHighlights.context)!,
+      PaperHighlights.activeMatchOutline,
+      width: _outlineWidth,
+    );
   }
   if (blocks.isEmpty) return;
   final path = Path();
   for (final rect in blocks) {
     if (rect != selected) path.addRect(rect.inflate(_bleed));
   }
-  _outline(canvas, path, width: _hairlineWidth);
+  _outline(
+    canvas,
+    path,
+    PaperHighlights.activeMatchOutline,
+    width: _hairlineWidth,
+  );
 }
 
-void _outline(Canvas canvas, Path path, {double width = _outlineWidth}) =>
+void _outline(
+  Canvas canvas,
+  Path path,
+  Color color, {
+  required double width,
+}) =>
     canvas.drawPath(
       path,
       Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = width
-        ..color = PaperHighlights.activeMatchOutline,
+        ..color = color,
     );
 
 /// A target's frame: present, but quieter than a match's outline.

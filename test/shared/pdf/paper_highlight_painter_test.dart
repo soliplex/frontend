@@ -40,6 +40,8 @@ class _RecordingCanvas extends Fake implements Canvas {
       ].isNotEmpty;
 }
 
+int _contours(Path path) => path.computeMetrics().toList().length;
+
 /// The bounds of each of [path]'s contours, left to right.
 List<Rect> _contourBounds(Path path) => [
       for (final metric in path.computeMetrics())
@@ -52,53 +54,7 @@ Rect _ownLine(Rect box) => box;
 void main() {
   const a = Rect.fromLTWH(60, 10, 40, 8);
   const b = Rect.fromLTWH(60, 30, 40, 8);
-
-  test('draws nothing without matches', () {
-    final canvas = _RecordingCanvas();
-    paintPaperMatches(canvas, others: const [], active: const []);
-    expect(canvas.draws, isEmpty);
-  });
-
-  test('fills the other matches once, multiplied, in the match colour', () {
-    final canvas = _RecordingCanvas();
-    paintPaperMatches(canvas, others: const [a, b], active: const []);
-
-    final (path, paint) = canvas.draws.single;
-    expect(paint.color.toARGB32(), PaperHighlights.match.toARGB32());
-    expect(paint.blendMode, BlendMode.multiply);
-    expect(paint.style, PaintingStyle.fill);
-    expect(path.contains(a.center), isTrue);
-    expect(path.contains(b.center), isTrue);
-  });
-
-  test('fills the current match, then outlines it', () {
-    final canvas = _RecordingCanvas();
-    paintPaperMatches(canvas, others: const [b], active: const [a]);
-
-    expect(canvas.draws, hasLength(3));
-    final (_, others) = canvas.draws[0];
-    final (activePath, fill) = canvas.draws[1];
-    final (outlinePath, outline) = canvas.draws[2];
-    expect(others.color.toARGB32(), PaperHighlights.match.toARGB32());
-    expect(fill.color.toARGB32(), PaperHighlights.activeMatch.toARGB32());
-    expect(fill.blendMode, BlendMode.multiply);
-    expect(activePath.contains(a.center), isTrue);
-    expect(activePath.contains(b.center), isFalse);
-    expect(outline.style, PaintingStyle.stroke);
-    expect(outline.strokeWidth, 2);
-    expect(outline.color.toARGB32(),
-        PaperHighlights.activeMatchOutline.toARGB32());
-    expect(outline.blendMode, BlendMode.srcOver);
-    expect(identical(outlinePath, activePath), isTrue);
-  });
-
-  test('reaches a little past the glyphs', () {
-    final canvas = _RecordingCanvas();
-    paintPaperMatches(canvas, others: const [a], active: const []);
-
-    final (path, _) = canvas.draws.single;
-    expect(path.getBounds(), a.inflate(1));
-  });
+  const page = Rect.fromLTWH(0, 0, 200, 300);
 
   group('paintPaperPassage', () {
     test('draws nothing without boxes', () {
@@ -338,6 +294,129 @@ void main() {
       final (bar, _) = canvas.withColor(PaperHighlights.citationBar).single;
       expect(anchorBar.getBounds(), const Rect.fromLTRB(55, 9, 57, 19));
       expect(bar.getBounds(), const Rect.fromLTRB(52, 9, 54, 19));
+    });
+  });
+
+  group('paintPaperMatches', () {
+    (Path, Paint) currentRing(_RecordingCanvas canvas) => canvas
+        .withColor(PaperHighlights.searchCurrentMatchOutline)
+        .firstWhere((d) => d.$2.style == PaintingStyle.stroke);
+    (Path, Paint) currentMarker(_RecordingCanvas canvas) => canvas
+        .withColor(PaperHighlights.searchCurrentMatchOutline)
+        .firstWhere((d) => d.$2.style == PaintingStyle.fill);
+
+    test('draws nothing without matches', () {
+      final canvas = _RecordingCanvas();
+      paintPaperMatches(
+        canvas,
+        zoom: 1,
+        page: page,
+        others: const [],
+        current: const [],
+      );
+      expect(canvas.draws, isEmpty);
+    });
+
+    test('outlines the other matches without a fill', () {
+      final canvas = _RecordingCanvas();
+      paintPaperMatches(
+        canvas,
+        zoom: 1,
+        page: page,
+        others: const [
+          [a],
+          [b]
+        ],
+        current: const [],
+      );
+
+      final (path, outline) = canvas.draws.single;
+      expect(outline.style, PaintingStyle.stroke);
+      expect(outline.strokeWidth, closeTo(1.1, 1e-4));
+      expect(
+        outline.color.toARGB32(),
+        PaperHighlights.searchMatchOutline.toARGB32(),
+      );
+      expect(outline.blendMode, BlendMode.srcOver);
+      expect(path.getBounds(), a.expandToInclude(b).inflate(1));
+    });
+
+    test('outlines a match split into fragments as one shape', () {
+      const left = Rect.fromLTWH(60, 10, 20, 8);
+      const right = Rect.fromLTWH(80, 10, 20, 8);
+      final canvas = _RecordingCanvas();
+      paintPaperMatches(
+        canvas,
+        zoom: 1,
+        page: page,
+        others: const [
+          [left, right]
+        ],
+        current: const [left, right],
+      );
+
+      final (others, _) =
+          canvas.withColor(PaperHighlights.searchMatchOutline).single;
+      expect(_contours(others), 1);
+      expect(_contours(currentRing(canvas).$1), 1);
+    });
+
+    test('fills the current match amber, multiplied, with a thick outline', () {
+      final canvas = _RecordingCanvas();
+      paintPaperMatches(
+        canvas,
+        zoom: 1,
+        page: page,
+        others: const [
+          [b]
+        ],
+        current: const [a],
+      );
+
+      final (fillPath, fill) =
+          canvas.withColor(PaperHighlights.searchCurrentMatch).single;
+      expect(fill.blendMode, BlendMode.multiply);
+      expect(fillPath.getBounds(), a.inflate(1));
+      final (ringPath, ring) = currentRing(canvas);
+      expect(ring.strokeWidth, closeTo(2.4, 1e-4));
+      expect(ringPath.getBounds(), a.inflate(1));
+    });
+
+    test('marks the current match in the left margin, level with it', () {
+      final canvas = _RecordingCanvas();
+      paintPaperMatches(
+        canvas,
+        zoom: 1,
+        page: page,
+        others: const [],
+        current: const [b, a],
+      );
+
+      final (marker, paint) = currentMarker(canvas);
+      final bounds = marker.getBounds();
+      expect(bounds.left, greaterThanOrEqualTo(page.left));
+      expect(bounds.right, lessThan(a.left));
+      expect(bounds.center.dy, closeTo(a.center.dy, 1e-4));
+      expect(paint.blendMode, BlendMode.srcOver);
+    });
+
+    test('keeps strokes and the marker their size on screen at any zoom', () {
+      final canvas = _RecordingCanvas();
+      paintPaperMatches(
+        canvas,
+        zoom: 2,
+        page: page,
+        others: const [
+          [b]
+        ],
+        current: const [a],
+      );
+
+      final (_, others) =
+          canvas.withColor(PaperHighlights.searchMatchOutline).single;
+      expect(others.strokeWidth, closeTo(0.55, 1e-4));
+      expect(currentRing(canvas).$2.strokeWidth, closeTo(1.2, 1e-4));
+      expect(currentMarker(canvas).$1.getBounds().width, closeTo(4, 1e-4));
     });
   });
 
