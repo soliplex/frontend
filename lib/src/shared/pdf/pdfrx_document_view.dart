@@ -16,9 +16,9 @@ import '../browser_menu.dart'
     if (dart.library.js_interop) '../browser_menu_web.dart';
 import '../markdown/launch_markdown_link.dart';
 import '../no_browser_menu.dart';
+import 'indexed_badge.dart';
 import 'only_pages_layout.dart';
 import 'paper_highlight_painter.dart';
-import 'indexed_badge.dart';
 import 'pdf_document_view.dart';
 import 'pdf_runtime.dart' if (dart.library.js_interop) 'pdf_runtime_web.dart';
 import 'pdf_toc.dart';

@@ -73,6 +73,27 @@ void main() {
       return opened;
     }
 
+    test('refuses targets that do not line up with the blocks', () {
+      expect(
+        () => TextBlockTargets(
+          blocks: blocks,
+          blockRects: blockRects,
+          targets: const [],
+          onTap: (_) {},
+        ),
+        throwsAssertionError,
+      );
+      expect(
+        () => TextBlockTargets(
+          blocks: blocks,
+          blockRects: const [],
+          targets: targets,
+          onTap: (_) {},
+        ),
+        throwsAssertionError,
+      );
+    });
+
     Rect buttonRect(String label) =>
         find.semantics.byLabel(label).evaluate().single.rect;
 

@@ -226,7 +226,7 @@ void paintPaperTextBlocks(
   Rect? selected,
 }) {
   final arm = _bracketArm / zoom;
-  Path brackets(Iterable<Rect> marked) {
+  void bracket(Iterable<Rect> marked, {required double width}) {
     final path = Path();
     for (final block in marked) {
       final x = block.right + _bleed + _bracketGap / zoom;
@@ -236,28 +236,20 @@ void paintPaperTextBlocks(
         ..lineTo(x, block.bottom)
         ..lineTo(x - arm, block.bottom);
     }
-    return path;
+    _outline(
+      canvas,
+      path,
+      PaperHighlights.textBlockBracket,
+      width: width / zoom,
+    );
   }
 
   final unselected = [
     for (final block in blocks)
       if (block != selected) block,
   ];
-  if (unselected.isNotEmpty) {
-    _outline(
-      canvas,
-      brackets(unselected),
-      PaperHighlights.textBlockBracket,
-      width: _bracketWidth / zoom,
-    );
-  }
-  if (selected == null) return;
-  _outline(
-    canvas,
-    brackets([selected]),
-    PaperHighlights.textBlockBracket,
-    width: _selectedBracketWidth / zoom,
-  );
+  if (unselected.isNotEmpty) bracket(unselected, width: _bracketWidth);
+  if (selected != null) bracket([selected], width: _selectedBracketWidth);
 }
 
 /// Where to tap each of [blocks], the blocks of indexed text on a page, at
