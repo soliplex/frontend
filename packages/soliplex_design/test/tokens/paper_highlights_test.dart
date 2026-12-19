@@ -300,27 +300,51 @@ void main() {
       });
     });
 
-    group('frames round indexed text', () {
-      test('context is opaque, which multiply assumes', () {
-        expect(PaperHighlights.context.a, 1);
-      });
+    // The PDF viewer paints a bracket over the citation tints, and the
+    // current match and a selection over the bracket. A bracket crosses
+    // them where a gutter is narrower than the bracket.
+    group('brackets beside indexed text', () {
+      const bracket = PaperHighlights.textBlockBracket;
+      const current = PaperHighlights.searchCurrentMatch;
 
-      test('context keeps ink legible: AA against the marked paper', () {
-        for (final ink in [_ink, _greyInk]) {
+      test('are findable against paper and either citation tint', () {
+        for (final background in [
+          _paper,
+          PaperHighlights.citationContext,
+          PaperHighlights.citationAnchor,
+        ]) {
           expect(
-            contrastRatio(
-              _multiply(PaperHighlights.context, ink),
-              _multiply(PaperHighlights.context, _paper),
-            ),
-            greaterThanOrEqualTo(4.5),
+            contrastRatio(bracket, background),
+            greaterThanOrEqualTo(3),
           );
         }
       });
 
-      test('the outline is findable against paper and the chosen block', () {
-        for (final background in [_paper, PaperHighlights.context]) {
+      test('stay findable under the current match', () {
+        expect(
+          contrastRatio(_multiply(current, bracket), current),
+          greaterThanOrEqualTo(3),
+        );
+      });
+
+      test('stay findable under a selection outside a citation', () {
+        Color selected(Color c) =>
+            Color.alphaBlend(PaperHighlights.selection, c);
+        for (final under in [_paper, current]) {
           expect(
-            contrastRatio(PaperHighlights.activeMatchOutline, background),
+            contrastRatio(selected(bracket), selected(under)),
+            greaterThanOrEqualTo(3),
+          );
+        }
+      });
+
+      test('stay findable under a selection inside a citation', () {
+        for (final under in _citedFills) {
+          expect(
+            contrastRatio(
+              _inCitationSelection(bracket),
+              _inCitationSelection(under),
+            ),
             greaterThanOrEqualTo(3),
           );
         }

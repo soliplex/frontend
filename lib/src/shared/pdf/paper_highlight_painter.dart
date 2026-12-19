@@ -4,11 +4,10 @@ import 'dart:ui';
 import 'package:soliplex_design/soliplex_design.dart';
 
 // The painters take rectangles in the canvas's coordinates, already placed
-// on the page. The canvas is scaled by `zoom`. The passage and match
-// painters divide stroke widths, bar widths, gaps and marker sizes by it, so
-// they stay the same number of logical pixels on screen. `_bleed` is not
-// divided: it frames the glyphs, so it is measured on the page and grows
-// with them.
+// on the page. The canvas is scaled by `zoom`, so stroke widths, bar
+// widths, gaps and marker sizes are divided by it and stay the same number
+// of logical pixels on screen. `_bleed` is not: it frames the glyphs, so it
+// is measured on the page and grows with them.
 //
 // Tints multiply, as their tokens were measured: ink stays dark and paper
 // takes the tint's colour. Lines and outlines blend normally, over the tints.
@@ -213,39 +212,66 @@ const _markerHeight = 10.0;
 /// The space between the page's left edge and the marker.
 const _markerInset = 4.0;
 
-/// Paints the blocks of recovered text on a page as targets: each of
-/// [blocks] framed by a hairline in [PaperHighlights.activeMatchOutline],
-/// and the [selected] one, if any, filled with [PaperHighlights.context] and
-/// framed in a heavier line of the same colour.
+/// Paints the blocks of indexed text on a page as brackets, each just right
+/// of its block's text. A gutter narrower than a bracket puts it over the
+/// next block's text.
 ///
-/// The frame keeps the outline token's 3:1 against the page, so each target
-/// can be told from the paper. Rectangles are in the canvas's coordinates,
-/// already placed on the page.
+/// Each of [blocks] gets a bracket in [PaperHighlights.textBlockBracket],
+/// spanning the block's height. The [selected] block, if any, gets a
+/// heavier bracket.
 void paintPaperTextBlocks(
   Canvas canvas, {
-  required Iterable<Rect> blocks,
+  required double zoom,
+  required List<Rect> blocks,
   Rect? selected,
 }) {
-  if (selected != null) {
+  final arm = _bracketArm / zoom;
+  Path brackets(Iterable<Rect> marked) {
+    final path = Path();
+    for (final block in marked) {
+      final x = block.right + _bleed + _bracketGap / zoom;
+      path
+        ..moveTo(x - arm, block.top)
+        ..lineTo(x, block.top)
+        ..lineTo(x, block.bottom)
+        ..lineTo(x - arm, block.bottom);
+    }
+    return path;
+  }
+
+  final unselected = [
+    for (final block in blocks)
+      if (block != selected) block,
+  ];
+  if (unselected.isNotEmpty) {
     _outline(
       canvas,
-      _fill(canvas, [selected], PaperHighlights.context)!,
-      PaperHighlights.activeMatchOutline,
-      width: _outlineWidth,
+      brackets(unselected),
+      PaperHighlights.textBlockBracket,
+      width: _bracketWidth / zoom,
     );
   }
-  if (blocks.isEmpty) return;
-  final path = Path();
-  for (final rect in blocks) {
-    if (rect != selected) path.addRect(rect.inflate(_bleed));
-  }
+  if (selected == null) return;
   _outline(
     canvas,
-    path,
-    PaperHighlights.activeMatchOutline,
-    width: _hairlineWidth,
+    brackets([selected]),
+    PaperHighlights.textBlockBracket,
+    width: _selectedBracketWidth / zoom,
   );
 }
+
+/// The space between the [_bleed] round a block and its bracket's centre
+/// line.
+const _bracketGap = 6.0;
+
+/// The bracket's top and bottom arms, pointing back at the block.
+const _bracketArm = 6.0;
+
+/// A bracket's stroke.
+const _bracketWidth = 2.0;
+
+/// The chosen block's bracket stroke.
+const _selectedBracketWidth = 4.0;
 
 void _outline(
   Canvas canvas,
@@ -261,25 +287,12 @@ void _outline(
         ..color = color,
     );
 
-/// A target's frame: present, but quieter than a match's outline.
-const _hairlineWidth = 1.0;
-
-/// The chosen block's frame.
-const _outlineWidth = 2.0;
-
 void _solid(Canvas canvas, Iterable<Rect> rects, Color color) =>
     canvas.drawPath(_rects(rects), Paint()..color = color);
 
 /// The marks reach a little past the glyphs, so the fill frames the text
 /// rather than cutting through ascenders.
 const _bleed = 1.0;
-
-Path? _fill(Canvas canvas, Iterable<Rect> rects, Color color) {
-  if (rects.isEmpty) return null;
-  final path = _rects(rects.map((rect) => rect.inflate(_bleed)));
-  _multiply(canvas, path, color);
-  return path;
-}
 
 /// [rects] as one path, a contour each.
 Path _rects(Iterable<Rect> rects) {
