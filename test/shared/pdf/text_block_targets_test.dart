@@ -198,5 +198,29 @@ void main() {
       await tester.pump();
       expect(cursor(), isNot(SystemMouseCursors.click));
     });
+
+    testWidgets('moves the hand with a target under a still pointer', (
+      tester,
+    ) async {
+      void open(PdfTextBlock _) {}
+      await pumpTargets(tester, onTap: open);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      await mouse.addPointer(location: const Offset(60, 20));
+      await tester.pump();
+      MouseCursor cursor() =>
+          RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1)!;
+      expect(cursor(), isNot(SystemMouseCursors.click));
+
+      await pumpTargets(
+        tester,
+        targets: [for (final r in targets) r.translate(40, 0)],
+        onTap: open,
+      );
+      expect(cursor(), SystemMouseCursors.click);
+
+      await pumpTargets(tester, onTap: open);
+      expect(cursor(), isNot(SystemMouseCursors.click));
+    });
   });
 }
