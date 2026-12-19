@@ -18,6 +18,7 @@ import '../markdown/launch_markdown_link.dart';
 import '../no_browser_menu.dart';
 import 'only_pages_layout.dart';
 import 'paper_highlight_painter.dart';
+import 'indexed_badge.dart';
 import 'pdf_document_view.dart';
 import 'pdf_runtime.dart' if (dart.library.js_interop) 'pdf_runtime_web.dart';
 import 'pdf_toc.dart';
@@ -550,14 +551,29 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     );
   }
 
-  /// The tap targets of the blocks on [page], placed by [textBlockTargets]
-  /// relative to the page's top-left corner as shown, or none. The viewer
-  /// still pans and zooms over them.
-  List<Widget> _textBlockTargets(
+  List<Widget> _pageOverlays(
     BuildContext context,
     Rect pageRect,
     PdfPage page,
-  ) {
+  ) =>
+      [
+        ..._textBlockTargets(pageRect, page),
+        if (showsIndexedBadge(
+          _textBlocks,
+          framed: _framed,
+          page: page.pageNumber,
+        ))
+          const Positioned(
+            left: SoliplexSpacing.s2,
+            top: SoliplexSpacing.s2,
+            child: IndexedBadge(),
+          ),
+      ];
+
+  /// The tap targets of the blocks on [page], placed by [textBlockTargets]
+  /// relative to the page's top-left corner as shown, or none. The viewer
+  /// still pans and zooms over them.
+  List<Widget> _textBlockTargets(Rect pageRect, PdfPage page) {
     final onTap = widget.request.onTextBlockTap;
     final onPage = _textBlocks?[page.pageNumber];
     if (onTap == null || onPage == null) return const [];
@@ -808,7 +824,7 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
         _paintMatches,
         _paintSelection,
       ],
-      pageOverlaysBuilder: _textBlockTargets,
+      pageOverlaysBuilder: _pageOverlays,
       textSelectionParams: PdfTextSelectionParams(
         enabled: _copyAllowed,
         buildSelectionHandle: selectionHandle,
