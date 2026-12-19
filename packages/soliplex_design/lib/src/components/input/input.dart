@@ -33,6 +33,7 @@ class SoliplexInput extends StatefulWidget {
     this.trailingIcon,
     this.onChanged,
     this.onSubmitted,
+    this.onEditingComplete,
     this.validator,
     this.autovalidateMode,
     this.isPassword = false,
@@ -79,6 +80,11 @@ class SoliplexInput extends StatefulWidget {
 
   final ValueChanged<String>? onChanged;
   final ValueChanged<String>? onSubmitted;
+
+  /// Called when the user submits the field, before [onSubmitted]. When set,
+  /// it replaces the default, which clears the composing region and, for an
+  /// action that completes the field, moves focus off it.
+  final VoidCallback? onEditingComplete;
   final FormFieldValidator<String>? validator;
 
   /// When to run [validator]. Defaults to Material's behaviour
@@ -137,6 +143,7 @@ class _SoliplexInputState extends State<SoliplexInput> {
       autofocus: widget.autofocus,
       onChanged: widget.onChanged,
       onFieldSubmitted: widget.onSubmitted,
+      onEditingComplete: widget.onEditingComplete,
       validator: widget.validator,
       autovalidateMode: widget.autovalidateMode,
       decoration: InputDecoration(

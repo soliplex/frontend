@@ -116,6 +116,7 @@ class PdfViewerPane extends StatefulWidget {
     this.onPageCount,
     this.expand,
     this.fullScreen,
+    this.autofocus = false,
   });
 
   /// The narrowest the viewer gets beside the conversation, and the
@@ -155,7 +156,7 @@ class PdfViewerPane extends StatefulWidget {
 
   /// Fetches the document's text as it was indexed, block by block, OCR
   /// included. Its blocks make a scanned page's paragraphs tappable,
-  /// *Show indexed text* frames them all, and its headings give the
+  /// *Show indexed text* brackets them all, and its headings give the
   /// Contents of a document without an outline. Null offers none of these.
   final Future<List<PdfTextBlock>> Function()? loadIndexedText;
 
@@ -174,6 +175,12 @@ class PdfViewerPane extends StatefulWidget {
 
   /// The header's Full screen / Exit full screen control. Null hides it.
   final PdfFullScreen? fullScreen;
+
+  /// Takes focus as the viewer shows, so its keys work without a click. It
+  /// does nothing while another node in the viewer's focus scope holds
+  /// focus. A viewer in a route of its own needs it, because focus starts
+  /// on the route, above the viewer.
+  final bool autofocus;
 
   @override
   State<PdfViewerPane> createState() => _PdfViewerPaneState();
@@ -232,6 +239,14 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
   String? _downloadStartedFor;
   final _query = TextEditingController();
   final _searchFocus = FocusNode(debugLabel: 'PDF search');
+  final _paneFocus = FocusNode(debugLabel: 'PDF viewer');
+
+  /// The scope's last focused node as the pane deactivates, kept only when it
+  /// is the pane or inside it. A popping route takes focus off its content
+  /// before the pane leaves it. A route claims focus as the pane moves into
+  /// it. Either way [activate] asks for this node back, except in the cases
+  /// it lists.
+  FocusNode? _focusBeforeMove;
 
   /// The View menu's options. Only cited pages starts off, so a citation
   /// opens on the whole document. Once on, it goes off when the reader turns
@@ -633,10 +648,52 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
   }
 
   @override
+  void deactivate() {
+    final last = _paneFocus.enclosingScope?.focusedChild;
+    _focusBeforeMove = last == _paneFocus ||
+            (last != null && _paneFocus.descendants.contains(last))
+        ? last
+        : null;
+    super.deactivate();
+  }
+
+  @override
+  void activate() {
+    super.activate();
+    final focused = _focusBeforeMove;
+    if (focused == null) return;
+    // Asked for even while the node still reads as focused: the route's
+    // claim is pending, and this request replaces it. A node disposed
+    // during the move never takes focus. A pane under another route asks for
+    // nothing, so it never takes focus from that route. The pane's own node
+    // yields to a node outside the pane that the new place remembers, such
+    // as the composer. A presented route autofocuses the pane's own node, and
+    // restoring it beside the chat would take focus from the composer.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !(ModalRoute.isCurrentOf(context) ?? true)) return;
+      final remembered = _paneFocus.enclosingScope?.focusedChild;
+      if (focused == _paneFocus &&
+          remembered != null &&
+          remembered != _paneFocus &&
+          !_paneFocus.descendants.contains(remembered)) {
+        return;
+      }
+      final selection = _query.selection;
+      focused.requestFocus();
+      // On the web and desktop, a single-line field selects its whole text
+      // as it takes focus. The move is not the reader's doing, so the search
+      // field gets back the selection it had.
+      FocusManager.instance.applyFocusChangesIfNeeded();
+      if (_searchFocus.hasPrimaryFocus) _query.selection = selection;
+    });
+  }
+
+  @override
   void dispose() {
     _stopWatching?.call();
     _query.dispose();
     _searchFocus.dispose();
+    _paneFocus.dispose();
     super.dispose();
   }
 
@@ -891,19 +948,26 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
     if (load is PdfLoadUri) unawaited(launchMarkdownLink(load.uri.toString()));
   }
 
-  void _toggleSearch() {
+  void _toggleSearch() => _searching ? _closeSearch() : _openSearch();
+
+  /// Opens the search with the field focused. When it is open already, the
+  /// field takes focus with its query selected, so typing replaces it.
+  void _openSearch() {
     if (_searching) {
-      _closeSearch();
-    } else {
-      setState(() => _searching = true);
-      // Asked for rather than autofocused: autofocus yields to whatever
-      // already holds focus in the scope — the composer, beside the chat.
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _searching) _searchFocus.requestFocus();
-      });
+      _searchFocus.requestFocus();
+      _query.selection =
+          TextSelection(baseOffset: 0, extentOffset: _query.text.length);
+      return;
     }
+    setState(() => _searching = true);
+    // Asked for rather than autofocused. Autofocus yields to whatever already
+    // holds focus in the scope, such as the composer beside the chat.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _searching) _searchFocus.requestFocus();
+    });
   }
 
+  /// Clears the query and closes the search. The cited passage stays marked.
   void _closeSearch() {
     if (!_searching) return;
     _query.clear();
@@ -958,18 +1022,80 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
   Widget build(BuildContext context) {
     final document = _document;
     final controls = _headerControls;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final layout = layOutPdfHeader(
-          width: constraints.maxWidth,
-          buttonWidth: pdfHeaderButtonWidth(Theme.of(context)),
-          controls: controls,
-          moreHasOwnEntries: _canOpenExternally,
-        );
-        return _content(context, document, controls, layout);
+    // The key handler runs only while focus is inside the pane. On the web,
+    // a handled key never reaches the browser's own find. The pane is never
+    // a Tab stop. It adds no semantics. Focus's semantics node absorbs the
+    // labels of children without a node of their own.
+    return Focus(
+      focusNode: _paneFocus,
+      autofocus: widget.autofocus,
+      skipTraversal: true,
+      includeSemantics: false,
+      onKeyEvent: (node, event) {
+        final document = _document;
+        if (document == null) return KeyEventResult.ignored;
+        final keyboard = HardwareKeyboard.instance;
+        if (_findShortcut.accepts(event, keyboard)) {
+          _openSearch();
+          return KeyEventResult.handled;
+        }
+        if (_searching && _findNext.accepts(event, keyboard)) {
+          unawaited(document.nextMatch());
+          return KeyEventResult.handled;
+        }
+        if (_searching && _findPrevious.accepts(event, keyboard)) {
+          unawaited(document.previousMatch());
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
       },
+      // A press on a spot in the pane that takes no focus of its own puts
+      // focus in the pane on release, so its keys work. A text field that
+      // still holds focus keeps it. On the desktop and the web a press
+      // outside a text field unfocuses it first. In the iOS and Android apps
+      // a finger tap does not.
+      child: Listener(
+        onPointerUp: (_) {
+          final primary = FocusManager.instance.primaryFocus;
+          final inTextField =
+              primary?.context?.findAncestorWidgetOfExactType<EditableText>() !=
+                  null;
+          if (!_paneFocus.hasFocus && !inTextField) _paneFocus.requestFocus();
+        },
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final layout = layOutPdfHeader(
+              width: constraints.maxWidth,
+              buttonWidth: pdfHeaderButtonWidth(Theme.of(context)),
+              controls: controls,
+              moreHasOwnEntries: _canOpenExternally,
+            );
+            return _content(context, document, controls, layout);
+          },
+        ),
+      ),
     );
   }
+
+  static SingleActivator get _findShortcut =>
+      _platformShortcut(LogicalKeyboardKey.keyF);
+  static SingleActivator get _findNext =>
+      _platformShortcut(LogicalKeyboardKey.keyG);
+  static SingleActivator get _findPrevious =>
+      _platformShortcut(LogicalKeyboardKey.keyG, shift: true);
+
+  /// [key] with Cmd on Apple platforms and with Ctrl elsewhere. Ctrl+F on a
+  /// Mac moves the caret in a text field.
+  static SingleActivator _platformShortcut(
+    LogicalKeyboardKey key, {
+    bool shift = false,
+  }) =>
+      switch (defaultTargetPlatform) {
+        TargetPlatform.macOS ||
+        TargetPlatform.iOS =>
+          SingleActivator(key, meta: true, shift: shift),
+        _ => SingleActivator(key, control: true, shift: shift),
+      };
 
   Widget _content(
     BuildContext context,
@@ -1022,6 +1148,7 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
               query: _query,
               focusNode: _searchFocus,
               document: document,
+              onClose: _closeSearch,
             ),
           if (_download case final download? when !_pageOffersDownload)
             _DownloadNotice(
@@ -1714,20 +1841,51 @@ class _Header extends StatelessWidget {
   }
 }
 
+/// Finds text in the document. Enter or F3 steps to the next match and,
+/// with Shift, to the previous one. Escape closes the search.
 class _SearchBar extends StatelessWidget {
   const _SearchBar({
     required this.query,
     required this.focusNode,
     required this.document,
+    required this.onClose,
   });
 
   final TextEditingController query;
   final FocusNode focusNode;
   final PdfDocumentController document;
+  final VoidCallback onClose;
+
+  void _step({required bool back}) =>
+      unawaited(back ? document.previousMatch() : document.nextMatch());
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    // Escape reaches the search as the app's DismissIntent, which the field
+    // forwards up the tree when it has no toolbar showing.
+    return Actions(
+      actions: {
+        DismissIntent: CallbackAction<DismissIntent>(
+          onInvoke: (_) {
+            onClose();
+            return null;
+          },
+        ),
+      },
+      child: CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.f3): () =>
+              _step(back: false),
+          const SingleActivator(LogicalKeyboardKey.f3, shift: true): () =>
+              _step(back: true),
+        },
+        child: _searchRow(theme),
+      ),
+    );
+  }
+
+  Widget _searchRow(ThemeData theme) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(
         SoliplexSpacing.s3,
@@ -1744,7 +1902,10 @@ class _SearchBar extends StatelessWidget {
               hintText: 'Search in document',
               leadingIcon: const Icon(Icons.search),
               onChanged: document.search,
-              onSubmitted: (_) => unawaited(document.nextMatch()),
+              textInputAction: TextInputAction.search,
+              // Keeps the field focused, so the next Enter steps again.
+              onEditingComplete: () =>
+                  _step(back: HardwareKeyboard.instance.isShiftPressed),
             ),
           ),
           const SizedBox(width: SoliplexSpacing.s2),
@@ -1771,7 +1932,15 @@ class _SearchBar extends StatelessWidget {
               return Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(label, style: theme.textTheme.labelMedium),
+                  Semantics(
+                    container: true,
+                    liveRegion: true,
+                    label: current == null
+                        ? null
+                        : 'Match ${current + 1} of ${s.matchCount}',
+                    excludeSemantics: current != null,
+                    child: Text(label, style: theme.textTheme.labelMedium),
+                  ),
                   IconButton(
                     tooltip: 'Previous match',
                     icon: const Icon(Icons.keyboard_arrow_up),

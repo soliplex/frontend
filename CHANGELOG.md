@@ -8,6 +8,29 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 
 ## [Unreleased]
 
+### Added
+
+- In the PDF viewer's search, F3 steps to the next match. Shift+Enter and
+  Shift+F3 step to the previous one. On a Mac keyboard, F3 may need Fn
+  held. Escape closes the search and keeps the cited passage marked.
+- Cmd+F on macOS and iOS, and Ctrl+F elsewhere, opens the PDF viewer's
+  search while focus is in the viewer. A viewer in a dialog, on a page of
+  its own or in full screen takes focus as it opens. A click on a spot in
+  the viewer that takes no focus of its own puts focus in the viewer,
+  unless a text field such as the composer holds it. Typing after such a
+  click reaches the composer, unless the page held focus before it. Focus
+  in the viewer's search field or page stays there as the viewer moves
+  between the side of the chat and a dialog or full screen. A move between
+  a dialog and full screen leaves focus on the viewer, and Cmd+F or Ctrl+F
+  puts it back in the search. With the search open, the same keys select
+  the query.
+- Cmd+G on macOS and iOS, and Ctrl+G elsewhere, steps to the next match
+  in the PDF viewer's search. With Shift, it steps to the previous one.
+  The keys work anywhere in the viewer while the search is open.
+- In the PDF viewer's search, screen readers announce the result as it
+  changes, such as "Match 2 of 5" or "No matches". The Linux build makes
+  no announcement.
+
 ### Changed
 
 - A cited passage in the PDF viewer has a pale green tint round a pale
@@ -46,9 +69,14 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   the next block's text.
 - `PaperHighlights` adds `textBlockBracket` (`#92400E`) and drops `context`
   and `activeMatchOutline`.
+- The on-screen keyboard's action key in the PDF viewer's search is the
+  Search action.
 
 ### Fixed
 
+- Enter in the PDF viewer's search, and the on-screen keyboard's Search
+  action, keep focus in the search field and the keyboard open. The next press
+  steps to the next match.
 - The default palettes' error red meets WCAG AA contrast in both themes.
   Error text and error borders read at 4.5:1 or better on the page, on
   cards and inputs, and in dialogs. The light error red is `#BE123C`. The

@@ -1031,6 +1031,7 @@ class _RoomScreenState extends State<RoomScreen> {
           target,
           page: 1,
           onClose: close,
+          autofocus: true,
           onQuoteAdded: () => ScaffoldMessenger.of(viewerContext)
             ..hideCurrentSnackBar()
             ..showSnackBar(
@@ -1508,7 +1509,7 @@ class _RoomScreenState extends State<RoomScreen> {
       }
       return false;
     }
-    if (_pdfPaneFocus.hasFocus) return false;
+    if (_pdfPaneHoldsKeys) return false;
     if (_a2uiSurfaceHasFocus) return false;
     if (!_roomIsFrontmost) return false;
     if (isPasteChord()) {
@@ -1536,6 +1537,14 @@ class _RoomScreenState extends State<RoomScreen> {
     _chatFocusNode.requestFocus();
     return false;
   }
+
+  /// Whether a node inside the PDF viewer beside the chat holds focus, such
+  /// as its search field or its page. The viewer's own node, the one directly
+  /// under [_pdfPaneFocus], takes focus from a press on a spot that takes
+  /// none. It uses no typed text, so typing still reaches the composer.
+  bool get _pdfPaneHoldsKeys =>
+      _pdfPaneFocus.hasFocus &&
+      FocusManager.instance.primaryFocus?.parent != _pdfPaneFocus;
 
   /// Whether the composer would take pasted text right now, reading the same
   /// state the chat input renders itself from.
@@ -2329,6 +2338,7 @@ class _RoomScreenState extends State<RoomScreen> {
                               target,
                               page: _pdfPage,
                               onClose: _closePdf,
+                              autofocus: false,
                             ),
                           ),
                         ),
@@ -2352,6 +2362,7 @@ class _RoomScreenState extends State<RoomScreen> {
                             target,
                             page: _pdfPage,
                             onClose: _closePdf,
+                            autofocus: false,
                             fullScreen: PdfFullScreen(
                               exit: false,
                               onPressed: _enterFullScreen,
@@ -2564,6 +2575,7 @@ class _RoomScreenState extends State<RoomScreen> {
     VoidCallback? onQuoteAdded,
     PdfFullScreen? fullScreen,
     PdfExpand? expand,
+    required bool autofocus,
   }) {
     final api = widget.serverEntry.connection.api;
     if (target is CitationPdfTarget) {
@@ -2592,6 +2604,7 @@ class _RoomScreenState extends State<RoomScreen> {
           onQuoteAdded: onQuoteAdded,
           fullScreen: fullScreen,
           expand: expand,
+          autofocus: autofocus,
         ),
       );
     }
@@ -2603,6 +2616,7 @@ class _RoomScreenState extends State<RoomScreen> {
       onQuoteAdded: onQuoteAdded,
       fullScreen: fullScreen,
       expand: expand,
+      autofocus: autofocus,
     );
   }
 
@@ -2618,6 +2632,7 @@ class _RoomScreenState extends State<RoomScreen> {
     void Function(int pageCount)? onPageCount,
     PdfFullScreen? fullScreen,
     PdfExpand? expand,
+    required bool autofocus,
   }) =>
       PdfViewerPane(
         source: source,
@@ -2646,6 +2661,7 @@ class _RoomScreenState extends State<RoomScreen> {
         download: _pdfDownloadFor(target),
         fullScreen: fullScreen,
         expand: expand,
+        autofocus: autofocus,
       );
 
   /// [target]'s download, the one its row in the files panel shows when a
@@ -2745,6 +2761,7 @@ class _RoomScreenState extends State<RoomScreen> {
               target,
               page: _pdfPage,
               onClose: close,
+              autofocus: true,
               fullScreen: atDialogWidths
                   ? PdfFullScreen(
                       exit: fullScreen,

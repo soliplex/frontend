@@ -1756,6 +1756,486 @@ void main() {
       expect(find.byType(TextField), findsNothing);
     });
 
+    Future<void> searchWithMatches(
+      WidgetTester tester, {
+      PdfPassage? passage,
+    }) async {
+      await pump(tester, bytesSource(), passage: passage);
+      await tester.pump();
+      views.ready();
+      await tester.pump();
+      await tester.tap(find.byTooltip('Search in document'));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'retrieval');
+      views.document.report(
+        const PdfViewStatus(matchCount: 47, currentMatch: 15),
+      );
+      await tester.pump();
+      views.document.calls.clear();
+    }
+
+    testWidgets('labels the keyboard action Search', (tester) async {
+      await searchWithMatches(tester);
+
+      expect(
+        tester.testTextInput.setClientArgs?['inputAction'],
+        TextInputAction.search.toString(),
+      );
+    });
+
+    testWidgets('Enter steps forward and Shift+Enter back', (tester) async {
+      await searchWithMatches(tester);
+
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+
+      expect(views.document.calls, ['nextMatch', 'previousMatch']);
+    });
+
+    testWidgets('F3 steps forward and Shift+F3 back', (tester) async {
+      await searchWithMatches(tester);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.f3);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.f3);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+
+      expect(views.document.calls, ['nextMatch', 'previousMatch']);
+    });
+
+    testWidgets('Escape clears the search and keeps the passage',
+        (tester) async {
+      const passage = PdfPassage(
+        anchor: [
+          PdfPassageBox(page: 1, left: 10, top: 700, right: 200, bottom: 680),
+        ],
+      );
+      await searchWithMatches(tester, passage: passage);
+      final shown = [...views.document.passages];
+      expect(shown, contains(passage));
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+
+      expect(views.document.searches.last, '');
+      expect(find.byType(TextField), findsNothing);
+      expect(views.document.passages, shown);
+    });
+
+    testWidgets('announces the current match politely', (tester) async {
+      final semantics = tester.ensureSemantics();
+      try {
+        await searchWithMatches(tester);
+
+        final node =
+            tester.getSemantics(find.bySemanticsLabel('Match 16 of 47'));
+        expect(node.flagsCollection.isLiveRegion, isTrue);
+      } finally {
+        semantics.dispose();
+      }
+    });
+
+    testWidgets('announces a search with no current match', (tester) async {
+      final semantics = tester.ensureSemantics();
+      try {
+        await searchWithMatches(tester);
+        views.document.report(const PdfViewStatus());
+        await tester.pump();
+
+        final node = tester.getSemantics(find.bySemanticsLabel('No matches'));
+        expect(node.flagsCollection.isLiveRegion, isTrue);
+      } finally {
+        semantics.dispose();
+      }
+    });
+
+    /// Pumps the pane with [beside] to its left, and opens its document.
+    /// The pane moves to a new parent as [moved] turns true. Returns the
+    /// home route's context.
+    Future<BuildContext> pumpWithBeside(
+      WidgetTester tester,
+      Widget beside, {
+      required ValueNotifier<bool> moved,
+    }) async {
+      final paneKey = GlobalKey();
+      late BuildContext home;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: soliplexLightTheme(),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) {
+                home = context;
+                return ValueListenableBuilder(
+                  valueListenable: moved,
+                  builder: (context, isMoved, _) {
+                    final pane = PdfViewerPane(
+                      key: paneKey,
+                      source: bytesSource(),
+                      documentViewFactory: views.call,
+                      onClose: () {},
+                    );
+                    return Row(
+                      children: [
+                        SizedBox(width: 200, child: beside),
+                        Expanded(
+                          child: isMoved ? KeyedSubtree(child: pane) : pane,
+                        ),
+                      ],
+                    );
+                  },
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      views.ready();
+      await tester.pump();
+      return home;
+    }
+
+    for (final (last, inPane) in [('beside it', false), ('in it', true)]) {
+      testWidgets(
+          'a move under a dialog leaves focus in the dialog, with focus last '
+          '$last', (tester) async {
+        final moved = ValueNotifier(false);
+        addTearDown(moved.dispose);
+        final outside = FocusNode();
+        addTearDown(outside.dispose);
+        final inDialog = FocusNode();
+        addTearDown(inDialog.dispose);
+        final home = await pumpWithBeside(
+          tester,
+          TextField(focusNode: outside),
+          moved: moved,
+        );
+        await tester.tap(find.byType(TextField));
+        await tester.pump();
+        expect(outside.hasPrimaryFocus, isTrue);
+        if (inPane) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pump();
+          expect(
+            FocusManager.instance.primaryFocus?.context
+                ?.findAncestorWidgetOfExactType<PdfViewerPane>(),
+            isNotNull,
+          );
+        }
+        unawaited(
+          showDialog<void>(
+            context: home,
+            builder: (_) => Dialog(
+              child: TextField(focusNode: inDialog, autofocus: true),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(inDialog.hasPrimaryFocus, isTrue);
+        final pane = tester.state(find.byType(PdfViewerPane));
+
+        moved.value = true;
+        await tester.pumpAndSettle();
+
+        expect(tester.state(find.byType(PdfViewerPane)), same(pane));
+        expect(inDialog.hasPrimaryFocus, isTrue);
+      });
+    }
+
+    group('find shortcut', () {
+      bool focusInPane() =>
+          FocusManager.instance.primaryFocus?.context
+              ?.findAncestorWidgetOfExactType<PdfViewerPane>() !=
+          null;
+
+      /// A spot in the header between its controls, which takes no focus.
+      Offset blankHeaderSpot(WidgetTester tester) {
+        final copy = tester.getRect(find.byTooltip('Copy file name'));
+        final zoom = tester.getRect(find.byTooltip('Zoom out'));
+        expect(copy.right, lessThan(zoom.left), reason: 'a gap between');
+        return Offset((copy.right + zoom.left) / 2, zoom.center.dy);
+      }
+
+      /// Pumps the pane, opens its document when [ready], and tabs to the
+      /// pane's first control, so focus is inside the pane.
+      Future<void> focusPane(WidgetTester tester, {bool ready = true}) async {
+        await pump(tester, bytesSource());
+        await tester.pump();
+        if (ready) {
+          views.ready();
+          await tester.pump();
+        }
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+        expect(
+          focusInPane(),
+          isTrue,
+          reason: 'a control in the pane holds focus',
+        );
+      }
+
+      /// Presses [key] with [held] down. Returns whether the app handled
+      /// [key], which keeps it from the browser on the web.
+      Future<bool> press(
+        WidgetTester tester,
+        LogicalKeyboardKey key, {
+        required List<LogicalKeyboardKey> held,
+      }) async {
+        for (final modifier in held) {
+          await tester.sendKeyDownEvent(modifier);
+        }
+        final handled = await tester.sendKeyDownEvent(key);
+        await tester.sendKeyUpEvent(key);
+        for (final modifier in held.reversed) {
+          await tester.sendKeyUpEvent(modifier);
+        }
+        // Cmd+F's field asks for focus after the frame that builds it.
+        await tester.pump();
+        await tester.pump();
+        return handled;
+      }
+
+      Future<bool> pressF(WidgetTester tester, LogicalKeyboardKey modifier) =>
+          press(tester, LogicalKeyboardKey.keyF, held: [modifier]);
+
+      EditableText field(WidgetTester tester) =>
+          tester.widget<EditableText>(find.byType(EditableText));
+
+      testWidgets('Tab skips the pane itself', (tester) async {
+        await focusPane(tester);
+
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          isNot('PDF viewer'),
+        );
+      });
+
+      testWidgets(
+        'Cmd+F opens the search with the field focused',
+        (tester) async {
+          await focusPane(tester);
+
+          expect(await pressF(tester, LogicalKeyboardKey.metaLeft), isTrue);
+
+          expect(find.byType(TextField), findsOneWidget);
+          expect(field(tester).focusNode.hasFocus, isTrue);
+        },
+        variant: TargetPlatformVariant(
+          const {TargetPlatform.macOS, TargetPlatform.iOS},
+        ),
+      );
+
+      testWidgets(
+        'Ctrl+F opens the search with the field focused',
+        (tester) async {
+          await focusPane(tester);
+
+          await pressF(tester, LogicalKeyboardKey.controlLeft);
+
+          expect(find.byType(TextField), findsOneWidget);
+          expect(field(tester).focusNode.hasFocus, isTrue);
+        },
+        variant: TargetPlatformVariant.only(TargetPlatform.windows),
+      );
+
+      testWidgets(
+        'Ctrl+F on a Mac opens nothing',
+        (tester) async {
+          await focusPane(tester);
+
+          await pressF(tester, LogicalKeyboardKey.controlLeft);
+
+          expect(find.byType(TextField), findsNothing);
+        },
+        variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+      );
+
+      Future<void> searchFor(WidgetTester tester, String query) async {
+        await focusPane(tester);
+        await tester.tap(find.byTooltip('Search in document'));
+        await tester.pump();
+        await tester.enterText(find.byType(TextField), query);
+      }
+
+      testWidgets(
+        'Cmd+F with the search open focuses the field again',
+        (tester) async {
+          await searchFor(tester, 'retrieval');
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pump();
+          expect(field(tester).focusNode.hasFocus, isFalse);
+
+          await pressF(tester, LogicalKeyboardKey.metaLeft);
+
+          expect(field(tester).focusNode.hasFocus, isTrue);
+        },
+        variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+      );
+
+      testWidgets(
+        'Cmd+F after a click on blank header focuses the field again',
+        (tester) async {
+          await searchFor(tester, 'retrieval');
+          await tester.tapAt(blankHeaderSpot(tester));
+          await tester.pump();
+          expect(field(tester).focusNode.hasFocus, isFalse);
+
+          expect(await pressF(tester, LogicalKeyboardKey.metaLeft), isTrue);
+
+          expect(field(tester).focusNode.hasFocus, isTrue);
+        },
+        variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+      );
+
+      testWidgets(
+        'Cmd+F after a click on the pane takes focus from a button beside it',
+        (tester) async {
+          final moved = ValueNotifier(false);
+          addTearDown(moved.dispose);
+          final button = FocusNode();
+          addTearDown(button.dispose);
+          await pumpWithBeside(
+            tester,
+            TextButton(
+              focusNode: button,
+              onPressed: () {},
+              child: const Text('Beside'),
+            ),
+            moved: moved,
+          );
+          button.requestFocus();
+          await tester.pump();
+          await tester.tapAt(
+            blankHeaderSpot(tester),
+            kind: PointerDeviceKind.mouse,
+          );
+          await tester.pump();
+
+          expect(await pressF(tester, LogicalKeyboardKey.metaLeft), isTrue);
+
+          expect(field(tester).focusNode.hasFocus, isTrue);
+        },
+        variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+      );
+
+      testWidgets('a drag across the pane focuses it', (tester) async {
+        await pump(tester, bytesSource());
+        await tester.pump();
+        views.ready();
+        await tester.pump();
+
+        await tester.dragFrom(blankHeaderSpot(tester), const Offset(0, 200));
+        await tester.pump();
+
+        expect(focusInPane(), isTrue);
+      });
+
+      // The field already holds focus, so its select-all on focus does not
+      // run.
+      testWidgets(
+        'Cmd+F in the search field selects the whole query',
+        (tester) async {
+          await searchFor(tester, 'retrieval');
+          expect(
+            field(tester).controller.selection,
+            const TextSelection.collapsed(offset: 9),
+          );
+
+          await pressF(tester, LogicalKeyboardKey.metaLeft);
+
+          expect(
+            field(tester).controller.selection,
+            const TextSelection(baseOffset: 0, extentOffset: 9),
+          );
+        },
+        variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+      );
+
+      testWidgets(
+        'Cmd+F before the document opens leaves the search closed',
+        (tester) async {
+          await focusPane(tester, ready: false);
+
+          expect(await pressF(tester, LogicalKeyboardKey.metaLeft), isFalse);
+          views.ready();
+          await tester.pump();
+
+          expect(find.byType(TextField), findsNothing);
+        },
+        variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+      );
+
+      for (final (name, modifier, platforms) in [
+        (
+          'Cmd',
+          LogicalKeyboardKey.metaLeft,
+          {TargetPlatform.macOS, TargetPlatform.iOS},
+        ),
+        ('Ctrl', LogicalKeyboardKey.controlLeft, {TargetPlatform.windows}),
+      ]) {
+        testWidgets(
+          '$name+G steps forward and Shift+$name+G back, in the field and out',
+          (tester) async {
+            await searchWithMatches(tester);
+            final shift = LogicalKeyboardKey.shiftLeft;
+            final g = LogicalKeyboardKey.keyG;
+            expect(field(tester).focusNode.hasFocus, isTrue);
+            expect(await press(tester, g, held: [modifier]), isTrue);
+            expect(await press(tester, g, held: [shift, modifier]), isTrue);
+
+            await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+            await tester.pump();
+            expect(field(tester).focusNode.hasFocus, isFalse);
+            expect(await press(tester, g, held: [modifier]), isTrue);
+            expect(await press(tester, g, held: [shift, modifier]), isTrue);
+
+            expect(views.document.calls, [
+              'nextMatch',
+              'previousMatch',
+              'nextMatch',
+              'previousMatch',
+            ]);
+          },
+          variant: TargetPlatformVariant(platforms),
+        );
+      }
+
+      testWidgets(
+        'Ctrl+G on a Mac does not step',
+        (tester) async {
+          await searchWithMatches(tester);
+
+          final handled = await press(
+            tester,
+            LogicalKeyboardKey.keyG,
+            held: [LogicalKeyboardKey.controlLeft],
+          );
+
+          expect(handled, isFalse);
+          expect(views.document.calls, isEmpty);
+        },
+        variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+      );
+
+      testWidgets(
+        'Cmd+G and Shift+Cmd+G with the search closed pass the key on',
+        (tester) async {
+          await focusPane(tester);
+          final meta = LogicalKeyboardKey.metaLeft;
+          final shift = LogicalKeyboardKey.shiftLeft;
+          final g = LogicalKeyboardKey.keyG;
+
+          expect(await press(tester, g, held: [meta]), isFalse);
+          expect(await press(tester, g, held: [shift, meta]), isFalse);
+          expect(views.document.calls, isEmpty);
+        },
+        variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+      );
+    });
+
     // With pages hidden, a search finds matches without going to one.
     for (final (count, label) in [(3, '3 matches'), (1, '1 match')]) {
       testWidgets('counts $label while none is chosen', (tester) async {

@@ -1,9 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart' show FilePickerPlatform;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:soliplex_agent/soliplex_agent.dart';
@@ -27,6 +27,7 @@ import 'package:soliplex_frontend/src/modules/room/upload_tracker_registry.dart'
 import '../../../helpers/fake_platform_file.dart';
 import '../../../helpers/fakes.dart';
 import '../../../helpers/held_file_picker.dart';
+import '../../../helpers/pdf_search_keys.dart';
 import '../../../helpers/test_server_entry.dart';
 import '../../../shared/pdf/fake_pdf_document.dart';
 
@@ -310,6 +311,27 @@ void main() {
         expect(find.byType(PdfViewerPane), findsOneWidget);
         expect(find.byType(FilePreviewPage), findsNothing);
       });
+
+      testWidgets(
+        'Cmd+F searches a room upload as soon as its viewer shows',
+        (tester) async {
+          final views = FakePdfDocumentViews(readyOnBuild: true);
+          final api = FakeSoliplexApi()
+            ..nextRoomUploads = [
+              FileUpload(
+                filename: 'shared.pdf',
+                url: Uri.parse('https://example.com/shared.pdf'),
+              ),
+            ]
+            ..roomUploadBytes['shared.pdf'] = Uint8List.fromList([1, 2, 3]);
+          await pumpAs(tester, api, pdfDocumentViewFactory: views.call);
+          await tester.tap(find.text('shared.pdf'));
+          await tester.pumpAndSettle();
+
+          await expectCmdFOpensSearch(tester);
+        },
+        variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+      );
 
       testWidgets('the PDF viewer offers no Expand: no chat is beside it',
           (tester) async {
@@ -1255,6 +1277,32 @@ void main() {
         'room-1/null/d1',
       );
     });
+
+    testWidgets(
+      'Cmd+F searches a document as soon as its viewer shows',
+      (tester) async {
+        final api = _DocumentFilesApi()
+          ..nextRoom = _testRoom
+          ..nextDocuments = const [
+            RagDocument(id: 'd1', title: 'Report', uri: '/docs/report.pdf'),
+          ];
+        final views = FakePdfDocumentViews(readyOnBuild: true);
+        await tester.pumpWidget(
+          _buildScreen(api: api, pdfDocumentViewFactory: views.call),
+        );
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          find.byTooltip('Open'),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.tap(find.byTooltip('Open'));
+        await tester.pumpAndSettle();
+
+        await expectCmdFOpensSearch(tester);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
 
     testWidgets('shows retry button on documents error', (tester) async {
       final api = FakeSoliplexApi()
