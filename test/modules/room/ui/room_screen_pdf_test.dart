@@ -35,6 +35,7 @@ import 'package:soliplex_frontend/src/stores/run_registry.dart';
 import 'package:soliplex_logging/soliplex_logging.dart';
 
 import '../../../helpers/fakes.dart';
+import '../../../helpers/pdf_search_keys.dart';
 import '../../../helpers/test_server_entry.dart';
 import '../../../shared/pdf/fake_pdf_document.dart';
 
@@ -1702,22 +1703,6 @@ void main() {
       expect(find.byType(ChatInput, skipOffstage: false), findsOneWidget);
     }
 
-    /// Presses Cmd+F with no click first, and expects the viewer's search
-    /// open with its field focused.
-    Future<void> expectCmdFOpensSearch(WidgetTester tester) async {
-      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
-      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
-      await tester.pumpAndSettle();
-
-      final field = find.descendant(
-        of: find.byType(PdfViewerPane),
-        matching: find.byType(EditableText),
-      );
-      expect(field, findsOneWidget);
-      expect(tester.widget<EditableText>(field).focusNode.hasFocus, isTrue);
-    }
-
     testWidgets(
         'beside the chat, Full screen shows the same viewer as a page, chat '
         'kept mounted', (tester) async {
@@ -1744,18 +1729,59 @@ void main() {
         (tester) async {
       await openAt(tester, const Size(1600, 900));
       await tapTooltip(tester, 'Search in document');
-      final field = find.descendant(
-        of: find.byType(PdfViewerPane),
-        matching: find.byType(EditableText),
-      );
-      await tester.enterText(field, 'passage');
-      expect(tester.widget<EditableText>(field).focusNode.hasFocus, isTrue);
+      await tester.enterText(pdfSearchField, 'passage');
+      expect(pdfSearchFieldFocused(tester), isTrue);
 
       setWindow(tester, const Size(900, 800));
       await tester.pumpAndSettle();
 
       expect(inDialog, findsOneWidget);
-      expect(tester.widget<EditableText>(field).focusNode.hasFocus, isTrue);
+      expect(pdfSearchFieldFocused(tester), isTrue);
+    });
+
+    testWidgets('the search field keeps focus as the viewer moves beside',
+        (tester) async {
+      await openAt(tester, const Size(900, 800));
+      await tapTooltip(tester, 'Search in document');
+      await tester.enterText(pdfSearchField, 'passage');
+
+      setWindow(tester, const Size(1600, 900));
+      await tester.pumpAndSettle();
+
+      expect(inDialog, findsNothing);
+      expect(find.byType(ChatInput), findsOneWidget, reason: 'beside');
+      expect(pdfSearchFieldFocused(tester), isTrue);
+    });
+
+    testWidgets(
+      'the search field keeps its caret as the viewer moves beside',
+      (tester) async {
+        await openAt(tester, const Size(900, 800));
+        await tapTooltip(tester, 'Search in document');
+        await tester.enterText(pdfSearchField, 'passage');
+        final query = tester.widget<EditableText>(pdfSearchField).controller;
+        query.selection = const TextSelection.collapsed(offset: 3);
+
+        setWindow(tester, const Size(1600, 900));
+        await tester.pumpAndSettle();
+
+        expect(pdfSearchFieldFocused(tester), isTrue);
+        expect(query.selection, const TextSelection.collapsed(offset: 3));
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
+
+    testWidgets('the search field keeps focus as full screen ends',
+        (tester) async {
+      await openAt(tester, const Size(1600, 900));
+      await tapTooltip(tester, 'Full screen');
+      await tapTooltip(tester, 'Search in document');
+      await tester.enterText(pdfSearchField, 'passage');
+
+      await tapTooltip(tester, 'Exit full screen');
+
+      expect(find.byType(ChatInput), findsOneWidget, reason: 'beside');
+      expect(pdfSearchFieldFocused(tester), isTrue);
     });
 
     testWidgets('from the dialog, and back to it', (tester) async {
@@ -1804,7 +1830,7 @@ void main() {
     });
 
     testWidgets(
-      'Cmd+F opens the search as soon as full screen shows',
+      'Cmd+F still opens the search after the viewer moves to full screen',
       (tester) async {
         await openAt(tester, const Size(1600, 900));
         await tapTooltip(tester, 'Full screen');
@@ -2148,6 +2174,21 @@ void main() {
       expect(find.byType(PdfViewerPane), findsNothing);
       expect(find.text('Select documents (1)'), findsOneWidget);
     });
+
+    testWidgets(
+      'Cmd+F searches a document as soon as its viewer shows',
+      (tester) async {
+        setWindow(tester, const Size(1600, 900));
+        api.nextDocuments = const [manual];
+        await pump(tester, enableDocumentFilter: true);
+
+        await openFromPicker(tester);
+        await tester.pumpAndSettle();
+
+        await expectCmdFOpensSearch(tester);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
 
     testWidgets('a quote taken there is added beneath the picker',
         (tester) async {

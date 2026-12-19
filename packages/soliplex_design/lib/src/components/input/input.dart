@@ -82,7 +82,8 @@ class SoliplexInput extends StatefulWidget {
   final ValueChanged<String>? onSubmitted;
 
   /// Called when the user submits the field, before [onSubmitted]. When set,
-  /// it replaces the default, which moves focus off the field.
+  /// it replaces the default, which clears the composing region and, for an
+  /// action that completes the field, moves focus off it.
   final VoidCallback? onEditingComplete;
   final FormFieldValidator<String>? validator;
 

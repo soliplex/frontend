@@ -1837,7 +1837,115 @@ void main() {
       }
     });
 
+    testWidgets('announces a search with no current match', (tester) async {
+      final semantics = tester.ensureSemantics();
+      try {
+        await searchWithMatches(tester);
+        views.document.report(const PdfViewStatus());
+        await tester.pump();
+
+        final node = tester.getSemantics(find.bySemanticsLabel('No matches'));
+        expect(node.flagsCollection.isLiveRegion, isTrue);
+      } finally {
+        semantics.dispose();
+      }
+    });
+
+    for (final (last, inPane) in [('beside it', false), ('in it', true)]) {
+      testWidgets(
+          'a move under a dialog leaves focus in the dialog, with focus last '
+          '$last', (tester) async {
+        final paneKey = GlobalKey();
+        final moved = ValueNotifier(false);
+        addTearDown(moved.dispose);
+        final outside = FocusNode();
+        addTearDown(outside.dispose);
+        final inDialog = FocusNode();
+        addTearDown(inDialog.dispose);
+        late BuildContext home;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: soliplexLightTheme(),
+            home: Scaffold(
+              body: Builder(
+                builder: (context) {
+                  home = context;
+                  return ValueListenableBuilder(
+                    valueListenable: moved,
+                    builder: (context, isMoved, _) {
+                      final pane = PdfViewerPane(
+                        key: paneKey,
+                        source: bytesSource(),
+                        documentViewFactory: views.call,
+                        onClose: () {},
+                      );
+                      return Row(
+                        children: [
+                          SizedBox(
+                            width: 200,
+                            child: TextField(focusNode: outside),
+                          ),
+                          Expanded(
+                            child: isMoved ? KeyedSubtree(child: pane) : pane,
+                          ),
+                        ],
+                      );
+                    },
+                  );
+                },
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        views.ready();
+        await tester.pump();
+        await tester.tap(find.byType(TextField));
+        await tester.pump();
+        expect(outside.hasPrimaryFocus, isTrue);
+        if (inPane) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pump();
+          expect(
+            FocusManager.instance.primaryFocus?.context
+                ?.findAncestorWidgetOfExactType<PdfViewerPane>(),
+            isNotNull,
+          );
+        }
+        unawaited(
+          showDialog<void>(
+            context: home,
+            builder: (_) => Dialog(
+              child: TextField(focusNode: inDialog, autofocus: true),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(inDialog.hasPrimaryFocus, isTrue);
+        final pane = tester.state(find.byType(PdfViewerPane));
+
+        moved.value = true;
+        await tester.pumpAndSettle();
+
+        expect(tester.state(find.byType(PdfViewerPane)), same(pane));
+        expect(inDialog.hasPrimaryFocus, isTrue);
+      });
+    }
+
     group('find shortcut', () {
+      bool focusInPane() =>
+          FocusManager.instance.primaryFocus?.context
+              ?.findAncestorWidgetOfExactType<PdfViewerPane>() !=
+          null;
+
+      /// A spot in the header between its controls, which takes no focus.
+      Offset blankHeaderSpot(WidgetTester tester) {
+        final copy = tester.getRect(find.byTooltip('Copy file name'));
+        final zoom = tester.getRect(find.byTooltip('Zoom out'));
+        expect(copy.right, lessThan(zoom.left), reason: 'a gap between');
+        return Offset((copy.right + zoom.left) / 2, zoom.center.dy);
+      }
+
       /// Pumps the pane, opens its document when [ready], and tabs to the
       /// pane's first control, so focus is inside the pane.
       Future<void> focusPane(WidgetTester tester, {bool ready = true}) async {
@@ -1850,9 +1958,8 @@ void main() {
         await tester.sendKeyEvent(LogicalKeyboardKey.tab);
         await tester.pump();
         expect(
-          FocusManager.instance.primaryFocus?.context
-              ?.findAncestorWidgetOfExactType<PdfViewerPane>(),
-          isNotNull,
+          focusInPane(),
+          isTrue,
           reason: 'a control in the pane holds focus',
         );
       }
@@ -1883,6 +1990,15 @@ void main() {
 
       EditableText field(WidgetTester tester) =>
           tester.widget<EditableText>(find.byType(EditableText));
+
+      testWidgets('Tab skips the pane itself', (tester) async {
+        await focusPane(tester);
+
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          isNot('PDF viewer'),
+        );
+      });
 
       testWidgets(
         'Cmd+F opens the search with the field focused',
@@ -1950,12 +2066,7 @@ void main() {
         'Cmd+F after a click on blank header focuses the field again',
         (tester) async {
           await searchFor(tester, 'retrieval');
-          final copy = tester.getRect(find.byTooltip('Copy file name'));
-          final zoom = tester.getRect(find.byTooltip('Zoom out'));
-          expect(copy.right, lessThan(zoom.left), reason: 'a gap between');
-          await tester.tapAt(
-            Offset((copy.right + zoom.left) / 2, zoom.center.dy),
-          );
+          await tester.tapAt(blankHeaderSpot(tester));
           await tester.pump();
           expect(field(tester).focusNode.hasFocus, isFalse);
 
@@ -1965,6 +2076,18 @@ void main() {
         },
         variant: TargetPlatformVariant.only(TargetPlatform.macOS),
       );
+
+      testWidgets('a drag across the pane focuses it', (tester) async {
+        await pump(tester, bytesSource());
+        await tester.pump();
+        views.ready();
+        await tester.pump();
+
+        await tester.dragFrom(blankHeaderSpot(tester), const Offset(0, 200));
+        await tester.pump();
+
+        expect(focusInPane(), isTrue);
+      });
 
       // The field already holds focus, so its select-all on focus does not
       // run.

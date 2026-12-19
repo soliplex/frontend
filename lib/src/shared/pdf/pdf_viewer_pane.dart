@@ -176,9 +176,10 @@ class PdfViewerPane extends StatefulWidget {
   /// The header's Full screen / Exit full screen control. Null hides it.
   final PdfFullScreen? fullScreen;
 
-  /// Takes focus as the viewer shows, so its keys work without a click. Set
-  /// for a viewer shown in a route of its own, where focus rests on the
-  /// route, above the viewer.
+  /// Takes focus as the viewer shows, so its keys work without a click. It
+  /// does nothing while another node in the viewer's focus scope holds
+  /// focus. A viewer in a route of its own needs it, because focus starts
+  /// on the route, above the viewer.
   final bool autofocus;
 
   @override
@@ -240,9 +241,10 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
   final _searchFocus = FocusNode(debugLabel: 'PDF search');
   final _paneFocus = FocusNode(debugLabel: 'PDF viewer');
 
-  /// The node inside the pane that held focus as the pane left the tree.
-  /// The pane moves between the conversation, a dialog and full screen. The
-  /// route it moves into claims focus, so the pane asks for it back.
+  /// The scope's last focused node as the pane deactivates, kept only when it
+  /// is the pane or inside it. A popping route takes focus off its content
+  /// before the pane leaves it. A route claims focus as the pane moves into
+  /// it. Either way the pane asks for this node back.
   FocusNode? _focusBeforeMove;
 
   /// The View menu's options. Only cited pages starts off, so a citation
@@ -646,8 +648,11 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
 
   @override
   void deactivate() {
-    _focusBeforeMove =
-        _paneFocus.hasFocus ? FocusManager.instance.primaryFocus : null;
+    final last = _paneFocus.enclosingScope?.focusedChild;
+    _focusBeforeMove = last == _paneFocus ||
+            (last != null && _paneFocus.descendants.contains(last))
+        ? last
+        : null;
     super.deactivate();
   }
 
@@ -657,10 +662,18 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
     final focused = _focusBeforeMove;
     if (focused == null) return;
     // Asked for even while the node still reads as focused: the route's
-    // claim is pending, and this request replaces it. A node that did not
-    // survive the move ignores the request.
+    // claim is pending, and this request replaces it. A node disposed
+    // during the move never takes focus. A pane under another route asks for
+    // nothing, so it never takes focus from that route.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) focused.requestFocus();
+      if (!mounted || !(ModalRoute.isCurrentOf(context) ?? true)) return;
+      final selection = _query.selection;
+      focused.requestFocus();
+      // On the web and desktop, a single-line field selects its whole text
+      // as it takes focus. The move is not the reader's doing, so the search
+      // field gets back the selection it had.
+      FocusManager.instance.applyFocusChangesIfNeeded();
+      if (_searchFocus.hasPrimaryFocus) _query.selection = selection;
     });
   }
 
@@ -943,6 +956,7 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
     });
   }
 
+  /// Clears the query and closes the search. The cited passage stays marked.
   void _closeSearch() {
     if (!_searching) return;
     _query.clear();
@@ -997,10 +1011,10 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
   Widget build(BuildContext context) {
     final document = _document;
     final controls = _headerControls;
-    // Fires only while focus is inside the pane. On the web, a handled key
-    // never reaches the browser's own find. It is never a Tab stop. It adds
-    // no semantics, because an annotation around the pane merges every
-    // label in it into one node.
+    // The key handler runs only while focus is inside the pane. On the web,
+    // a handled key never reaches the browser's own find. The pane is never
+    // a Tab stop. It adds no semantics. Focus's semantics node absorbs the
+    // labels of children without a node of their own.
     return Focus(
       focusNode: _paneFocus,
       autofocus: widget.autofocus,
@@ -1024,9 +1038,10 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
         }
         return KeyEventResult.ignored;
       },
-      // A click inside the pane leaves focus inside it, so its keys still
-      // work. Without this, a click on a spot that takes no focus leaves
-      // focus above the pane, as when it unfocuses the search field.
+      // A press anywhere in the pane puts focus in it on release, so its
+      // keys work. Without this, a press on a spot that takes no focus leaves
+      // focus outside the pane, or above it when the press unfocuses the
+      // search field.
       child: Listener(
         onPointerUp: (_) {
           if (!_paneFocus.hasFocus) _paneFocus.requestFocus();
@@ -1811,8 +1826,7 @@ class _Header extends StatelessWidget {
 }
 
 /// Finds text in the document. Enter or F3 steps to the next match and,
-/// with Shift, to the previous one. Escape closes the search and leaves the
-/// passage marked.
+/// with Shift, to the previous one. Escape closes the search.
 class _SearchBar extends StatelessWidget {
   const _SearchBar({
     required this.query,
@@ -1833,7 +1847,7 @@ class _SearchBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     // Escape reaches the search as the app's DismissIntent, which the field
-    // forwards up the tree once it has no toolbar of its own to hide.
+    // forwards up the tree when it has no toolbar showing.
     return Actions(
       actions: {
         DismissIntent: CallbackAction<DismissIntent>(

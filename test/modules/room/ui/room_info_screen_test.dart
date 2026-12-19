@@ -27,6 +27,7 @@ import 'package:soliplex_frontend/src/modules/room/upload_tracker_registry.dart'
 import '../../../helpers/fake_platform_file.dart';
 import '../../../helpers/fakes.dart';
 import '../../../helpers/held_file_picker.dart';
+import '../../../helpers/pdf_search_keys.dart';
 import '../../../helpers/test_server_entry.dart';
 import '../../../shared/pdf/fake_pdf_document.dart';
 
@@ -182,22 +183,6 @@ Future<String?> _saveToTmp({
 }) async =>
     '/tmp/$fileName';
 
-/// Presses Cmd+F with no click first, and expects the viewer's search open
-/// with its field focused.
-Future<void> _expectCmdFOpensSearch(WidgetTester tester) async {
-  await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
-  await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
-  await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
-  await tester.pumpAndSettle();
-
-  final field = find.descendant(
-    of: find.byType(PdfViewerPane),
-    matching: find.byType(EditableText),
-  );
-  expect(field, findsOneWidget);
-  expect(tester.widget<EditableText>(field).focusNode.hasFocus, isTrue);
-}
-
 void main() {
   group('RoomInfoScreen', () {
     testWidgets('shows loading then room content', (tester) async {
@@ -343,7 +328,7 @@ void main() {
           await tester.tap(find.text('shared.pdf'));
           await tester.pumpAndSettle();
 
-          await _expectCmdFOpensSearch(tester);
+          await expectCmdFOpensSearch(tester);
         },
         variant: TargetPlatformVariant.only(TargetPlatform.macOS),
       );
@@ -1314,7 +1299,7 @@ void main() {
         await tester.tap(find.byTooltip('Open'));
         await tester.pumpAndSettle();
 
-        await _expectCmdFOpensSearch(tester);
+        await expectCmdFOpensSearch(tester);
       },
       variant: TargetPlatformVariant.only(TargetPlatform.macOS),
     );

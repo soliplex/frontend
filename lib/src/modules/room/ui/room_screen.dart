@@ -1031,6 +1031,7 @@ class _RoomScreenState extends State<RoomScreen> {
           target,
           page: 1,
           onClose: close,
+          autofocus: true,
           onQuoteAdded: () => ScaffoldMessenger.of(viewerContext)
             ..hideCurrentSnackBar()
             ..showSnackBar(
@@ -2329,6 +2330,7 @@ class _RoomScreenState extends State<RoomScreen> {
                               target,
                               page: _pdfPage,
                               onClose: _closePdf,
+                              autofocus: false,
                             ),
                           ),
                         ),
@@ -2352,6 +2354,7 @@ class _RoomScreenState extends State<RoomScreen> {
                             target,
                             page: _pdfPage,
                             onClose: _closePdf,
+                            autofocus: false,
                             fullScreen: PdfFullScreen(
                               exit: false,
                               onPressed: _enterFullScreen,
@@ -2564,7 +2567,7 @@ class _RoomScreenState extends State<RoomScreen> {
     VoidCallback? onQuoteAdded,
     PdfFullScreen? fullScreen,
     PdfExpand? expand,
-    bool autofocus = false,
+    required bool autofocus,
   }) {
     final api = widget.serverEntry.connection.api;
     if (target is CitationPdfTarget) {
