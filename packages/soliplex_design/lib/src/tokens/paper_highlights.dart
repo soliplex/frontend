@@ -14,7 +14,7 @@ import 'package:flutter/painting.dart';
 /// - a mark that has to be found on the page by its shape alone reaches 3:1
 ///   against white and against each fill its test lists: a selection
 ///   handle, a citation's bar, a search match's outline, the current match's
-///   marker, the frame round a block of indexed text.
+///   marker, the bracket beside a block of indexed text.
 ///
 /// The tests in `test/tokens/paper_highlights_test.dart` hold every value to
 /// those bars.
@@ -63,13 +63,7 @@ abstract final class PaperHighlights {
   /// left margin, with normal blending.
   static const searchCurrentMatchOutline = Color(0xFF3B0764);
 
-  /// A chosen block of indexed text. Opaque. Painted with
-  /// [BlendMode.multiply], so ink stays dark and paper takes exactly this
-  /// colour.
-  static const context = Color(0xFFFEF3C7);
-
-  /// The frame round each block of indexed text, heavier round the chosen
-  /// block, with normal blending. The fill alone is too pale to find by
-  /// shape against white.
-  static const activeMatchOutline = Color(0xFFB45309);
+  /// The bracket beside each block of indexed text, heavier beside the
+  /// chosen block, with normal blending.
+  static const textBlockBracket = Color(0xFF92400E);
 }

@@ -495,46 +495,104 @@ void main() {
   });
 
   group('paintPaperTextBlocks', () {
+    const narrow = Rect.fromLTWH(60, 60, 30, 20);
+
     test('draws nothing without blocks', () {
       final canvas = _RecordingCanvas();
-      paintPaperTextBlocks(canvas, blocks: const []);
+      paintPaperTextBlocks(canvas, zoom: 1, blocks: const []);
       expect(canvas.draws, isEmpty);
     });
 
-    test('frames every block with a hairline', () {
+    test('brackets each block just right of its own text', () {
       final canvas = _RecordingCanvas();
-      paintPaperTextBlocks(canvas, blocks: const [a, b]);
+      paintPaperTextBlocks(canvas, zoom: 1, blocks: const [a, narrow]);
 
-      final (path, frame) = canvas.draws.single;
-      expect(frame.style, PaintingStyle.stroke);
-      expect(frame.strokeWidth, 1);
+      final (path, bracket) = canvas.draws.single;
+      expect(bracket.style, PaintingStyle.stroke);
+      expect(bracket.strokeWidth, 2);
       expect(
-        frame.color.toARGB32(),
-        PaperHighlights.activeMatchOutline.toARGB32(),
+        bracket.color.toARGB32(),
+        PaperHighlights.textBlockBracket.toARGB32(),
       );
-      expect(path.getBounds(), a.expandToInclude(b).inflate(1));
+      final brackets = _contourBounds(path);
+      expect(brackets, hasLength(2));
+      for (final (bracket, block) in [
+        (brackets[0], narrow),
+        (brackets[1], a)
+      ]) {
+        expect(bracket.right, closeTo(block.right + 1 + 6, 1e-4));
+        expect(bracket.left, closeTo(block.right + 1, 1e-4));
+        expect(bracket.top, block.top);
+        expect(bracket.bottom, block.bottom);
+      }
     });
 
-    test('fills and outlines the selected block instead', () {
+    test('keeps each bracket in its column, whatever sits in the gutter', () {
+      const leftColumn = Rect.fromLTWH(10, 100, 40, 20);
+      const rightColumn = Rect.fromLTWH(70, 105, 50, 20);
+      // A page number centred under the columns, its right edge in the
+      // gutter.
+      const footer = Rect.fromLTWH(52, 200, 10, 8);
       final canvas = _RecordingCanvas();
-      paintPaperTextBlocks(canvas, blocks: const [a, b], selected: b);
+      paintPaperTextBlocks(
+        canvas,
+        zoom: 1,
+        blocks: const [leftColumn, rightColumn, footer],
+      );
 
-      expect(canvas.draws, hasLength(3));
-      final (fillPath, fill) = canvas.draws[0];
-      final (_, outline) = canvas.draws[1];
-      final (framePath, frame) = canvas.draws[2];
-      expect(fill.color.toARGB32(), PaperHighlights.context.toARGB32());
-      expect(fill.blendMode, BlendMode.multiply);
-      expect(fillPath.getBounds(), b.inflate(1));
-      expect(outline.strokeWidth, 2);
-      expect(frame.strokeWidth, 1);
-      for (final paint in [outline, frame]) {
-        expect(
-          paint.color.toARGB32(),
-          PaperHighlights.activeMatchOutline.toARGB32(),
-        );
+      final (path, _) = canvas.draws.single;
+      final spines = [for (final b in _contourBounds(path)) b.right];
+      expect(spines, [
+        closeTo(leftColumn.right + 1 + 6, 1e-4),
+        closeTo(footer.right + 1 + 6, 1e-4),
+        closeTo(rightColumn.right + 1 + 6, 1e-4),
+      ]);
+    });
+
+    test('marks the open block with a heavier bracket, off the text', () {
+      final canvas = _RecordingCanvas();
+      paintPaperTextBlocks(
+        canvas,
+        zoom: 1,
+        blocks: const [a, narrow],
+        selected: narrow,
+      );
+
+      final draws = canvas.draws;
+      expect(draws, hasLength(2));
+      final heavy = draws.singleWhere((d) => d.$2.strokeWidth == 4);
+      expect(heavy.$1.getBounds().top, narrow.top);
+      expect(heavy.$1.getBounds().bottom, narrow.bottom);
+      final light = draws.singleWhere((d) => d.$2.strokeWidth == 2);
+      expect(light.$1.getBounds().bottom, a.bottom);
+      expect(heavy.$1.getBounds().left, greaterThan(narrow.right));
+      expect(light.$1.getBounds().left, greaterThan(a.right));
+      for (final (_, paint) in draws) {
+        expect(paint.color.toARGB32(),
+            PaperHighlights.textBlockBracket.toARGB32());
       }
-      expect(framePath.getBounds(), a.inflate(1));
+    });
+
+    test('marks the open block when no blocks are framed', () {
+      final canvas = _RecordingCanvas();
+      paintPaperTextBlocks(
+        canvas,
+        zoom: 1,
+        blocks: const [],
+        selected: narrow,
+      );
+
+      expect(canvas.draws.map((d) => d.$2.strokeWidth), [4]);
+    });
+
+    test('keeps the marks their size on screen at any zoom', () {
+      final canvas = _RecordingCanvas();
+      paintPaperTextBlocks(canvas, zoom: 2, blocks: const [a]);
+
+      final (path, bracket) = canvas.draws.single;
+      expect(bracket.strokeWidth, 1);
+      expect(path.getBounds().width, closeTo(3, 1e-4));
+      expect(path.getBounds().right, closeTo(a.right + 1 + 3, 1e-4));
     });
   });
 }

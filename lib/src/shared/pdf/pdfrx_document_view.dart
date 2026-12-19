@@ -544,7 +544,7 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     return blocks.where((block) => block.box.page == page.pageNumber);
   }
 
-  /// Frames every block on [page] when framed, and fills the chosen one.
+  /// Brackets every block on [page] when framed, and marks the chosen one.
   void _paintTextBlocks(Canvas canvas, Rect pageRect, PdfPage page) {
     final blocks = _textBlocks;
     if (blocks == null) return;
@@ -555,8 +555,12 @@ class _PdfrxDocumentViewState extends State<PdfrxDocumentView>
     if (!_framed && !onPage) return;
     paintPaperTextBlocks(
       canvas,
+      zoom: _viewer.currentZoom,
       blocks: _framed
-          ? blocks.where((b) => b.box.page == page.pageNumber).map(place)
+          ? [
+              for (final b in blocks)
+                if (b.box.page == page.pageNumber) place(b),
+            ]
           : const [],
       selected: onPage ? place(selected) : null,
     );
