@@ -37,6 +37,14 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   `searchMatchOutline`, `searchCurrentMatch` and
   `searchCurrentMatchOutline`, and drops `match` and `activeMatch`.
   `selection` is `#0947AB` at 30 %.
+- **Show indexed text** marks each block with a bracket just right of its
+  text, which leaves the text clear. A tap on a bracket opens its block, on
+  every page. The chosen block's bracket is heavier. Each page with indexed
+  text carries an "Indexed: whole page" badge at its top-left corner.
+  Brackets keep their size on screen at any zoom. A gutter narrower than a
+  bracket puts it over the next block's text.
+- `PaperHighlights` adds `textBlockBracket` (`#92400E`) and drops `context`
+  and `activeMatchOutline`.
 
 ### Fixed
 

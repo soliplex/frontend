@@ -285,11 +285,11 @@ abstract interface class PdfDocumentController {
   /// it is.
   Future<void> showPassage(PdfPassage? passage, {bool reveal = true});
 
-  /// Takes [blocks] — the document's text as it was indexed — and makes
-  /// those on pages without text of their own targets that report a tap to
-  /// [PdfDocumentViewRequest.onTextBlockTap]. [framed] outlines every block,
-  /// on every page; [selected], if given, is drawn as chosen. Null drops
-  /// them.
+  /// Takes [blocks], the document's text as it was indexed. While [framed],
+  /// every block on every page gets a bracket and the page gets a badge.
+  /// Targets report a tap to [PdfDocumentViewRequest.onTextBlockTap]: each
+  /// block on a page without text of its own, and each bracket. [selected],
+  /// if given, is drawn as chosen. Null drops them.
   void showTextBlocks(
     List<PdfTextBlock>? blocks, {
     PdfTextBlock? selected,

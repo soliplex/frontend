@@ -179,14 +179,15 @@ blend mode listed. Ink is checked in black and in `#333333`.
 | `searchMatchOutline`        | `#6B21A8`         | 1.1 px outline round each other match, no fill       | ≥ 3:1 against paper and both citation tints, also under a selection                       |
 | `searchCurrentMatch`        | `#F6C453`         | multiply, over paper, left out of the citation tints | ink ≥ 4.5:1, ΔE ≥ 50 from paper and both citation tints                                   |
 | `searchCurrentMatchOutline` | `#3B0764`         | 2.4 px outline, 8 × 10 px marker in the margin       | ≥ 3:1 against paper, both citation tints and `searchCurrentMatch`, also under a selection |
-| `context`                   | `#FEF3C7`         | multiply, on the chosen block of indexed text        | ink ≥ 4.5:1                                                                               |
-| `activeMatchOutline`        | `#B45309`         | frame round each block of indexed text               | ≥ 3:1 against paper and `context`                                                         |
+| `textBlockBracket`          | `#92400E`         | 2 px bracket right of each block, 4 px by the chosen | ≥ 3:1 on paper and both citation tints, also under `searchCurrentMatch` and a selection   |
 
 Tints multiply, so ink stays dark and paper takes the tint. Bars, search
-outlines and the current match's marker blend normally over them, and keep
-their width on screen at any zoom. The frames round indexed text grow with the
-page. The context's tint leaves out the anchor, and both citation tints leave
-out the current search match.
+outlines, the current match's marker and the brackets beside indexed text blend
+normally over them, and keep their width on screen at any zoom. A bracket sits
+just right of its block's text, so a gutter narrower than a bracket puts it over
+the next block's text. `textBlockBracket` also sets the text and border of the
+indexed badge, at 4.5:1 or better on paper. The context's tint leaves out the
+anchor, and both citation tints leave out the current search match.
 
 Both bars sit left of each column of a cited passage, level with each of its
 boxes. They line up with the start of the column's leftmost line of text, the
