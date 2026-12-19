@@ -244,7 +244,8 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
   /// The scope's last focused node as the pane deactivates, kept only when it
   /// is the pane or inside it. A popping route takes focus off its content
   /// before the pane leaves it. A route claims focus as the pane moves into
-  /// it. Either way the pane asks for this node back.
+  /// it. Either way [activate] asks for this node back, except in the cases
+  /// it lists.
   FocusNode? _focusBeforeMove;
 
   /// The View menu's options. Only cited pages starts off, so a citation
@@ -664,9 +665,19 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
     // Asked for even while the node still reads as focused: the route's
     // claim is pending, and this request replaces it. A node disposed
     // during the move never takes focus. A pane under another route asks for
-    // nothing, so it never takes focus from that route.
+    // nothing, so it never takes focus from that route. The pane's own node
+    // yields to a node outside the pane that the new place remembers, such
+    // as the composer. A presented route autofocuses the pane's own node, and
+    // restoring it beside the chat would take focus from the composer.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !(ModalRoute.isCurrentOf(context) ?? true)) return;
+      final remembered = _paneFocus.enclosingScope?.focusedChild;
+      if (focused == _paneFocus &&
+          remembered != null &&
+          remembered != _paneFocus &&
+          !_paneFocus.descendants.contains(remembered)) {
+        return;
+      }
       final selection = _query.selection;
       focused.requestFocus();
       // On the web and desktop, a single-line field selects its whole text
@@ -1038,13 +1049,18 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
         }
         return KeyEventResult.ignored;
       },
-      // A press anywhere in the pane puts focus in it on release, so its
-      // keys work. Without this, a press on a spot that takes no focus leaves
-      // focus outside the pane, or above it when the press unfocuses the
-      // search field.
+      // A press on a spot in the pane that takes no focus of its own puts
+      // focus in the pane on release, so its keys work. A text field that
+      // still holds focus keeps it. On the desktop and the web a press
+      // outside a text field unfocuses it first. In the iOS and Android apps
+      // a finger tap does not.
       child: Listener(
         onPointerUp: (_) {
-          if (!_paneFocus.hasFocus) _paneFocus.requestFocus();
+          final primary = FocusManager.instance.primaryFocus;
+          final inTextField =
+              primary?.context?.findAncestorWidgetOfExactType<EditableText>() !=
+                  null;
+          if (!_paneFocus.hasFocus && !inTextField) _paneFocus.requestFocus();
         },
         child: LayoutBuilder(
           builder: (context, constraints) {

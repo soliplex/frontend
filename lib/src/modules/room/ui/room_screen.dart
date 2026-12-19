@@ -1509,7 +1509,7 @@ class _RoomScreenState extends State<RoomScreen> {
       }
       return false;
     }
-    if (_pdfPaneFocus.hasFocus) return false;
+    if (_pdfPaneHoldsKeys) return false;
     if (_a2uiSurfaceHasFocus) return false;
     if (!_roomIsFrontmost) return false;
     if (isPasteChord()) {
@@ -1537,6 +1537,14 @@ class _RoomScreenState extends State<RoomScreen> {
     _chatFocusNode.requestFocus();
     return false;
   }
+
+  /// Whether a node inside the PDF viewer beside the chat holds focus, such
+  /// as its search field or its page. The viewer's own node, the one directly
+  /// under [_pdfPaneFocus], takes focus from a press on a spot that takes
+  /// none. It uses no typed text, so typing still reaches the composer.
+  bool get _pdfPaneHoldsKeys =>
+      _pdfPaneFocus.hasFocus &&
+      FocusManager.instance.primaryFocus?.parent != _pdfPaneFocus;
 
   /// Whether the composer would take pasted text right now, reading the same
   /// state the chat input renders itself from.

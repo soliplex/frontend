@@ -349,6 +349,75 @@ void main() {
       expect(find.byType(Dialog), findsNothing);
     });
 
+    group('the composer after a press on the viewer', () {
+      final composer = find.descendant(
+        of: find.byType(ChatInput),
+        matching: find.byType(EditableText),
+      );
+      bool composerFocused(WidgetTester tester) =>
+          tester.widget<EditableText>(composer).focusNode.hasFocus;
+
+      Future<void> openBeside(WidgetTester tester) async {
+        setWindow(tester, const Size(1600, 900));
+        roomQuotes().add('thread-1', _waiting);
+        await pump(tester);
+        await openFromChip(tester);
+        views.ready();
+        await tester.pump();
+        await tester.tap(composer);
+        await tester.pump();
+        expect(composerFocused(tester), isTrue);
+      }
+
+      testWidgets(
+        'takes the next typed letter after a click on a viewer button',
+        (tester) async {
+          await openBeside(tester);
+          await tester.tap(
+            find.byTooltip('Zoom in'),
+            kind: PointerDeviceKind.mouse,
+          );
+          await tester.pump();
+          expect(composerFocused(tester), isFalse, reason: 'click outside');
+
+          await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+          await tester.pump();
+
+          expect(composerFocused(tester), isTrue);
+        },
+        variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+      );
+
+      testWidgets(
+        'keeps focus through a tap on a viewer button',
+        (tester) async {
+          await openBeside(tester);
+
+          await tester.tap(find.byTooltip('Zoom in'));
+          await tester.pump();
+
+          expect(composerFocused(tester), isTrue);
+        },
+        variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+      );
+
+      testWidgets(
+        'gets focus back after a trip to full screen',
+        (tester) async {
+          await openBeside(tester);
+
+          await tester.tap(find.byTooltip('Full screen'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byTooltip('Exit full screen'));
+          await tester.pumpAndSettle();
+
+          expect(find.byType(ChatInput), findsOneWidget, reason: 'beside');
+          expect(composerFocused(tester), isTrue);
+        },
+        variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+      );
+    });
+
     testWidgets('Ask about this adds a quote to the thread', (tester) async {
       setWindow(tester, const Size(1600, 900));
       roomQuotes().add('thread-1', _waiting);

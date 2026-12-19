@@ -1851,55 +1851,68 @@ void main() {
       }
     });
 
+    /// Pumps the pane with [beside] to its left, and opens its document.
+    /// The pane moves to a new parent as [moved] turns true. Returns the
+    /// home route's context.
+    Future<BuildContext> pumpWithBeside(
+      WidgetTester tester,
+      Widget beside, {
+      required ValueNotifier<bool> moved,
+    }) async {
+      final paneKey = GlobalKey();
+      late BuildContext home;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: soliplexLightTheme(),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) {
+                home = context;
+                return ValueListenableBuilder(
+                  valueListenable: moved,
+                  builder: (context, isMoved, _) {
+                    final pane = PdfViewerPane(
+                      key: paneKey,
+                      source: bytesSource(),
+                      documentViewFactory: views.call,
+                      onClose: () {},
+                    );
+                    return Row(
+                      children: [
+                        SizedBox(width: 200, child: beside),
+                        Expanded(
+                          child: isMoved ? KeyedSubtree(child: pane) : pane,
+                        ),
+                      ],
+                    );
+                  },
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      views.ready();
+      await tester.pump();
+      return home;
+    }
+
     for (final (last, inPane) in [('beside it', false), ('in it', true)]) {
       testWidgets(
           'a move under a dialog leaves focus in the dialog, with focus last '
           '$last', (tester) async {
-        final paneKey = GlobalKey();
         final moved = ValueNotifier(false);
         addTearDown(moved.dispose);
         final outside = FocusNode();
         addTearDown(outside.dispose);
         final inDialog = FocusNode();
         addTearDown(inDialog.dispose);
-        late BuildContext home;
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: soliplexLightTheme(),
-            home: Scaffold(
-              body: Builder(
-                builder: (context) {
-                  home = context;
-                  return ValueListenableBuilder(
-                    valueListenable: moved,
-                    builder: (context, isMoved, _) {
-                      final pane = PdfViewerPane(
-                        key: paneKey,
-                        source: bytesSource(),
-                        documentViewFactory: views.call,
-                        onClose: () {},
-                      );
-                      return Row(
-                        children: [
-                          SizedBox(
-                            width: 200,
-                            child: TextField(focusNode: outside),
-                          ),
-                          Expanded(
-                            child: isMoved ? KeyedSubtree(child: pane) : pane,
-                          ),
-                        ],
-                      );
-                    },
-                  );
-                },
-              ),
-            ),
-          ),
+        final home = await pumpWithBeside(
+          tester,
+          TextField(focusNode: outside),
+          moved: moved,
         );
-        await tester.pump();
-        views.ready();
-        await tester.pump();
         await tester.tap(find.byType(TextField));
         await tester.pump();
         expect(outside.hasPrimaryFocus, isTrue);
@@ -2069,6 +2082,37 @@ void main() {
           await tester.tapAt(blankHeaderSpot(tester));
           await tester.pump();
           expect(field(tester).focusNode.hasFocus, isFalse);
+
+          expect(await pressF(tester, LogicalKeyboardKey.metaLeft), isTrue);
+
+          expect(field(tester).focusNode.hasFocus, isTrue);
+        },
+        variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+      );
+
+      testWidgets(
+        'Cmd+F after a click on the pane takes focus from a button beside it',
+        (tester) async {
+          final moved = ValueNotifier(false);
+          addTearDown(moved.dispose);
+          final button = FocusNode();
+          addTearDown(button.dispose);
+          await pumpWithBeside(
+            tester,
+            TextButton(
+              focusNode: button,
+              onPressed: () {},
+              child: const Text('Beside'),
+            ),
+            moved: moved,
+          );
+          button.requestFocus();
+          await tester.pump();
+          await tester.tapAt(
+            blankHeaderSpot(tester),
+            kind: PointerDeviceKind.mouse,
+          );
+          await tester.pump();
 
           expect(await pressF(tester, LogicalKeyboardKey.metaLeft), isTrue);
 
