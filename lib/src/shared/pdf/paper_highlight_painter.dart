@@ -258,12 +258,12 @@ void paintPaperTextBlocks(
 ///
 /// While [framed], each target starts [_bleed] past its block's text and
 /// reaches [_bracketTargetWidth] on screen, over the bracket. It stops at
-/// the [_bleed] round the text of the nearest block to its right on the
-/// same rows, so a narrow gutter gives a narrower target. It always covers
-/// the drawn bracket, [_bracketReach] wide, even over that block's text. On
-/// a [textless] page, where no text can be selected, each target also
-/// covers its block, and is the block alone while not [framed]. Empty on a
-/// page with text while not [framed].
+/// the [_bleed] round the text of the nearest block to its right on some
+/// of the same rows, so a narrow gutter gives a narrower target. It is
+/// always as wide as the drawn bracket, [_bracketReach], even over that
+/// block's text. On a [textless] page, where no text can be selected, each
+/// target also covers its block, and is the block alone while not
+/// [framed]. Empty on a page with text while not [framed].
 List<Rect> textBlockTargets(
   List<Rect> blocks, {
   required double zoom,

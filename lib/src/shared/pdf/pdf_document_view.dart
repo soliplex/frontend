@@ -288,8 +288,8 @@ abstract interface class PdfDocumentController {
   /// Takes [blocks], the document's text as it was indexed. While [framed],
   /// every block on every page gets a bracket and the page gets a badge.
   /// Targets report a tap to [PdfDocumentViewRequest.onTextBlockTap]: each
-  /// block on a page without text of its own, and each bracket. [selected],
-  /// if given, is drawn as chosen. Null drops them.
+  /// block on a page without text of its own, and each bracket while
+  /// [framed]. [selected], if given, is drawn as chosen. Null drops them.
   void showTextBlocks(
     List<PdfTextBlock>? blocks, {
     PdfTextBlock? selected,
