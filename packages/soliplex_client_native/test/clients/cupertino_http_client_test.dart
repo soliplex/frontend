@@ -883,6 +883,149 @@ void main() {
       });
     });
 
+    group('a token cancelled in flight', () {
+      final uri = Uri.parse('https://example.com/file');
+
+      /// Answers like http's clients: a request's abort trigger fails a send
+      /// still waiting for its response with [http.RequestAbortedException],
+      /// and fails a response already streaming its body with the same.
+      void answerUntilAborted({bool withResponse = false}) {
+        when(() => mockClient.send(any())).thenAnswer((invocation) {
+          final request = invocation.positionalArguments.first;
+          final trigger =
+              request is http.Abortable ? request.abortTrigger : null;
+          final aborted = http.RequestAbortedException(uri);
+          if (!withResponse) {
+            final pending = Completer<http.StreamedResponse>();
+            trigger?.whenComplete(() => pending.completeError(aborted));
+            return pending.future;
+          }
+          final body = StreamController<List<int>>();
+          trigger?.whenComplete(() {
+            body
+              ..addError(aborted)
+              ..close();
+          });
+          return Future.value(http.StreamedResponse(body.stream, 200));
+        });
+      }
+
+      Matcher cancelledWith(String reason) => throwsA(
+            isA<CancelledException>().having((e) => e.reason, 'reason', reason),
+          );
+
+      test('aborts a request waiting for its response', () async {
+        answerUntilAborted();
+        final token = CancelToken();
+
+        final outcome = expectLater(
+          client.request('GET', uri, cancelToken: token),
+          cancelledWith('closed'),
+        );
+        token.cancel('closed');
+
+        await outcome;
+      });
+
+      test('aborts a stream waiting for its response', () async {
+        answerUntilAborted();
+        final token = CancelToken();
+
+        final outcome = expectLater(
+          client.requestStream('GET', uri, cancelToken: token),
+          cancelledWith('closed'),
+        );
+        token.cancel('closed');
+
+        await outcome;
+      });
+
+      test('aborts a HEAD waiting for its response', () async {
+        answerUntilAborted();
+        final token = CancelToken();
+
+        final outcome = expectLater(
+          client.request('HEAD', uri, cancelToken: token),
+          cancelledWith('closed'),
+        );
+        token.cancel('closed');
+
+        await outcome;
+      });
+
+      test('lets a write run to completion', () async {
+        var aborted = false;
+        final respond = Completer<http.StreamedResponse>();
+        when(() => mockClient.send(any())).thenAnswer((invocation) {
+          final request = invocation.positionalArguments.first;
+          if (request is http.Abortable) {
+            request.abortTrigger?.whenComplete(() => aborted = true);
+          }
+          return respond.future;
+        });
+        final token = CancelToken();
+
+        final outcome = expectLater(
+          client.request('POST', uri, body: '{}', cancelToken: token),
+          cancelledWith('closed'),
+        );
+        token.cancel('closed');
+        await pumpEventQueue();
+        respond.complete(http.StreamedResponse(Stream.value([1]), 200));
+
+        await outcome;
+        expect(aborted, isFalse);
+      });
+
+      test('reports an abort its token did not cause as a network failure',
+          () async {
+        when(() => mockClient.send(any()))
+            .thenThrow(http.RequestAbortedException(uri));
+
+        await expectLater(
+          client.request('GET', uri, cancelToken: CancelToken()),
+          throwsA(isA<NetworkException>()),
+        );
+        await expectLater(
+          client.requestStream('GET', uri),
+          throwsA(isA<NetworkException>()),
+        );
+      });
+
+      test('reports a body abort its token did not cause as a network failure',
+          () async {
+        when(() => mockClient.send(any())).thenAnswer(
+          (_) async => http.StreamedResponse(
+            Stream.error(http.RequestAbortedException(uri)),
+            200,
+          ),
+        );
+
+        final response =
+            await client.requestStream('GET', uri, cancelToken: CancelToken());
+
+        await expectLater(
+          response.body.toList(),
+          throwsA(isA<NetworkException>()),
+        );
+      });
+
+      test('ends a streaming body with the cancellation', () async {
+        answerUntilAborted(withResponse: true);
+        final token = CancelToken();
+
+        final response =
+            await client.requestStream('GET', uri, cancelToken: token);
+        final outcome = expectLater(
+          response.body.toList(),
+          cancelledWith('closed'),
+        );
+        token.cancel('closed');
+
+        await outcome;
+      });
+    });
+
     group('close', () {
       test('closes underlying client', () {
         client.close();

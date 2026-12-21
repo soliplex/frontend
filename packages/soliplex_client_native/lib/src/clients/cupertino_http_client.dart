@@ -134,16 +134,18 @@ class CupertinoHttpClient implements SoliplexHttpClient {
         stackTrace: stackTrace,
       );
     } on http.ClientException catch (e, stackTrace) {
-      // Only a streamed body is wired to the token: `_pipeStreamToSink`
-      // injects the cancellation into the request sink, and it crosses the
-      // `NSInputStream` bridge as an `NSError`, so the [CancelledException]
-      // identity is gone by the time it lands here. Reporting a network
-      // failure for an upload the caller cancelled is what makes
+      // A streamed body is wired to the token through the request sink.
+      // `_pipeStreamToSink` injects the cancellation there. The cancellation
+      // crosses the `NSInputStream` bridge as an `NSError` and loses its
+      // [CancelledException] identity. The branch below reports the
+      // cancellation for such an upload. A network failure there makes
       // `UploadTracker` show a cancelled row as failed.
       //
-      // Buffered bodies are never wired, so a client error there is a real
-      // failure even when some other request sharing the token was
-      // cancelled; those keep reporting as network failures.
+      // A GET or HEAD aborted by its token arrives as
+      // `RequestAbortedException` and is reported as the cancellation. Any
+      // other client error on a buffered request is a network failure, even
+      // after a cancel.
+      if (e is http.RequestAbortedException) cancelToken?.throwIfCancelled();
       if (body is Stream<List<int>> && (cancelToken?.isCancelled ?? false)) {
         _onDiagnostic(
           e,
@@ -200,6 +202,9 @@ class CupertinoHttpClient implements SoliplexHttpClient {
           Object error,
           StackTrace stackTrace,
         ) {
+          if (error is http.RequestAbortedException) {
+            cancelToken?.throwIfCancelled();
+          }
           throw NetworkException(
             message: 'Stream error: $error',
             originalError: error,
@@ -210,16 +215,18 @@ class CupertinoHttpClient implements SoliplexHttpClient {
     } on CancelledException {
       rethrow;
     } on http.ClientException catch (e, stackTrace) {
-      // Only a streamed body is wired to the token: `_pipeStreamToSink`
-      // injects the cancellation into the request sink, and it crosses the
-      // `NSInputStream` bridge as an `NSError`, so the [CancelledException]
-      // identity is gone by the time it lands here. Reporting a network
-      // failure for an upload the caller cancelled is what makes
+      // A streamed body is wired to the token through the request sink.
+      // `_pipeStreamToSink` injects the cancellation there. The cancellation
+      // crosses the `NSInputStream` bridge as an `NSError` and loses its
+      // [CancelledException] identity. The branch below reports the
+      // cancellation for such an upload. A network failure there makes
       // `UploadTracker` show a cancelled row as failed.
       //
-      // Buffered bodies are never wired, so a client error there is a real
-      // failure even when some other request sharing the token was
-      // cancelled; those keep reporting as network failures.
+      // A GET or HEAD aborted by its token arrives as
+      // `RequestAbortedException` and is reported as the cancellation. Any
+      // other client error on a buffered request is a network failure, even
+      // after a cancel.
+      if (e is http.RequestAbortedException) cancelToken?.throwIfCancelled();
       if (body is Stream<List<int>> && (cancelToken?.isCancelled ?? false)) {
         _onDiagnostic(
           e,
@@ -254,8 +261,10 @@ class CupertinoHttpClient implements SoliplexHttpClient {
   /// Creates an HTTP request with the given parameters.
   ///
   /// Returns [http.StreamedRequest] for `Stream<List<int>>` bodies — used
-  /// for streamed uploads with an exact `Content-Length`. Returns
-  /// [http.Request] (buffered) for all other supported body types.
+  /// for streamed uploads with an exact `Content-Length`. Returns an
+  /// [http.AbortableRequest] (buffered) for all other supported body types.
+  /// A GET or HEAD is aborted when [cancelToken] is cancelled, which frees
+  /// its connection.
   http.BaseRequest _createRequest(
     String method,
     Uri uri,
@@ -267,7 +276,16 @@ class CupertinoHttpClient implements SoliplexHttpClient {
       return _createStreamedRequest(method, uri, headers, body, cancelToken);
     }
 
-    final request = http.Request(method.toUpperCase(), uri);
+    final verb = method.toUpperCase();
+    final request = http.AbortableRequest(
+      verb,
+      uri,
+      // A read changes nothing on the server, so cutting it off is safe. A
+      // write is not aborted: an abort after the server has it would leave
+      // its outcome unknown.
+      abortTrigger:
+          verb == 'GET' || verb == 'HEAD' ? cancelToken?.whenCancelled : null,
+    );
 
     if (headers != null) {
       request.headers.addAll(headers);

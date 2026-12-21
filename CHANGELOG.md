@@ -33,6 +33,15 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 
 ### Changed
 
+- `soliplex_client`: `DartHttpClient` and `CupertinoHttpClient` abort a
+  GET or HEAD when its `CancelToken` is cancelled. The abort frees the
+  request's connection, and the call throws `CancelledException`. A
+  buffered request with any other method runs to completion. An abort that
+  the token did not cause, such as one from closing the client on the web,
+  throws `NetworkException`.
+- **Library consumers:** `soliplex_client` and `soliplex_client_native`
+  require `http` 1.7.0 or later. `soliplex_client_native` also requires
+  `cupertino_http` 2.3.0 or later.
 - A cited passage in the PDF viewer has a pale green tint round a pale
   blue anchor. The context's tint leaves out the anchor, so the tints never
   stack.
