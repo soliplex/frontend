@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:soliplex_client/soliplex_client.dart'
-    show CancelledException, NotFoundException;
+    show CancelToken, CancelledException, NetworkException, NotFoundException;
 import 'package:soliplex_design/soliplex_design.dart';
 import 'package:soliplex_logging/soliplex_logging.dart';
 
@@ -190,8 +190,13 @@ sealed class _Phase {
   const _Phase();
 }
 
+/// Fetching the bytes. [progress] is null while the response is awaited.
 final class _Fetching extends _Phase {
-  const _Fetching();
+  const _Fetching([this.progress]);
+
+  /// The bytes received, and the size they are measured against when one is
+  /// known.
+  final ({int received, int? total})? progress;
 }
 
 final class _Ready extends _Phase {
@@ -204,10 +209,19 @@ final class _Ready extends _Phase {
 final class _TooLarge extends _Phase {
   const _TooLarge(this.sizeBytes);
 
-  final int sizeBytes;
+  /// Null when the bytes received passed the cap and no stated size did.
+  final int? sizeBytes;
 }
 
-enum _FailureKind { gone, badAddress, retryable, external, notPdf, protected }
+enum _FailureKind {
+  gone,
+  badAddress,
+  retryable,
+  timedOut,
+  external,
+  notPdf,
+  protected,
+}
 
 final class _Failed extends _Phase {
   const _Failed(this.kind);
@@ -218,9 +232,14 @@ final class _Failed extends _Phase {
 class _PdfViewerPaneState extends State<PdfViewerPane> {
   _Phase _phase = const _Fetching();
 
-  /// Bumped on every load, so a fetch that finishes after the source changed
-  /// is dropped, and a retry builds a fresh document view.
+  /// Bumped on every load, so a retry builds a fresh document view and an
+  /// earlier load's document callbacks are dropped.
   var _generation = 0;
+
+  /// The current load's token. It is cancelled once the load is unwanted: on
+  /// the next load, on dispose, or at the size cap. The cancel aborts the
+  /// download, and the load drops whatever its fetch reports afterwards.
+  CancelToken _fetchCancel = CancelToken();
   PdfDocumentController? _document;
   var _passwordTries = 0;
   var _searching = false;
@@ -690,6 +709,7 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
 
   @override
   void dispose() {
+    _fetchCancel.cancel();
     _stopWatching?.call();
     _query.dispose();
     _searchFocus.dispose();
@@ -698,7 +718,9 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
   }
 
   Future<void> _load() async {
-    final generation = ++_generation;
+    _generation++;
+    _fetchCancel.cancel();
+    final fetchCancel = _fetchCancel = CancelToken();
     final source = widget.source;
     _document = null;
     _passwordTries = 0;
@@ -714,9 +736,27 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
         _setPhase(const _Fetching());
         final Uint8List bytes;
         try {
-          bytes = await fetch();
+          bytes = await fetch(
+            (received, total) {
+              if (fetchCancel.isCancelled) return;
+              if (total != null && total > pdfViewerSizeCapBytes) {
+                fetchCancel.cancel();
+                _setPhase(_TooLarge(total));
+              } else if (received > pdfViewerSizeCapBytes) {
+                fetchCancel.cancel();
+                _setPhase(const _TooLarge(null));
+              } else {
+                _setPhase(
+                  _Fetching(
+                    (received: received, total: total ?? source.sizeBytes),
+                  ),
+                );
+              }
+            },
+            fetchCancel,
+          );
         } on Object catch (error, stackTrace) {
-          if (!mounted || generation != _generation) return;
+          if (fetchCancel.isCancelled) return;
           logPdfFetchFailure(
             'Fetching a PDF failed',
             error,
@@ -727,6 +767,7 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
             _Failed(
               switch (error) {
                 NotFoundException() => _FailureKind.gone,
+                NetworkException(isTimeout: true) => _FailureKind.timedOut,
                 // The API client refuses an address it cannot request — an
                 // empty ID, or a file name or path with a segment it will not
                 // send — before sending anything; asking again cannot help. A
@@ -740,7 +781,7 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
           );
           return;
         }
-        if (!mounted || generation != _generation) return;
+        if (fetchCancel.isCancelled) return;
         _setPhase(
           bytes.length > pdfViewerSizeCapBytes
               ? _TooLarge(bytes.length)
@@ -1230,12 +1271,17 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
   Widget _buildBody(BuildContext context) {
     final title = widget.source.title;
     return switch (_phase) {
-      _Fetching() => _Opening(title: title),
+      _Fetching(:final progress) =>
+        _FetchProgress(title: title, progress: progress),
       _TooLarge(:final sizeBytes) => _Message(
           leading: const Icon(Icons.picture_as_pdf_outlined),
           title: 'Too large to open here',
-          detail: '$title is ${formatFileSize(sizeBytes)}; the viewer opens '
-              'files up to ${formatFileSize(pdfViewerSizeCapBytes)}.',
+          detail: sizeBytes == null
+              ? '$title is larger than '
+                  '${formatFileSize(pdfViewerSizeCapBytes)}, the most the '
+                  'viewer opens.'
+              : '$title is ${formatFileSize(sizeBytes)}. The viewer opens '
+                  'files up to ${formatFileSize(pdfViewerSizeCapBytes)}.',
           actions: [
             if (_download case final download?)
               _DownloadButton(
@@ -1267,6 +1313,10 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
           "Couldn't load $title",
           'Check the connection and try again.',
         ),
+      _FailureKind.timedOut => (
+          "Couldn't load $title",
+          'The download took too long.',
+        ),
       _FailureKind.external => (
           "Couldn't open this PDF here",
           'Its server may not allow opening it from this app. It can still '
@@ -1281,12 +1331,21 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
           'It could not be opened without its password.',
         ),
     };
+    final offersRetry = switch (kind) {
+      _FailureKind.retryable || _FailureKind.timedOut => true,
+      _FailureKind.gone ||
+      _FailureKind.badAddress ||
+      _FailureKind.external ||
+      _FailureKind.notPdf ||
+      _FailureKind.protected =>
+        false,
+    };
     return _Message(
       leading: Icon(Icons.error_outline, color: context.danger),
       title: heading,
       detail: detail,
       actions: [
-        if (kind == _FailureKind.retryable)
+        if (offersRetry)
           SoliplexButton.filled(
             onPressed: () => unawaited(_load()),
             icon: const Icon(Icons.refresh),
@@ -1338,13 +1397,18 @@ class _PdfViewerPaneState extends State<PdfViewerPane> {
       children: [
         KeyedSubtree(key: ValueKey(generation), child: view),
         // The viewer paints nothing until it has parsed and laid out the
-        // document — and, for a link, downloaded it — so the fetch's
-        // message stays over it until then.
+        // document. A linked document must also download first. A message
+        // stays over it until then.
         if (document == null)
           Positioned.fill(
             child: ColoredBox(
               color: Theme.of(context).colorScheme.surface,
-              child: _Opening(title: widget.source.title),
+              child: _Message(
+                leading: const CircularProgressIndicator(),
+                title: uri != null
+                    ? 'Opening ${widget.source.title}…'
+                    : 'Preparing pages…',
+              ),
             ),
           ),
         // Offered for as long as text is selected, so the action is there
@@ -1965,18 +2029,41 @@ class _SearchBar extends StatelessWidget {
   }
 }
 
-/// Shown from the start of the fetch until the viewer reports the document
-/// open.
-class _Opening extends StatelessWidget {
-  const _Opening({required this.title});
+/// Shown while the bytes are fetched. A spinner shows until the response
+/// starts. A bar fills while a known size above zero bounds the bytes
+/// received. Otherwise the bytes are counted beside a spinner.
+class _FetchProgress extends StatelessWidget {
+  const _FetchProgress({required this.title, required this.progress});
 
   final String title;
+  final ({int received, int? total})? progress;
 
   @override
-  Widget build(BuildContext context) => _Message(
-        leading: const CircularProgressIndicator(),
-        title: 'Opening $title…',
+  Widget build(BuildContext context) {
+    const spinner = CircularProgressIndicator();
+    final progress = this.progress;
+    if (progress == null) {
+      return const _Message(leading: spinner, title: 'Waiting for the server…');
+    }
+    final (:received, :total) = progress;
+    if (total == null || total == 0 || received > total) {
+      return _Message(
+        leading: spinner,
+        title: 'Downloading ${formatFileSize(received)}…',
       );
+    }
+    return _Message(
+      leading: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: SoliplexBreakpoints.mobile),
+        child: LinearProgressIndicator(
+          value: received / total,
+          semanticsLabel: 'Downloading $title',
+        ),
+      ),
+      title: 'Downloading',
+      detail: '${formatFileSize(received)} of ${formatFileSize(total)}',
+    );
+  }
 }
 
 class _Message extends StatelessWidget {

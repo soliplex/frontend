@@ -10,6 +10,16 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 
 ### Added
 
+- While the PDF viewer fetches a file, it says it is waiting for the
+  server, then shows how much has arrived, then says it is preparing the
+  pages. A bar fills against the file's size when the response or the file
+  listing states one. Otherwise, or once the bytes received pass that
+  size, the viewer counts the bytes beside a spinner. A linked PDF shows
+  "Opening" until it is ready. Closing the viewer, or opening another file
+  in it, stops the download. A download that runs past its deadline says
+  it took too long, beside Retry. A file over the viewer's 50 MB limit
+  stops downloading once its response states a size over the limit, or
+  once more than 50 MB have arrived.
 - `soliplex_client`: `HttpTransport.download` fetches a file and reports
   the bytes received after each chunk, with the response's
   `Content-Length`. One deadline, 600 s by default, runs from the call to

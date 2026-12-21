@@ -6,10 +6,17 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:soliplex_client/soliplex_client.dart'
-    show ApiException, CancelledException, NotFoundException;
+    show
+        ApiException,
+        CancelToken,
+        CancelledException,
+        DownloadProgress,
+        NetworkException,
+        NotFoundException;
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:soliplex_design/soliplex_design.dart';
 import 'package:soliplex_frontend/src/shared/download_feedback.dart';
+import 'package:soliplex_frontend/src/shared/file_size.dart';
 import 'package:soliplex_frontend/src/shared/notice_pill.dart';
 import 'package:soliplex_frontend/src/shared/pdf/pdf_document_view.dart';
 import 'package:soliplex_frontend/src/shared/pdf/pdf_header_layout.dart';
@@ -46,7 +53,10 @@ void main() {
   });
 
   PdfViewerSource bytesSource({
-    Future<Uint8List> Function()? fetch,
+    Future<Uint8List> Function(
+      DownloadProgress onProgress,
+      CancelToken cancelToken,
+    )? fetch,
     int? sizeBytes,
     String key = 'thread-upload:r/t/report.pdf',
     String title = 'report.pdf',
@@ -58,7 +68,7 @@ void main() {
         sizeBytes: sizeBytes,
         load: PdfLoadBytes(
           fetch ??
-              () async {
+              (_, __) async {
                 fetches++;
                 return _pdf;
               },
@@ -169,12 +179,13 @@ void main() {
       expect(views.last.initialPage, 3);
     });
 
-    testWidgets('shows that it is opening while the fetch runs',
+    testWidgets('waits for the server until the response starts',
         (tester) async {
       final pending = Completer<Uint8List>();
-      await pump(tester, bytesSource(fetch: () => pending.future));
+      await pump(tester, bytesSource(fetch: (_, __) => pending.future));
 
-      expect(find.text('Opening report.pdf…'), findsOneWidget);
+      expect(find.text('Waiting for the server…'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
       expect(views.requests, isEmpty);
 
       pending.complete(_pdf);
@@ -182,17 +193,127 @@ void main() {
       expect(views.requests, hasLength(1));
     });
 
-    testWidgets('keeps showing that it is opening until the document is ready',
+    group('while downloading', () {
+      const mb = 1024 * 1024;
+      late DownloadProgress report;
+      late Completer<Uint8List> pending;
+
+      PdfViewerSource downloading({int? sizeBytes}) {
+        pending = Completer<Uint8List>();
+        return bytesSource(
+          sizeBytes: sizeBytes,
+          fetch: (onProgress, _) {
+            report = onProgress;
+            return pending.future;
+          },
+        );
+      }
+
+      LinearProgressIndicator bar(WidgetTester tester) =>
+          tester.widget(find.byType(LinearProgressIndicator));
+
+      testWidgets('fills a bar against the stated size', (tester) async {
+        await pump(tester, downloading());
+        report(12 * mb, 40 * mb);
+        await tester.pump();
+
+        expect(find.text('Downloading'), findsOneWidget);
+        expect(find.text('12 MB of 40 MB'), findsOneWidget);
+        expect(find.text('Waiting for the server…'), findsNothing);
+        expect(bar(tester).value, 0.3);
+        expect(bar(tester).semanticsLabel, 'Downloading report.pdf');
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+      });
+
+      testWidgets(
+          'measures against the listed size when the response '
+          'states none', (tester) async {
+        await pump(tester, downloading(sizeBytes: 40 * mb));
+        report(12 * mb, null);
+        await tester.pump();
+
+        expect(find.text('12 MB of 40 MB'), findsOneWidget);
+        expect(bar(tester).value, 0.3);
+      });
+
+      testWidgets('prefers the stated size to the listed one', (tester) async {
+        await pump(tester, downloading(sizeBytes: 30 * mb));
+        report(12 * mb, 40 * mb);
+        await tester.pump();
+
+        expect(find.text('12 MB of 40 MB'), findsOneWidget);
+      });
+
+      testWidgets('spins and counts bytes when no size is known',
+          (tester) async {
+        await pump(tester, downloading());
+        report(12 * mb, null);
+        await tester.pump();
+
+        expect(find.text('Downloading 12 MB…'), findsOneWidget);
+        expect(find.byType(CircularProgressIndicator), findsOneWidget);
+        expect(find.byType(LinearProgressIndicator), findsNothing);
+      });
+
+      testWidgets('spins and counts bytes once more arrive than the size',
+          (tester) async {
+        await pump(tester, downloading());
+        report(50 * mb, 40 * mb);
+        await tester.pump();
+
+        expect(find.text('Downloading 50 MB…'), findsOneWidget);
+        expect(find.byType(LinearProgressIndicator), findsNothing);
+      });
+
+      testWidgets('fills the bar once every byte has arrived', (tester) async {
+        await pump(tester, downloading());
+        report(40 * mb, 40 * mb);
+        await tester.pump();
+
+        expect(bar(tester).value, 1);
+        expect(find.text('40 MB of 40 MB'), findsOneWidget);
+      });
+
+      testWidgets('spins when the stated size is zero', (tester) async {
+        await pump(tester, downloading());
+        report(0, 0);
+        await tester.pump();
+
+        expect(find.text('Downloading 0 B…'), findsOneWidget);
+        expect(find.byType(LinearProgressIndicator), findsNothing);
+      });
+
+      testWidgets('ignores progress from a fetch the file changed under',
+          (tester) async {
+        await pump(tester, downloading());
+        final stale = report;
+        await pump(
+          tester,
+          bytesSource(
+            key: 'thread-upload:r/t/other.pdf',
+            fetch: (_, __) => Completer<Uint8List>().future,
+          ),
+        );
+
+        stale(12 * mb, 40 * mb);
+        await tester.pump();
+
+        expect(find.text('Waiting for the server…'), findsOneWidget);
+        expect(find.text('12 MB of 40 MB'), findsNothing);
+      });
+    });
+
+    testWidgets('prepares the pages until the document is ready',
         (tester) async {
       await pump(tester, bytesSource());
       await tester.pump();
 
       expect(views.requests, hasLength(1));
-      expect(find.text('Opening report.pdf…'), findsOneWidget);
+      expect(find.text('Preparing pages…'), findsOneWidget);
 
       views.ready();
       await tester.pump();
-      expect(find.text('Opening report.pdf…'), findsNothing);
+      expect(find.text('Preparing pages…'), findsNothing);
     });
 
     testWidgets('shows that a link is opening while the viewer downloads it',
@@ -206,14 +327,14 @@ void main() {
       expect(find.text('Opening paper.pdf…'), findsNothing);
     });
 
-    testWidgets('replaces the opening message when the viewer fails',
+    testWidgets('replaces the preparing message when the viewer fails',
         (tester) async {
       await pump(tester, bytesSource());
       await tester.pump();
 
       views.last.onLoadFailed(Exception('bad'), null);
       await tester.pump();
-      expect(find.text('Opening report.pdf…'), findsNothing);
+      expect(find.text('Preparing pages…'), findsNothing);
     });
 
     testWidgets('loads a link without fetching anything itself',
@@ -301,7 +422,8 @@ void main() {
         (tester) async {
       await pump(
         tester,
-        bytesSource(fetch: () async => Uint8List(pdfViewerSizeCapBytes + 1)),
+        bytesSource(
+            fetch: (_, __) async => Uint8List(pdfViewerSizeCapBytes + 1)),
       );
       await tester.pump();
 
@@ -309,6 +431,83 @@ void main() {
       await tester.tap(find.text('Download'));
       await tester.pump();
       expect(starts, 1);
+    });
+
+    group('while downloading', () {
+      late DownloadProgress report;
+      late CancelToken sent;
+      late Completer<Uint8List> pending;
+
+      PdfViewerSource downloading() {
+        pending = Completer<Uint8List>();
+        return bytesSource(
+          fetch: (onProgress, cancelToken) {
+            report = onProgress;
+            sent = cancelToken;
+            return pending.future;
+          },
+        );
+      }
+
+      /// Fails the stopped fetch the way the API does once its token is
+      /// cancelled.
+      Future<void> endFetch(WidgetTester tester) async {
+        pending.completeError(const CancelledException());
+        await tester.pump();
+      }
+
+      testWidgets('stops at a response that states a size over the cap',
+          (tester) async {
+        await pump(tester, downloading());
+        report(0, pdfViewerSizeCapBytes + 1);
+        await tester.pump();
+        await endFetch(tester);
+
+        expect(sent.isCancelled, isTrue);
+        expect(find.text('Too large to open here'), findsOneWidget);
+        expect(
+          find.text(
+            'report.pdf is ${formatFileSize(pdfViewerSizeCapBytes + 1)}. '
+            'The viewer opens files up to '
+            '${formatFileSize(pdfViewerSizeCapBytes)}.',
+          ),
+          findsOneWidget,
+        );
+        expect(find.textContaining("Couldn't"), findsNothing);
+      });
+
+      testWidgets('stops once the bytes of an unstated size pass the cap',
+          (tester) async {
+        await pump(tester, downloading());
+        report(pdfViewerSizeCapBytes, null);
+        await tester.pump();
+        expect(sent.isCancelled, isFalse);
+
+        report(pdfViewerSizeCapBytes + 1, null);
+        await tester.pump();
+        await endFetch(tester);
+
+        expect(sent.isCancelled, isTrue);
+        expect(
+          find.text(
+            'report.pdf is larger than '
+            '${formatFileSize(pdfViewerSizeCapBytes)}, the most the viewer '
+            'opens.',
+          ),
+          findsOneWidget,
+        );
+        expect(find.textContaining("Couldn't"), findsNothing);
+      });
+
+      testWidgets('downloads a file whose stated size is the cap',
+          (tester) async {
+        await pump(tester, downloading());
+        report(0, pdfViewerSizeCapBytes);
+        await tester.pump();
+
+        expect(sent.isCancelled, isFalse);
+        expect(find.text('Downloading'), findsOneWidget);
+      });
     });
   });
 
@@ -403,7 +602,7 @@ void main() {
           tester,
           bytesSource(
             key: 'room-upload:r/${error.runtimeType}',
-            fetch: () async => throw error,
+            fetch: (_, __) async => throw error,
           ),
         );
         await tester.pump();
@@ -611,7 +810,8 @@ void main() {
       await pump(
         tester,
         bytesSource(
-          fetch: () async => throw const NotFoundException(message: 'gone'),
+          fetch: (_, __) async =>
+              throw const NotFoundException(message: 'gone'),
         ),
       );
       await tester.pump();
@@ -630,7 +830,7 @@ void main() {
           cacheKey: 'rag-document:r//doc-1',
           whenGone: (heading: 'No PDF here', detail: 'None was kept.'),
           load: PdfLoadBytes(
-            () async => throw const NotFoundException(message: 'gone'),
+            (_, __) async => throw const NotFoundException(message: 'gone'),
           ),
         ),
       );
@@ -647,7 +847,7 @@ void main() {
       await pump(
         tester,
         bytesSource(
-          fetch: () async {
+          fetch: (_, __) async {
             attempts++;
             if (attempts == 1) {
               throw const ApiException(message: 'boom', statusCode: 500);
@@ -666,12 +866,47 @@ void main() {
       expect(views.last.bytes, _pdf);
     });
 
+    testWidgets('says a download that outlasted its deadline took too long',
+        (tester) async {
+      await pump(
+        tester,
+        bytesSource(
+          fetch: (_, __) async => throw const NetworkException(
+            message: 'Download timed out after 600s',
+            isTimeout: true,
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text("Couldn't load report.pdf"), findsOneWidget);
+      expect(find.text('The download took too long.'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+    });
+
+    testWidgets('asks to check the connection after a network failure',
+        (tester) async {
+      await pump(
+        tester,
+        bytesSource(
+          fetch: (_, __) async =>
+              throw const NetworkException(message: 'Connection refused'),
+        ),
+      );
+      await tester.pump();
+
+      expect(
+        find.text('Check the connection and try again.'),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('a fetch refused for its address offers no retry',
         (tester) async {
       await pump(
         tester,
         bytesSource(
-          fetch: () async => throw ArgumentError.value(
+          fetch: (_, __) async => throw ArgumentError.value(
             'a/b.pdf',
             'filename',
             'must be one path segment',
@@ -692,7 +927,7 @@ void main() {
     testWidgets('a range error from the fetch offers a retry', (tester) async {
       await pump(
         tester,
-        bytesSource(fetch: () async => throw RangeError.range(5, 0, 3)),
+        bytesSource(fetch: (_, __) async => throw RangeError.range(5, 0, 3)),
       );
       await tester.pump();
 
@@ -704,7 +939,7 @@ void main() {
       await pump(
         tester,
         bytesSource(
-          fetch: () async =>
+          fetch: (_, __) async =>
               throw const CancelledException(reason: 'HTTP client closed'),
         ),
       );
@@ -714,10 +949,45 @@ void main() {
       expect(find.text('Retry'), findsOneWidget);
     });
 
+    testWidgets('cancels its download when it closes', (tester) async {
+      late CancelToken sent;
+      await pump(
+        tester,
+        bytesSource(
+          fetch: (_, cancelToken) {
+            sent = cancelToken;
+            return Completer<Uint8List>().future;
+          },
+        ),
+      );
+      expect(sent.isCancelled, isFalse);
+
+      await tester.pumpWidget(const SizedBox());
+
+      expect(sent.isCancelled, isTrue);
+    });
+
+    testWidgets('cancels the download of a file it no longer shows',
+        (tester) async {
+      final sent = <CancelToken>[];
+      Future<Uint8List> hold(DownloadProgress _, CancelToken cancelToken) {
+        sent.add(cancelToken);
+        return Completer<Uint8List>().future;
+      }
+
+      await pump(tester, bytesSource(fetch: hold));
+      await pump(
+        tester,
+        bytesSource(key: 'thread-upload:r/t/other.pdf', fetch: hold),
+      );
+
+      expect([for (final token in sent) token.isCancelled], [true, false]);
+    });
+
     testWidgets('a fetch that finishes after the file changed is dropped',
         (tester) async {
       final stale = Completer<Uint8List>();
-      await pump(tester, bytesSource(fetch: () => stale.future));
+      await pump(tester, bytesSource(fetch: (_, __) => stale.future));
       await pump(tester, bytesSource(key: 'thread-upload:r/t/other.pdf'));
       await tester.pump();
 
@@ -730,7 +1000,7 @@ void main() {
     testWidgets('a fetch that fails after the file changed is ignored',
         (tester) async {
       final stale = Completer<Uint8List>();
-      await pump(tester, bytesSource(fetch: () => stale.future));
+      await pump(tester, bytesSource(fetch: (_, __) => stale.future));
       await pump(tester, bytesSource(key: 'thread-upload:r/t/other.pdf'));
       await tester.pump();
 
@@ -804,7 +1074,7 @@ void main() {
         tester,
         bytesSource(
           key: 'room-upload:r/a/b.pdf',
-          fetch: () async => throw refused,
+          fetch: (_, __) async => throw refused,
         ),
       );
       await tester.pump();
@@ -819,7 +1089,7 @@ void main() {
       await pump(
         tester,
         bytesSource(
-          fetch: () async => throw StateError('text its thrower wrote'),
+          fetch: (_, __) async => throw StateError('text its thrower wrote'),
         ),
       );
       await tester.pump();
@@ -837,7 +1107,7 @@ void main() {
     testWidgets('keeps the whole of an API exception from a fetch',
         (tester) async {
       const error = ApiException(message: 'boom', statusCode: 500);
-      await pump(tester, bytesSource(fetch: () async => throw error));
+      await pump(tester, bytesSource(fetch: (_, __) async => throw error));
       await tester.pump();
 
       final record = recordOf('Fetching a PDF failed');
@@ -4151,7 +4421,7 @@ void main() {
       testWidgets('says so while the file is fetched and opened',
           (tester) async {
         final pending = Completer<Uint8List>();
-        await pump(tester, bytesSource(fetch: () => pending.future));
+        await pump(tester, bytesSource(fetch: (_, __) => pending.future));
 
         expect(find.byTooltip('Reading contents'), findsOneWidget);
         expect(find.byIcon(Icons.picture_as_pdf_outlined), findsNothing);
@@ -4177,7 +4447,7 @@ void main() {
         await pump(
           tester,
           bytesSource(
-            fetch: () async => Uint8List(pdfViewerSizeCapBytes + 1),
+            fetch: (_, __) async => Uint8List(pdfViewerSizeCapBytes + 1),
           ),
         );
         await tester.pump();

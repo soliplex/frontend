@@ -40,7 +40,14 @@ PdfViewerSource pdfViewerSourceFor(PdfOpenTarget target, SoliplexApi api) =>
           title: filename,
           origin: 'Room upload',
           cacheKey: target.key,
-          load: PdfLoadBytes(() => api.getRoomUploadFile(roomId, filename)),
+          load: PdfLoadBytes(
+            (onProgress, cancelToken) => api.getRoomUploadFile(
+              roomId,
+              filename,
+              cancelToken: cancelToken,
+              onProgress: onProgress,
+            ),
+          ),
         ),
       ThreadUploadPdf(:final roomId, :final threadId, :final filename) =>
         PdfViewerSource(
@@ -48,7 +55,13 @@ PdfViewerSource pdfViewerSourceFor(PdfOpenTarget target, SoliplexApi api) =>
           origin: 'Thread upload',
           cacheKey: target.key,
           load: PdfLoadBytes(
-            () => api.getThreadUploadFile(roomId, threadId, filename),
+            (onProgress, cancelToken) => api.getThreadUploadFile(
+              roomId,
+              threadId,
+              filename,
+              cancelToken: cancelToken,
+              onProgress: onProgress,
+            ),
           ),
         ),
       WorkdirPdf(:final roomId, :final threadId, :final file) =>
@@ -58,7 +71,13 @@ PdfViewerSource pdfViewerSourceFor(PdfOpenTarget target, SoliplexApi api) =>
           cacheKey: target.key,
           sizeBytes: file.sizeBytes,
           load: PdfLoadBytes(
-            () => api.getThreadWorkdirFile(roomId, threadId, file.filename),
+            (onProgress, cancelToken) => api.getThreadWorkdirFile(
+              roomId,
+              threadId,
+              file.filename,
+              cancelToken: cancelToken,
+              onProgress: onProgress,
+            ),
           ),
         ),
       RagDocumentPdf(:final roomId, :final documentId) => PdfViewerSource(
@@ -67,7 +86,12 @@ PdfViewerSource pdfViewerSourceFor(PdfOpenTarget target, SoliplexApi api) =>
           cacheKey: target.key,
           whenGone: _noStoredPdf,
           load: PdfLoadBytes(
-            () => api.getRagDocumentFile(roomId, documentId),
+            (onProgress, cancelToken) => api.getRagDocumentFile(
+              roomId,
+              documentId,
+              cancelToken: cancelToken,
+              onProgress: onProgress,
+            ),
           ),
         ),
       CitationPdfTarget(:final roomId, :final documentId, :final database) =>
@@ -76,10 +100,12 @@ PdfViewerSource pdfViewerSourceFor(PdfOpenTarget target, SoliplexApi api) =>
           origin: 'Cited document',
           cacheKey: target.key,
           load: PdfLoadBytes(
-            () => api.getRagDocumentFile(
+            (onProgress, cancelToken) => api.getRagDocumentFile(
               roomId,
               documentId,
               database: database,
+              cancelToken: cancelToken,
+              onProgress: onProgress,
             ),
           ),
         ),
