@@ -48,7 +48,16 @@ class HttpEventGroup {
 
   bool get isStream => streamStart != null;
 
-  String get methodLabel => isStream ? 'SSE' : method;
+  /// Whether this is a stream whose request accepts `text/event-stream`.
+  bool get isSse =>
+      isStream &&
+      requestHeaders.entries.any(
+        (h) =>
+            h.key.toLowerCase() == 'accept' &&
+            h.value.toLowerCase().contains('text/event-stream'),
+      );
+
+  String get methodLabel => isSse ? 'SSE' : method;
 
   String get method {
     if (request case HttpRequestEvent(:final method)) return method;
@@ -160,7 +169,7 @@ class HttpEventGroup {
   }
 
   String get semanticLabel {
-    final methodText = isStream ? 'SSE stream' : '$method request';
+    final methodText = isSse ? 'SSE stream' : '$method request';
     return '$methodText to $pathWithQuery, $statusDescription';
   }
 

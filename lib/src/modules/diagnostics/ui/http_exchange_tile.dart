@@ -88,7 +88,7 @@ class _HttpExchangeTileState extends State<HttpExchangeTile> {
       ),
       child: Row(
         children: [
-          _MethodBadge(method: group.methodLabel, isStream: group.isStream),
+          _MethodBadge(method: group.methodLabel, isSse: group.isSse),
           const SizedBox(width: SoliplexSpacing.s2),
           Expanded(
             child: Text(
@@ -283,8 +283,9 @@ class _ResponseSection extends StatelessWidget {
       if (streamEnd == null) {
         return const _EmptyHint(message: 'Stream in progress…');
       }
-      // A refused stream's body is an ordinary error response, not SSE.
-      if (streamEnd.isRefused) {
+      // Only an accepted SSE stream's body is SSE. A refused stream answers
+      // with an ordinary error response.
+      if (streamEnd.isRefused || !group.isSse) {
         final body = streamEnd.body;
         final error = streamEnd.error;
         return Column(
@@ -597,19 +598,18 @@ class _HeadersTable extends StatelessWidget {
 }
 
 class _MethodBadge extends StatelessWidget {
-  const _MethodBadge({required this.method, required this.isStream});
+  const _MethodBadge({required this.method, required this.isSse});
 
   final String method;
-  final bool isStream;
+  final bool isSse;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
-    final backgroundColor = isStream
-        ? colorScheme.secondaryContainer
-        : colorScheme.primaryContainer;
-    final textColor = isStream
+    final backgroundColor =
+        isSse ? colorScheme.secondaryContainer : colorScheme.primaryContainer;
+    final textColor = isSse
         ? colorScheme.onSecondaryContainer
         : colorScheme.onPrimaryContainer;
 

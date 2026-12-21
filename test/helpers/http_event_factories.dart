@@ -64,7 +64,7 @@ HttpStreamStartEvent createStreamStartEvent({
   DateTime? timestamp,
   String method = 'POST',
   Uri? uri,
-  Map<String, String> headers = const {},
+  Map<String, String> headers = const {'Accept': 'text/event-stream'},
   dynamic body,
 }) {
   return HttpStreamStartEvent(

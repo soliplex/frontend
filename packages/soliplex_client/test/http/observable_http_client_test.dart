@@ -2168,6 +2168,30 @@ void main() {
         expect(end.body, contains('Not permitted'));
         expect(end.body, isNot(contains('secret-jwt')));
       });
+
+      test('records a binary stream body as a size marker', () async {
+        stubStream(
+          StreamedHttpResponse(
+            statusCode: 200,
+            headers: const {'content-type': 'application/pdf'},
+            body: Stream.fromIterable([
+              '%PDF-'.codeUnits,
+              [0xFF, 0xFE, 0x00],
+            ]),
+          ),
+        );
+
+        final response = await observableClient.requestStream(
+          'GET',
+          Uri.parse('https://example.com/docs/sample.pdf'),
+        );
+        final received = await response.body.toList();
+
+        final end = recorder.eventsOfType<HttpStreamEndEvent>().single;
+        expect(end.body, '<binary body: 8 bytes>');
+        expect(end.bytesReceived, 8);
+        expect(received.expand((c) => c), hasLength(8));
+      });
     });
 
     group('SSE stream buffering', () {

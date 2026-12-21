@@ -242,12 +242,50 @@ void main() {
     });
 
     group('methodLabel', () {
-      test('returns SSE for streams', () {
+      test('returns SSE for a stream that accepts text/event-stream', () {
         final group = HttpEventGroup(
           requestId: 'req-1',
-          streamStart: createStreamStartEvent(method: 'POST'),
+          streamStart: createStreamStartEvent(
+            method: 'POST',
+            headers: const {'accept': 'text/event-stream'},
+          ),
         );
         expect(group.methodLabel, 'SSE');
+      });
+
+      test('returns method for a stream that does not accept SSE', () {
+        final group = HttpEventGroup(
+          requestId: 'req-1',
+          streamStart: createStreamStartEvent(method: 'GET', headers: const {}),
+        );
+        expect(group.methodLabel, 'GET');
+      });
+    });
+
+    group('semanticLabel', () {
+      test('names an SSE stream', () {
+        final group = HttpEventGroup(
+          requestId: 'req-1',
+          streamStart: createStreamStartEvent(
+            uri: Uri.parse('http://localhost/agui/t/r'),
+          ),
+        );
+        expect(group.semanticLabel, 'SSE stream to /agui/t/r, streaming');
+      });
+
+      test('names any other stream by its method', () {
+        final group = HttpEventGroup(
+          requestId: 'req-1',
+          streamStart: createStreamStartEvent(
+            method: 'GET',
+            uri: Uri.parse('http://localhost/docs/sample.pdf'),
+            headers: const {},
+          ),
+        );
+        expect(
+          group.semanticLabel,
+          'GET request to /docs/sample.pdf, streaming',
+        );
       });
 
       test('returns method for regular requests', () {
