@@ -31,7 +31,7 @@ void main() {
         requestId: 'r1',
         timestamp: at,
         method: 'GET',
-        uri: Uri.parse('https://ai.example.mil/api/login'),
+        uri: Uri.parse('https://example.com/api/login'),
         exception: NetworkException(
           message: 'Client error: A server with the specified hostname could '
               'not be found.',
@@ -45,7 +45,7 @@ void main() {
 
     final out = report(groups: [group]);
 
-    expect(out, contains('https://ai.example.mil/api/login'));
+    expect(out, contains('https://example.com/api/login'));
     expect(out, contains('code=-1003'));
     expect(out, contains('FAILED after 32ms'));
   });
@@ -60,7 +60,7 @@ void main() {
         requestId: 'r2',
         timestamp: at,
         method: 'POST',
-        uri: Uri.parse('https://ai.example.mil/api/v1/rooms/r1/agui/t1/run-1'),
+        uri: Uri.parse('https://example.com/api/v1/rooms/r1/agui/t1/run-1'),
         headers: const {'accept': 'text/event-stream'},
       ),
       streamEnd: HttpStreamEndEvent(
@@ -114,7 +114,7 @@ void main() {
         requestId: 'r3',
         timestamp: at,
         method: 'POST',
-        uri: Uri.parse('https://ai.example.mil/api/v1/rooms/r1/agui/t1/run-9'),
+        uri: Uri.parse('https://example.com/api/v1/rooms/r1/agui/t1/run-9'),
       ),
     );
 
@@ -153,7 +153,7 @@ void main() {
         ConcurrencyWaitEvent(
           acquisitionId: 'a1',
           timestamp: at,
-          uri: Uri.parse('https://ai.example.mil/api/login'),
+          uri: Uri.parse('https://example.com/api/login'),
           waitDuration: const Duration(milliseconds: 1400),
           queueDepthAtEnqueue: 3,
           slotsInUseAfterAcquire: 6,

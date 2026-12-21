@@ -16,7 +16,7 @@ import 'package:test/test.dart';
 /// Run with:
 ///   dart test --tags integration test/http/stream_cancel_behavior_test.dart
 ///
-/// Requires SOLIPLEX_BASE_URL (default: https://demo.toughserv.com)
+/// Requires SOLIPLEX_BASE_URL (default: http://localhost:8000)
 /// and a room named "chat".
 void main() {
   late DartHttpClient httpClient;
