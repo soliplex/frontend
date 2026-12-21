@@ -93,6 +93,27 @@ void main() {
       expect(find.textContaining('error ('), findsOneWidget);
     });
 
+    testWidgets('shows a cancelled stream apart from a failed one',
+        (tester) async {
+      final group = HttpEventGroup(
+        requestId: 'req-1',
+        streamStart: createStreamStartEvent(),
+        streamEnd: createStreamEndEvent(
+          duration: const Duration(seconds: 3),
+          bytesReceived: 2048,
+          error: const CancelledException(reason: 'Run stopped'),
+        ),
+      );
+      await tester.pumpWidget(
+        MaterialApp(home: Scaffold(body: HttpStatusDisplay(group: group))),
+      );
+
+      final status = tester.widget<Text>(find.textContaining('cancelled ('));
+      final colors =
+          Theme.of(tester.element(find.byType(Scaffold))).colorScheme;
+      expect(status.style?.color, colors.onSurfaceVariant);
+    });
+
     testWidgets('shows spinner for pending state', (tester) async {
       final group = HttpEventGroup(
         requestId: 'req-1',

@@ -253,6 +253,82 @@ void main() {
       expect(find.textContaining('<html><body>'), findsWidgets);
     });
 
+    testWidgets('a cancelled SSE stream shows its events and the reason',
+        (tester) async {
+      final group = HttpEventGroup(
+        requestId: 'req-1',
+        streamStart: createStreamStartEvent(),
+        streamEnd: createStreamEndEvent(
+          body: 'event: message\ndata: {"role":"assistant"}\n\n',
+          error: const CancelledException(reason: 'Run stopped'),
+        ),
+      );
+
+      await tester.pumpWidget(
+        _wrap(HttpExchangeTile(group: group, initiallyExpanded: true)),
+      );
+
+      expect(find.text('Conversation'), findsOneWidget);
+      expect(find.textContaining('Run stopped'), findsOneWidget);
+      expect(find.byIcon(Icons.error_outline), findsNothing);
+    });
+
+    testWidgets('a run cancelled before any event says nothing arrived',
+        (tester) async {
+      final group = HttpEventGroup(
+        requestId: 'req-1',
+        streamStart: createStreamStartEvent(),
+        streamEnd: createStreamEndEvent(
+          bytesReceived: 0,
+          error: const CancelledException(reason: 'Run stopped'),
+        ),
+      );
+
+      await tester.pumpWidget(
+        _wrap(HttpExchangeTile(group: group, initiallyExpanded: true)),
+      );
+
+      expect(find.text('Cancelled before any content arrived'), findsOneWidget);
+      expect(find.textContaining('completed'), findsNothing);
+    });
+
+    testWidgets('a cancelled request shows the reason, not an error',
+        (tester) async {
+      final group = HttpEventGroup(
+        requestId: 'req-1',
+        request: createRequestEvent(),
+        error: createErrorEvent(
+          exception: const CancelledException(reason: 'Viewer closed'),
+        ),
+      );
+
+      await tester.pumpWidget(
+        _wrap(HttpExchangeTile(group: group, initiallyExpanded: true)),
+      );
+
+      expect(find.textContaining('Viewer closed'), findsOneWidget);
+      expect(find.byIcon(Icons.error_outline), findsNothing);
+    });
+
+    testWidgets('a download that passed its deadline shows as an error',
+        (tester) async {
+      final group = HttpEventGroup(
+        requestId: 'req-1',
+        streamStart: createStreamStartEvent(method: 'GET', headers: const {}),
+        streamEnd: createStreamEndEvent(
+          statusCode: 200,
+          error: const CancelledException(reason: downloadDeadlineReason),
+        ),
+      );
+
+      await tester.pumpWidget(
+        _wrap(HttpExchangeTile(group: group, initiallyExpanded: true)),
+      );
+
+      expect(find.text(downloadDeadlineReason), findsOneWidget);
+      expect(find.byIcon(Icons.error_outline), findsOneWidget);
+    });
+
     testWidgets('tabular header renders the endpoint path', (tester) async {
       final group = HttpEventGroup(
         requestId: 'req-1',

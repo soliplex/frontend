@@ -87,6 +87,38 @@ void main() {
         );
         expect(group.status, HttpEventStatus.streamError);
       });
+
+      test('returns cancelled when the request was cancelled', () {
+        final group = HttpEventGroup(
+          requestId: 'req-1',
+          request: createRequestEvent(),
+          error: createErrorEvent(exception: const CancelledException()),
+        );
+        expect(group.status, HttpEventStatus.cancelled);
+        expect(group.statusDescription, 'cancelled');
+      });
+
+      test('returns cancelled when the stream was cancelled', () {
+        final group = HttpEventGroup(
+          requestId: 'req-1',
+          streamStart: createStreamStartEvent(),
+          streamEnd: createStreamEndEvent(
+            error: const CancelledException(reason: 'Run stopped'),
+          ),
+        );
+        expect(group.status, HttpEventStatus.cancelled);
+      });
+
+      test('returns streamError when a download passed its deadline', () {
+        final group = HttpEventGroup(
+          requestId: 'req-1',
+          streamStart: createStreamStartEvent(method: 'GET'),
+          streamEnd: createStreamEndEvent(
+            error: const CancelledException(reason: downloadDeadlineReason),
+          ),
+        );
+        expect(group.status, HttpEventStatus.streamError);
+      });
     });
 
     group('method', () {

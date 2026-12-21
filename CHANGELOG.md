@@ -49,6 +49,13 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   buffered request with any other method runs to completion. An abort that
   the token did not cause, such as one from closing the client on the web,
   throws `NetworkException`.
+- The diagnostics screen's requests pane shows a cancelled request or
+  stream as cancelled, in neutral colours, with the cancel's reason. The
+  Errors filter leaves it out, and a cancelled run keeps the events that
+  arrived before the cancel. A download stopped at its deadline timed out,
+  so it shows as an error, reading "Download deadline passed". A
+  downloaded JSON body that does not parse, such as one too large to keep
+  whole, is not shown.
 - **Library consumers:** `soliplex_client` and `soliplex_client_native`
   require `http` 1.7.0 or later. `soliplex_client_native` also requires
   `cupertino_http` 2.3.0 or later.

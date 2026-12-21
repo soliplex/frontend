@@ -89,6 +89,43 @@ void main() {
     expect(out, contains('code=-1005'));
   });
 
+  test('a cancelled exchange reports the cancel, not a failure', () {
+    final stream = HttpEventGroup(
+      requestId: 'r3',
+      streamStart: HttpStreamStartEvent(
+        requestId: 'r3',
+        timestamp: at,
+        method: 'POST',
+        uri: Uri.parse('https://example.com/api/v1/rooms/r1/agui/t1/run-1'),
+        headers: const {'accept': 'text/event-stream'},
+      ),
+      streamEnd: HttpStreamEndEvent(
+        requestId: 'r3',
+        timestamp: at,
+        bytesReceived: 512,
+        duration: const Duration(seconds: 2),
+        error: const CancelledException(reason: 'Run stopped'),
+      ),
+    );
+    final request = HttpEventGroup(
+      requestId: 'r4',
+      error: HttpErrorEvent(
+        requestId: 'r4',
+        timestamp: at,
+        method: 'GET',
+        uri: Uri.parse('https://example.com/api/v1/rooms'),
+        exception: const CancelledException(reason: 'Viewer closed'),
+        duration: const Duration(milliseconds: 40),
+      ),
+    );
+
+    final out = report(groups: [stream, request]);
+
+    expect(out, contains('CANCELLED: Run stopped'));
+    expect(out, contains('CANCELLED after 40ms: Viewer closed'));
+    expect(out, isNot(contains('FAILED')));
+  });
+
   test('timestamps are UTC so a report lines up against server logs', () {
     // Fed a LOCAL DateTime on purpose. `toIso8601String` emits the trailing Z
     // only when `isUtc`, so this fails if the conversion is dropped — which a

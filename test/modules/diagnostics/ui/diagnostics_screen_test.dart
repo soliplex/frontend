@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:soliplex_agent/soliplex_agent.dart' show CancelledException;
 import 'package:soliplex_design/soliplex_design.dart';
 import 'package:soliplex_frontend/src/modules/diagnostics/network_inspector.dart';
 import 'package:soliplex_logging/soliplex_logging.dart';
@@ -336,6 +337,30 @@ void main() {
       // A bucket counts as a filter, or the heading reads as the whole
       // capture while the list shows a fraction of it.
       expect(find.text('Requests (1 / 2)'), findsOneWidget);
+    });
+
+    testWidgets('the Errors status filter hides cancelled exchanges',
+        (tester) async {
+      inspector
+        ..onRequest(createRequestEvent(
+            requestId: 'req-1',
+            method: 'GET',
+            uri: Uri.parse('http://localhost/api/v1/rooms')))
+        ..onError(createErrorEvent(
+            requestId: 'req-1',
+            exception: const CancelledException(reason: 'Viewer closed')))
+        ..onRequest(createRequestEvent(
+            requestId: 'req-2',
+            method: 'POST',
+            uri: Uri.parse('http://localhost/api/v1/threads')))
+        ..onResponse(createResponseEvent(requestId: 'req-2', statusCode: 500));
+      await pumpWide(tester);
+
+      await tester.tap(find.text('Errors'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('/api/v1/threads'), findsOneWidget);
+      expect(find.text('/api/v1/rooms'), findsNothing);
     });
 
     testWidgets('initialRunId scopes the list and shows a removable run chip',
