@@ -57,6 +57,7 @@ class _PdfApi extends FakeSoliplexApi {
     String filename, {
     Duration? timeout,
     CancelToken? cancelToken,
+    DownloadProgress? onProgress,
   }) async {
     fetched.add('$roomId/$filename');
     if (heldFetch case final held?) await held.future;
@@ -77,6 +78,7 @@ class _PdfApi extends FakeSoliplexApi {
     String? database,
     Duration? timeout,
     CancelToken? cancelToken,
+    DownloadProgress? onProgress,
   }) async {
     fetched.add('$roomId/$database/$documentId');
     if (!hasDocumentFiles) {

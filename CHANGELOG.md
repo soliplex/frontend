@@ -10,6 +10,13 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 
 ### Added
 
+- `soliplex_client`: `HttpTransport.download` fetches a file and reports
+  the bytes received after each chunk, with the response's
+  `Content-Length`. One deadline, 600 s by default, runs from the call to
+  the last byte, the wait for a connection slot included. At the deadline
+  the request is aborted, and the timeout names how far the download got.
+  `SoliplexApi.getRagDocumentFile`, `getRoomUploadFile`,
+  `getThreadUploadFile` and `getThreadWorkdirFile` take an `onProgress`.
 - In the PDF viewer's search, F3 steps to the next match. Shift+Enter and
   Shift+F3 step to the previous one. On a Mac keyboard, F3 may need Fn
   held. Escape closes the search and keeps the cited passage marked.
@@ -33,6 +40,9 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 
 ### Changed
 
+- `soliplex_client`: a refused file download reads at most 4096 bytes of
+  its error body, for at most 2 seconds, and its `ApiException.body` is
+  null.
 - `soliplex_client`: `DartHttpClient` and `CupertinoHttpClient` abort a
   GET or HEAD when its `CancelToken` is cancelled. The abort frees the
   request's connection, and the call throws `CancelledException`. A
@@ -80,6 +90,12 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   and `activeMatchOutline`.
 - The on-screen keyboard's action key in the PDF viewer's search is the
   Search action.
+
+### Removed
+
+- **Breaking:** **Library consumers:** `soliplex_client`'s
+  `HttpTransport.requestBytes` is removed. A file download uses
+  `HttpTransport.download`, which sends a GET and takes no headers.
 
 ### Fixed
 

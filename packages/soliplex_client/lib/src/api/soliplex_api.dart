@@ -1395,12 +1395,17 @@ class SoliplexApi {
   /// document ingested before haiku.rag 0.113, whose database was not rebuilt
   /// with `--originals`, has none.
   ///
+  /// Buffers the whole file in memory.
+  ///
   /// Parameters:
   /// - [roomId]: The room's ID (must not be empty)
   /// - [documentId]: The document's ID (must not be empty)
   /// - [database]: The RAG database the document came from, as its citation
   ///   reports it; without it the server asks every database the room covers
-  /// - [timeout]: Overrides the transport's default for this request
+  /// - [timeout]: Overrides the transport's default deadline for the whole
+  ///   download
+  /// - [onProgress]: Receives the byte count so far and the expected size,
+  ///   as [HttpTransport.download] reports them
   ///
   /// Returns the raw PDF bytes.
   ///
@@ -1410,7 +1415,8 @@ class SoliplexApi {
   ///   original, or its original is not a PDF (404); and from a server too
   ///   old to have the route
   /// - [AuthException] if not authenticated (401/403)
-  /// - [NetworkException] if connection fails
+  /// - [NetworkException] if the connection fails or the download outlasts
+  ///   its deadline
   /// - [ApiException] for other server errors
   /// - [CancelledException] if cancelled via [cancelToken]
   Future<Uint8List> getRagDocumentFile(
@@ -1419,12 +1425,12 @@ class SoliplexApi {
     String? database,
     Duration? timeout,
     CancelToken? cancelToken,
+    DownloadProgress? onProgress,
   }) {
     _requireNonEmpty(roomId, 'roomId');
     _requireNonEmpty(documentId, 'documentId');
 
-    return _transport.requestBytes(
-      'GET',
+    return _transport.download(
       _urlBuilder.build(
         pathSegments: ['rooms', roomId, 'documents', documentId, 'file'],
         queryParameters: {
@@ -1433,6 +1439,7 @@ class SoliplexApi {
       ),
       timeout: timeout,
       cancelToken: cancelToken,
+      onProgress: onProgress,
     );
   }
 
@@ -1960,8 +1967,7 @@ class SoliplexApi {
 
   /// Downloads a file uploaded to a room.
   ///
-  /// Buffers the entire response in memory, so a large file costs its whole
-  /// size in memory before the caller sees a byte.
+  /// Buffers the whole file in memory.
   ///
   /// Built from the room and the name rather than taken from
   /// [FileUpload.url]: the server forms that URL from the request it
@@ -1972,7 +1978,10 @@ class SoliplexApi {
   /// - [roomId]: The room's ID (must not be empty)
   /// - [filename]: The uploaded file's name, as the listing gave it (one path
   ///   segment)
-  /// - [timeout]: Overrides the transport's default for this request
+  /// - [timeout]: Overrides the transport's default deadline for the whole
+  ///   download
+  /// - [onProgress]: Receives the byte count so far and the expected size,
+  ///   as [HttpTransport.download] reports them
   ///
   /// Returns the raw file bytes.
   ///
@@ -1984,7 +1993,8 @@ class SoliplexApi {
   ///   keeps no room uploads
   /// - [AuthException] if not authenticated (401)
   /// - [PermissionDeniedException] if access is denied (403)
-  /// - [NetworkException] if connection fails
+  /// - [NetworkException] if the connection fails or the download outlasts
+  ///   its deadline
   /// - [ApiException] for other server errors
   /// - [CancelledException] if cancelled via [cancelToken]
   Future<Uint8List> getRoomUploadFile(
@@ -1992,21 +2002,22 @@ class SoliplexApi {
     String filename, {
     Duration? timeout,
     CancelToken? cancelToken,
+    DownloadProgress? onProgress,
   }) async {
     _requireNonEmpty(roomId, 'roomId');
     _requireUploadName(filename);
 
-    return _transport.requestBytes(
-      'GET',
+    return _transport.download(
       _urlBuilder.build(pathSegments: ['uploads', roomId, 'file', filename]),
       timeout: timeout,
       cancelToken: cancelToken,
+      onProgress: onProgress,
     );
   }
 
   /// Downloads a file uploaded to a thread.
   ///
-  /// Buffers the entire response in memory, as [getRoomUploadFile] does.
+  /// Buffers the whole file in memory.
   ///
   /// Built from its parts rather than taken from [FileUpload.url], for the
   /// reason [getRoomUploadFile] gives.
@@ -2016,7 +2027,10 @@ class SoliplexApi {
   /// - [threadId]: The thread's ID (must not be empty)
   /// - [filename]: The uploaded file's name, as the listing gave it (one path
   ///   segment)
-  /// - [timeout]: Overrides the transport's default for this request
+  /// - [timeout]: Overrides the transport's default deadline for the whole
+  ///   download
+  /// - [onProgress]: Receives the byte count so far and the expected size,
+  ///   as [HttpTransport.download] reports them
   ///
   /// Returns the raw file bytes.
   ///
@@ -2028,7 +2042,8 @@ class SoliplexApi {
   ///   upload by that name, or the installation keeps no thread uploads
   /// - [AuthException] if not authenticated (401)
   /// - [PermissionDeniedException] if access is denied (403)
-  /// - [NetworkException] if connection fails
+  /// - [NetworkException] if the connection fails or the download outlasts
+  ///   its deadline
   /// - [ApiException] for other server errors
   /// - [CancelledException] if cancelled via [cancelToken]
   Future<Uint8List> getThreadUploadFile(
@@ -2037,18 +2052,19 @@ class SoliplexApi {
     String filename, {
     Duration? timeout,
     CancelToken? cancelToken,
+    DownloadProgress? onProgress,
   }) async {
     _requireNonEmpty(roomId, 'roomId');
     _requireNonEmpty(threadId, 'threadId');
     _requireUploadName(filename);
 
-    return _transport.requestBytes(
-      'GET',
+    return _transport.download(
       _urlBuilder.build(
         pathSegments: ['uploads', roomId, 'thread', threadId, 'file', filename],
       ),
       timeout: timeout,
       cancelToken: cancelToken,
+      onProgress: onProgress,
     );
   }
 
@@ -2174,9 +2190,7 @@ class SoliplexApi {
 
   /// Downloads one file from the thread's sandbox workspace.
   ///
-  /// Buffers the entire response in memory; intended for the small text /
-  /// data files agents typically produce. Multi-hundred-MB downloads should
-  /// use a streaming endpoint (not yet implemented).
+  /// Buffers the whole file in memory.
   ///
   /// Parameters:
   /// - [roomId]: The room ID (must not be empty)
@@ -2184,6 +2198,8 @@ class SoliplexApi {
   /// - [filename]: A path from [getThreadWorkdirFiles]; each `/`-separated
   ///   segment is sent as its own URL path segment, so none may be empty,
   ///   `.` or `..` (see [isWorkspaceFilePath])
+  /// - [onProgress]: Receives the byte count so far and the expected size,
+  ///   as [HttpTransport.download] reports them
   ///
   /// Returns the raw file bytes.
   ///
@@ -2194,7 +2210,8 @@ class SoliplexApi {
   ///   regular file at that path
   /// - [AuthException] if not authenticated (401)
   /// - [PermissionDeniedException] if access is denied (403)
-  /// - [NetworkException] if connection fails
+  /// - [NetworkException] if the connection fails or the download outlasts
+  ///   its deadline
   /// - [ApiException] for other server errors
   /// - [CancelledException] if cancelled via [cancelToken]
   Future<Uint8List> getThreadWorkdirFile(
@@ -2202,6 +2219,7 @@ class SoliplexApi {
     String threadId,
     String filename, {
     CancelToken? cancelToken,
+    DownloadProgress? onProgress,
   }) async {
     _requireNonEmpty(roomId, 'roomId');
     _requireNonEmpty(threadId, 'threadId');
@@ -2213,8 +2231,7 @@ class SoliplexApi {
       );
     }
 
-    return _transport.requestBytes(
-      'GET',
+    return _transport.download(
       _urlBuilder.build(
         pathSegments: [
           'workdirs',
@@ -2226,6 +2243,7 @@ class SoliplexApi {
         ],
       ),
       cancelToken: cancelToken,
+      onProgress: onProgress,
     );
   }
 

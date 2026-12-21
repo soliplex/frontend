@@ -810,6 +810,7 @@ class FakeSoliplexApi extends SoliplexApi {
     String filename, {
     Duration? timeout,
     CancelToken? cancelToken,
+    DownloadProgress? onProgress,
   }) async =>
       roomUploadBytes[filename] ??
       (throw NotFoundException(message: 'No room upload: $filename'));
@@ -825,6 +826,7 @@ class FakeSoliplexApi extends SoliplexApi {
     String filename, {
     Duration? timeout,
     CancelToken? cancelToken,
+    DownloadProgress? onProgress,
   }) async =>
       threadUploadBytes[(threadId, filename)] ??
       (throw NotFoundException(message: 'No thread upload: $filename'));
@@ -892,6 +894,7 @@ class FakeSoliplexApi extends SoliplexApi {
     String threadId,
     String filename, {
     CancelToken? cancelToken,
+    DownloadProgress? onProgress,
   }) =>
       workdirFileBytes?.future ?? Future.value(Uint8List(0));
 

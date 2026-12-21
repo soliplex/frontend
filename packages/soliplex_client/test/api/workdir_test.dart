@@ -44,22 +44,23 @@ void main() {
 
   void stubBytes(Future<Uint8List> Function() answer) {
     when(
-      () => mockTransport.requestBytes(
-        'GET',
+      () => mockTransport.download(
         any(),
         cancelToken: any(named: 'cancelToken'),
-        headers: any(named: 'headers'),
+        onProgress: any(named: 'onProgress'),
         timeout: any(named: 'timeout'),
       ),
-    ).thenAnswer((_) => answer());
+    ).thenAnswer((invocation) {
+      (invocation.namedArguments[#onProgress] as DownloadProgress?)?.call(3, 4);
+      return answer();
+    });
   }
 
   Uri capturedBytesUri() => verify(
-        () => mockTransport.requestBytes(
-          'GET',
+        () => mockTransport.download(
           captureAny(),
           cancelToken: any(named: 'cancelToken'),
-          headers: any(named: 'headers'),
+          onProgress: any(named: 'onProgress'),
           timeout: any(named: 'timeout'),
         ),
       ).captured.single as Uri;
@@ -226,6 +227,20 @@ void main() {
   });
 
   group('getThreadWorkdirFile', () {
+    test('reports download progress', () async {
+      stubBytes(() async => Uint8List(0));
+      final progress = <(int, int?)>[];
+
+      await api.getThreadWorkdirFile(
+        'room-1',
+        'thread-1',
+        'out.pdf',
+        onProgress: (received, total) => progress.add((received, total)),
+      );
+
+      expect(progress, [(3, 4)]);
+    });
+
     test('returns the response bytes verbatim', () async {
       final payload = Uint8List.fromList([0xCA, 0xFE, 0xBA, 0xBE]);
       stubBytes(() async => payload);

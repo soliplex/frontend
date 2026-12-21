@@ -105,6 +105,7 @@ class _DocumentFilesApi extends FakeSoliplexApi {
     String? database,
     Duration? timeout,
     CancelToken? cancelToken,
+    DownloadProgress? onProgress,
   }) async {
     return utf8.encode('%PDF $roomId/$database/$documentId');
   }
