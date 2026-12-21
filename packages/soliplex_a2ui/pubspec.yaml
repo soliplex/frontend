@@ -26,7 +26,7 @@ dev_dependencies:
   # The brand theme, so goldens show a surface as the app draws it.
   soliplex_design:
     path: ../soliplex_design
-  very_good_analysis: ^10.0.0
+  very_good_analysis: ^11.1.0
 
 flutter:
   uses-material-design: true
