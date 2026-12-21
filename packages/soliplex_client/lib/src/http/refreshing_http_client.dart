@@ -1,23 +1,30 @@
 import 'dart:async';
 
 import 'package:soliplex_client/src/http/http_response.dart';
+import 'package:soliplex_client/src/http/response_body.dart';
 import 'package:soliplex_client/src/http/soliplex_http_client.dart';
 import 'package:soliplex_client/src/http/token_refresher.dart';
 import 'package:soliplex_client/src/utils/cancel_token.dart';
+import 'package:soliplex_logging/soliplex_logging.dart';
+
+final Logger _logger =
+    LogManager.instance.getLogger('soliplex_client.refreshing_http_client');
 
 /// HTTP client decorator that handles token refresh.
 ///
 /// Wraps an inner client to provide:
 /// - Proactive refresh before requests when token is expiring soon
-/// - Reactive refresh and retry on 401 responses (once only per request)
+/// - Reactive refresh and retry on 401 responses (once only per request),
+///   for [request] and [requestStream] alike, unless the request body is a
+///   `Stream<List<int>>`
 /// - Concurrent refresh deduplication via Completer
 ///
 /// ## Concurrent Refresh Handling
 ///
 /// When multiple requests receive 401 simultaneously, only one refresh
 /// call is made. Other requests wait on the same Completer. The Completer
-/// is cleared synchronously before completing to ensure subsequent requests
-/// start fresh refresh attempts if needed.
+/// is cleared in the same synchronous step that completes it, so a later
+/// 401 starts a fresh refresh.
 ///
 /// Decorator order:
 /// `Concurrency -> Refreshing -> Authenticated -> Observable -> Platform`
@@ -79,10 +86,9 @@ class RefreshingHttpClient implements SoliplexHttpClient {
       cancelToken: cancelToken,
     );
 
-    // Streamed bodies cannot be retried — the stream has already been
-    // consumed by the first attempt. Bubble the 401 up so the caller
-    // (typically UploadTracker) can request a fresh stream factory and
-    // retry at its layer.
+    // A streamed request body cannot be resent: the first attempt consumed
+    // it. Bubble the 401 up so the caller (typically UploadTracker) can
+    // request a fresh stream factory and retry at its layer.
     if (body is Stream<List<int>>) {
       return response;
     }
@@ -125,6 +131,9 @@ class RefreshingHttpClient implements SoliplexHttpClient {
     }
 
     final completer = Completer<bool>();
+    // The first caller gets the error through rethrow. Without a listener
+    // here, an error nobody else awaits is also reported as uncaught.
+    completer.future.ignore();
     _refreshInProgress = completer;
     try {
       final result = await _refresher.tryRefresh();
@@ -146,16 +155,37 @@ class RefreshingHttpClient implements SoliplexHttpClient {
     Object? body,
     CancelToken? cancelToken,
   }) async {
-    // Proactive refresh only - can't retry mid-stream on 401
     await _refresher.refreshIfExpiringSoon();
 
-    return _inner.requestStream(
-      method,
-      uri,
-      headers: headers,
-      body: body,
-      cancelToken: cancelToken,
-    );
+    Future<StreamedHttpResponse> send() => _inner.requestStream(
+          method,
+          uri,
+          headers: headers,
+          body: body,
+          cancelToken: cancelToken,
+        );
+
+    final response = await send();
+
+    // The status arrives before any body byte, so a refused stream can be
+    // retried like a buffered request. A streamed request body cannot: the
+    // first attempt consumed it.
+    if (response.statusCode != 401 || body is Stream<List<int>>) {
+      return response;
+    }
+
+    final bool refreshed;
+    try {
+      refreshed = await _tryRefreshOnce();
+    } on Object {
+      cancelResponseBody(response.body.listen(null), _logger);
+      rethrow;
+    }
+    // The caller reads the refused body for the server's reason.
+    if (!refreshed) return response;
+
+    cancelResponseBody(response.body.listen(null), _logger);
+    return send();
   }
 
   @override
