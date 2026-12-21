@@ -209,8 +209,9 @@ class ObservableHttpClient implements SoliplexHttpClient {
                   stackTrace: stackTrace,
                 ));
       final received = streamResponse;
-      final redactedBody =
-          _redactStreamBody(streamBuffer.content, received, uri);
+      final redactedBody = received != null && _isBinaryStream(received)
+          ? '<binary body: $bytesReceived bytes>'
+          : _redactStreamBody(streamBuffer.content, received, uri);
       final redactedHeaders = received == null
           ? null
           : HttpRedactor.redactHeaders(received.headers);
@@ -247,6 +248,7 @@ class ObservableHttpClient implements SoliplexHttpClient {
       rethrow;
     }
     streamResponse = response;
+    final isBinary = _isBinaryStream(response);
 
     late StreamController<List<int>> controller;
     StreamSubscription<List<int>>? subscription;
@@ -261,7 +263,7 @@ class ObservableHttpClient implements SoliplexHttpClient {
           subscription = response.body.listen(
             (data) {
               bytesReceived += data.length;
-              streamBuffer.add(data);
+              if (!isBinary) streamBuffer.add(data);
               controller.add(data);
             },
             onError: (Object error, StackTrace stackTrace) {
@@ -449,6 +451,9 @@ class ObservableHttpClient implements SoliplexHttpClient {
       return '<redaction failed>';
     }
   }
+
+  static bool _isBinaryStream(StreamedHttpResponse response) =>
+      _isBinaryContentType(response.headers['content-type'] ?? '');
 
   /// Whether [contentType] denotes a binary payload whose body should
   /// not be decoded as text for observation/redaction.

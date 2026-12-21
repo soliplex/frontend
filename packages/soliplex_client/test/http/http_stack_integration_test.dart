@@ -16,6 +16,12 @@ class FakePlatformClient implements SoliplexHttpClient {
   SoliplexException? nextRequestError;
 
   StreamedHttpResponse? nextStreamResponse;
+
+  /// Stream responses served in order before [nextStreamResponse].
+  final queuedStreamResponses = <StreamedHttpResponse>[];
+
+  /// Headers of every stream request, in order.
+  final streamRequestHeaders = <Map<String, String>?>[];
   SoliplexException? nextStreamError;
   StreamController<List<int>>? activeStreamController;
 
@@ -49,8 +55,12 @@ class FakePlatformClient implements SoliplexHttpClient {
   }) async {
     requestCount++;
     lastRequestHeaders = headers;
+    streamRequestHeaders.add(headers);
     cancelToken?.throwIfCancelled();
     if (nextStreamError != null) throw nextStreamError!;
+    if (queuedStreamResponses.isNotEmpty) {
+      return queuedStreamResponses.removeAt(0);
+    }
     return nextStreamResponse!;
   }
 
@@ -83,6 +93,9 @@ class FakeTokenRefresher implements TokenRefresher {
   int refreshCallCount = 0;
   bool refreshResult = true;
 
+  /// Runs during each refresh, before it returns [refreshResult].
+  void Function()? onRefresh;
+
   @override
   bool needsRefresh = false;
 
@@ -92,6 +105,7 @@ class FakeTokenRefresher implements TokenRefresher {
   @override
   Future<bool> tryRefresh() async {
     refreshCallCount++;
+    onRefresh?.call();
     return refreshResult;
   }
 }
@@ -105,6 +119,7 @@ void main() {
   late RecordingObserver observer;
   late FakeTokenRefresher refresher;
   late HttpTransport transport;
+  late String accessToken;
 
   final testUri = Uri.parse('https://api.example.com/v1/test');
 
@@ -112,6 +127,7 @@ void main() {
     platform = FakePlatformClient();
     observer = RecordingObserver();
     refresher = FakeTokenRefresher();
+    accessToken = 'test-token';
 
     final observable = ObservableHttpClient(
       client: platform,
@@ -119,7 +135,7 @@ void main() {
     );
     final authenticated = AuthenticatedHttpClient(
       observable,
-      () => 'test-token',
+      () => accessToken,
     );
     final refreshing = RefreshingHttpClient(
       inner: authenticated,
@@ -293,7 +309,33 @@ void main() {
       },
     );
 
-    test('SSE 401 on connection throws AuthException from transport', () async {
+    test('SSE 401 retries once with the refreshed token', () async {
+      platform.queuedStreamResponses.addAll([
+        StreamedHttpResponse(
+          statusCode: 401,
+          reasonPhrase: 'Unauthorized',
+          body: Stream.value(utf8.encode('expired')),
+        ),
+        StreamedHttpResponse(
+          statusCode: 200,
+          body: Stream.value(utf8.encode('data: ok\n\n')),
+        ),
+      ]);
+      refresher.onRefresh = () => accessToken = 'refreshed-token';
+
+      final response = await transport.requestStream('POST', testUri);
+      final body = await utf8.decodeStream(response.body);
+
+      expect(response.statusCode, equals(200));
+      expect(body, equals('data: ok\n\n'));
+      expect(refresher.refreshCallCount, equals(1));
+      expect(
+        platform.streamRequestHeaders.map((h) => h?['Authorization']),
+        equals(['Bearer test-token', 'Bearer refreshed-token']),
+      );
+    });
+
+    test('SSE 401 twice throws AuthException after one retry', () async {
       platform.nextStreamResponse = const StreamedHttpResponse(
         statusCode: 401,
         reasonPhrase: 'Unauthorized',
@@ -309,6 +351,8 @@ void main() {
 
       expect(caughtError, isA<AuthException>());
       expect((caughtError! as AuthException).statusCode, equals(401));
+      expect(refresher.refreshCallCount, equals(1));
+      expect(platform.requestCount, equals(2));
     });
 
     test('SSE 403 reaches the caller and the observer with its reason',

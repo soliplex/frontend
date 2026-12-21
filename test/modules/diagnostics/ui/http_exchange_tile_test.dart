@@ -151,6 +151,63 @@ void main() {
       expect(find.text('Events'), findsOneWidget);
     });
 
+    testWidgets('a stream that is not SSE shows its headers and body',
+        (tester) async {
+      final group = HttpEventGroup(
+        requestId: 'req-1',
+        streamStart: createStreamStartEvent(method: 'GET', headers: const {}),
+        streamEnd: createStreamEndEvent(
+          bytesReceived: 2048,
+          statusCode: 200,
+          headers: const {'content-type': 'application/pdf'},
+          body: '<binary body: 2048 bytes>',
+        ),
+      );
+
+      await tester.pumpWidget(
+        _wrap(HttpExchangeTile(group: group, initiallyExpanded: true)),
+      );
+
+      expect(find.text('application/pdf'), findsOneWidget);
+      expect(find.textContaining('<binary body: 2048 bytes>'), findsWidgets);
+      expect(find.text('Conversation'), findsNothing);
+    });
+
+    testWidgets('a stream that is not SSE wears a request badge',
+        (tester) async {
+      Future<Color?> badgeColor(HttpEventGroup group, String label) async {
+        await tester.pumpWidget(
+          _wrap(HttpExchangeTile(group: group, tabular: true)),
+        );
+        final box = tester.widget<Container>(
+          find
+              .ancestor(of: find.text(label), matching: find.byType(Container))
+              .first,
+        );
+        return (box.decoration! as BoxDecoration).color;
+      }
+
+      final request = await badgeColor(
+        HttpEventGroup(requestId: 'req-1', request: createRequestEvent()),
+        'GET',
+      );
+      final stream = await badgeColor(
+        HttpEventGroup(
+          requestId: 'req-2',
+          streamStart: createStreamStartEvent(method: 'GET', headers: const {}),
+        ),
+        'GET',
+      );
+      final sse = await badgeColor(
+        HttpEventGroup(
+            requestId: 'req-3', streamStart: createStreamStartEvent()),
+        'SSE',
+      );
+
+      expect(stream, request);
+      expect(sse, isNot(request));
+    });
+
     testWidgets('refused stream shows its status, headers and error body',
         (tester) async {
       final group = HttpEventGroup(

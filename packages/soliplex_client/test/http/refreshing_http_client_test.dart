@@ -17,6 +17,7 @@ class FakeTokenRefresher implements TokenRefresher {
   int refreshCallCount = 0;
   Duration refreshDelay = Duration.zero;
   bool refreshResult = true;
+  Exception? refreshError;
 
   @override
   bool needsRefresh = false;
@@ -32,8 +33,26 @@ class FakeTokenRefresher implements TokenRefresher {
     if (refreshDelay > Duration.zero) {
       await Future<void>.delayed(refreshDelay);
     }
+    if (refreshError case final error?) throw error;
     return refreshResult;
   }
+}
+
+/// A streamed response body that records whether its reader cancelled it.
+class FakeStreamBody {
+  FakeStreamBody() {
+    _controller = StreamController<List<int>>(onCancel: () => cancelled = true);
+  }
+
+  late final StreamController<List<int>> _controller;
+  bool cancelled = false;
+
+  Stream<List<int>> get stream => _controller.stream;
+
+  /// Emits [bytes] and ends the body.
+  void finish(List<int> bytes) => _controller
+    ..add(bytes)
+    ..close();
 }
 
 /// Fake HTTP client that returns configurable responses.
@@ -42,10 +61,21 @@ class FakeHttpClient implements SoliplexHttpClient {
   int _callIndex = 0;
   int get callCount => _callIndex;
 
+  final List<(int, FakeStreamBody)> _streamResponses = [];
+  int _streamCallIndex = 0;
+  int get streamCallCount => _streamCallIndex;
+
   void queueResponse(int statusCode) {
     _responses.add(
       HttpResponse(statusCode: statusCode, bodyBytes: Uint8List(0)),
     );
+  }
+
+  /// Queues a streamed response and returns its body.
+  FakeStreamBody queueStreamResponse(int statusCode) {
+    final body = FakeStreamBody();
+    _streamResponses.add((statusCode, body));
+    return body;
   }
 
   @override
@@ -74,7 +104,15 @@ class FakeHttpClient implements SoliplexHttpClient {
     Object? body,
     CancelToken? cancelToken,
   }) async {
-    return const StreamedHttpResponse(statusCode: 200, body: Stream.empty());
+    if (_streamCallIndex >= _streamResponses.length) {
+      throw StateError(
+        'FakeHttpClient: no more queued stream responses '
+        '(called ${_streamCallIndex + 1} times, '
+        'only ${_streamResponses.length} queued)',
+      );
+    }
+    final (statusCode, body) = _streamResponses[_streamCallIndex++];
+    return StreamedHttpResponse(statusCode: statusCode, body: body.stream);
   }
 
   @override
@@ -474,7 +512,7 @@ void main() {
         client.close();
       });
 
-      test('does not attempt retry on stream (cannot intercept 401)', () async {
+      test('does not refresh when the stream is accepted', () async {
         final controller = StreamController<List<int>>();
 
         when(
@@ -830,6 +868,149 @@ void main() {
         );
         expect(result2.statusCode, equals(200));
         expect(fakeRefresher.refreshCallCount, equals(2));
+
+        client.close();
+      });
+    });
+
+    test('a refresh error is not also reported as uncaught', () async {
+      fakeClient.queueResponse(401);
+      fakeRefresher.refreshError = const AuthException(message: 'denied');
+      final client = RefreshingHttpClient(
+        inner: fakeClient,
+        refresher: fakeRefresher,
+      );
+
+      await expectLater(
+        client.request('GET', Uri.parse('https://example.com/1')),
+        throwsA(isA<AuthException>()),
+      );
+
+      client.close();
+    });
+
+    group('stream 401 retry', () {
+      final uri = Uri.parse('https://example.com/stream');
+
+      test('refreshes and retries once after a 401', () async {
+        final refused = fakeClient.queueStreamResponse(401);
+        fakeClient.queueStreamResponse(200);
+        final client = RefreshingHttpClient(
+          inner: fakeClient,
+          refresher: fakeRefresher,
+        );
+
+        final response = await client.requestStream('POST', uri, body: '{}');
+
+        expect(response.statusCode, equals(200));
+        expect(fakeRefresher.refreshCallCount, equals(1));
+        expect(fakeClient.streamCallCount, equals(2));
+        expect(refused.cancelled, isTrue);
+
+        client.close();
+      });
+
+      test('returns the second 401 without a further retry', () async {
+        fakeClient.queueStreamResponse(401);
+        final second = fakeClient.queueStreamResponse(401);
+        final client = RefreshingHttpClient(
+          inner: fakeClient,
+          refresher: fakeRefresher,
+        );
+
+        final response = await client.requestStream('GET', uri);
+
+        expect(response.statusCode, equals(401));
+        expect(fakeRefresher.refreshCallCount, equals(1));
+        expect(fakeClient.streamCallCount, equals(2));
+        expect(second.cancelled, isFalse);
+        second.finish([1]);
+        expect(await response.body.single, equals([1]));
+
+        client.close();
+      });
+
+      test('returns the 401 with its body unread when refresh fails', () async {
+        final refused = fakeClient.queueStreamResponse(401);
+        fakeRefresher.refreshResult = false;
+        final client = RefreshingHttpClient(
+          inner: fakeClient,
+          refresher: fakeRefresher,
+        );
+
+        final response = await client.requestStream('GET', uri);
+
+        expect(response.statusCode, equals(401));
+        expect(fakeClient.streamCallCount, equals(1));
+        expect(refused.cancelled, isFalse);
+        refused.finish([1]);
+        expect(await response.body.single, equals([1]));
+
+        client.close();
+      });
+
+      test('cancels the refused body when refresh throws', () async {
+        final refused = fakeClient.queueStreamResponse(401);
+        fakeRefresher.refreshError = const AuthException(message: 'denied');
+        final client = RefreshingHttpClient(
+          inner: fakeClient,
+          refresher: fakeRefresher,
+        );
+
+        await expectLater(
+          client.requestStream('GET', uri),
+          throwsA(isA<AuthException>()),
+        );
+        expect(fakeClient.streamCallCount, equals(1));
+        expect(refused.cancelled, isTrue);
+
+        client.close();
+      });
+
+      test('does not retry a 401 when the body is a Stream<List<int>>',
+          () async {
+        final refused = fakeClient.queueStreamResponse(401);
+        final client = RefreshingHttpClient(
+          inner: fakeClient,
+          refresher: fakeRefresher,
+        );
+
+        final response = await client.requestStream(
+          'POST',
+          uri,
+          body: Stream<List<int>>.value([1, 2, 3]),
+        );
+
+        expect(response.statusCode, equals(401));
+        expect(fakeRefresher.refreshCallCount, equals(0));
+        expect(fakeClient.streamCallCount, equals(1));
+        expect(refused.cancelled, isFalse);
+        refused.finish([1]);
+        expect(await response.body.single, equals([1]));
+
+        client.close();
+      });
+
+      test('concurrent 401s share one refresh', () async {
+        fakeClient
+          ..queueStreamResponse(401)
+          ..queueStreamResponse(401)
+          ..queueStreamResponse(200)
+          ..queueStreamResponse(200);
+        fakeRefresher.refreshDelay = const Duration(milliseconds: 10);
+        final client = RefreshingHttpClient(
+          inner: fakeClient,
+          refresher: fakeRefresher,
+        );
+
+        final results = await Future.wait([
+          client.requestStream('GET', uri),
+          client.requestStream('GET', uri),
+        ]);
+
+        expect(results.map((r) => r.statusCode), equals([200, 200]));
+        expect(fakeRefresher.refreshCallCount, equals(1));
+        expect(fakeClient.streamCallCount, equals(4));
 
         client.close();
       });

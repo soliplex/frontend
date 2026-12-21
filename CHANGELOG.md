@@ -85,6 +85,15 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 - Selecting a server in the lobby keeps the server list in its order:
   signed-in servers, then signed-out ones, then servers without sign-in,
   alphabetical within each group. The selected server stays in its place.
+- A streamed request refused with 401, such as the start of an agent run,
+  refreshes the token and retries once, as a buffered request does.
+- A token refresh that throws fails the request with that error. The
+  error is not also reported as uncaught.
+- The diagnostics screen labels a stream "SSE" only when its request
+  accepts `text/event-stream`. Any other stream shows its method and its
+  response headers and body, as a buffered request does.
+- The diagnostics screen records a streamed binary response, such as a
+  PDF, as `<binary body: N bytes>`. It does not decode or keep the bytes.
 
 ## [0.124.0+115] - 2026-12-16
 

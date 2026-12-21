@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:soliplex_client/src/errors/exceptions.dart';
 import 'package:soliplex_client/src/http/http_response.dart';
 import 'package:soliplex_client/src/http/request_timeouts.dart';
+import 'package:soliplex_client/src/http/response_body.dart';
 import 'package:soliplex_client/src/http/soliplex_http_client.dart';
 import 'package:soliplex_client/src/utils/cancel_token.dart';
 import 'package:soliplex_logging/soliplex_logging.dart';
@@ -244,7 +245,7 @@ class HttpTransport {
       // Cancel the body stream to release the underlying socket.
       // Without this, a thrown cancellation would leave the HTTP
       // connection open indefinitely.
-      _cancelBody(response.body.listen((_) {}));
+      cancelResponseBody(response.body.listen((_) {}), _logger);
       rethrow;
     }
 
@@ -362,24 +363,8 @@ class HttpTransport {
       onTimeout: () => 'timeout',
     );
     unawaited(cancelled?.cancel());
-    _cancelBody(subscription);
+    cancelResponseBody(subscription, _logger);
     return (bytes.take(_errorBodyLimit).toList(), outcome);
-  }
-
-  /// Cancels a response body's [subscription], which releases the socket.
-  ///
-  /// A failed cancel is logged rather than left to surface as an uncaught
-  /// async error.
-  void _cancelBody(StreamSubscription<List<int>> subscription) {
-    unawaited(
-      subscription.cancel().catchError((Object error, StackTrace stackTrace) {
-        _logger.warning(
-          'Could not cancel a response body',
-          attributes: {'failure': describeFailure(error)},
-          stackTrace: stackTrace,
-        );
-      }),
-    );
   }
 
   /// Logs a refused stream, then throws [CancelledException] if
