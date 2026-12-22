@@ -7,11 +7,14 @@
 /// client starts it only once the request holds a slot, and a refreshing
 /// client applies it afresh to the retry after a token refresh. OIDC
 /// discovery and token refresh go through a client that does not refresh, so
-/// they get no such retry.
+/// they get no such retry. `HttpTransport.download` sets one deadline of its
+/// own, from the call to the last byte, slot wait and retry included.
 library;
 
-/// The timeout a platform client applies to a `request` that names none —
-/// 10 minutes, sized for streamed upload bodies, which rely on it.
+/// The timeout a platform client applies to a `request` that names none.
+/// Its 10 minutes are sized for streamed upload bodies, which rely on it. It
+/// is also the default of `HttpTransport.defaultTimeout`, which bounds
+/// `download`.
 ///
 /// `requestStream` takes no timeout. On iOS/macOS the URLSession's request
 /// timeout, built from this, ends a stream idle this long between chunks;

@@ -27,7 +27,7 @@ import 'helpers/integration_harness.dart';
 ///
 /// Run individual rooms to avoid demo backend rate limits:
 /// ```bash
-/// SOLIPLEX_BASE_URL=https://demo.toughserv.com \
+/// SOLIPLEX_BASE_URL=http://localhost:8000 \
 ///   dart test test/integration/verbose_agui_test.dart \
 ///   -t integration --name "soliplex"
 /// ```
@@ -39,7 +39,7 @@ void main() {
   final httpLog = <String>[];
 
   setUpAll(() {
-    final baseUrl = env('SOLIPLEX_BASE_URL', 'https://demo.toughserv.com');
+    final baseUrl = env('SOLIPLEX_BASE_URL', 'http://localhost:8000');
     final observer = _TestHttpObserver(httpLog);
 
     final httpClient = ObservableHttpClient(

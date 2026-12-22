@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:fake_async/fake_async.dart';
+import 'package:http/http.dart' as http;
 import 'package:mocktail/mocktail.dart';
 // HttpTransport uses our local CancelToken, not ag_ui's.
 // Hide ag_ui's CancelToken to avoid ambiguity.
@@ -1397,6 +1398,74 @@ void main() {
         );
       });
 
+      test('releases a paused stream as soon as the token is cancelled',
+          () async {
+        final token = CancelToken();
+        var released = false;
+        final body = StreamController<List<int>>(
+          onCancel: () => released = true,
+        );
+        when(
+          () => mockClient.requestStream(
+            any(),
+            any(),
+            headers: any(named: 'headers'),
+            body: any(named: 'body'),
+            cancelToken: any(named: 'cancelToken'),
+          ),
+        ).thenAnswer(
+          (_) async => StreamedHttpResponse(statusCode: 200, body: body.stream),
+        );
+        final response = await transport.requestStream(
+          'GET',
+          Uri.parse('https://api.example.com/stream'),
+          cancelToken: token,
+        );
+        final listener = response.body.listen(null, onError: (Object _) {})
+          ..pause();
+        addTearDown(listener.cancel);
+
+        token.cancel('closed');
+        await pumpEventQueue();
+
+        expect(released, isTrue);
+      });
+
+      test('logs a failed release of a cancelled stream', () async {
+        final sink = MemorySink();
+        LogManager.instance.addSink(sink);
+        addTearDown(() => LogManager.instance.removeSink(sink));
+        final token = CancelToken();
+        final body = StreamController<List<int>>(
+          onCancel: () => Future<void>.error(StateError('release failed')),
+        );
+        when(
+          () => mockClient.requestStream(
+            any(),
+            any(),
+            headers: any(named: 'headers'),
+            body: any(named: 'body'),
+            cancelToken: any(named: 'cancelToken'),
+          ),
+        ).thenAnswer(
+          (_) async => StreamedHttpResponse(statusCode: 200, body: body.stream),
+        );
+        final response = await transport.requestStream(
+          'GET',
+          Uri.parse('https://api.example.com/stream'),
+          cancelToken: token,
+        );
+        response.body.listen(null, onError: (Object _) {});
+
+        token.cancel('closed');
+        await pumpEventQueue();
+
+        expect(
+          sink.records.map((r) => (r.message, r.attributes['failure'])),
+          [('Could not cancel a response body', 'StateError')],
+        );
+      });
+
       test('cancels stream when token is cancelled', () async {
         final token = CancelToken();
         final controller = StreamController<List<int>>();
@@ -1726,124 +1795,341 @@ void main() {
       });
     });
 
-    group('requestBytes', () {
-      HttpResponse bytesResponse(
-        int statusCode, {
-        Uint8List? bodyBytes,
-        Map<String, String>? headers,
-      }) {
-        return HttpResponse(
-          statusCode: statusCode,
-          bodyBytes: bodyBytes ?? Uint8List(0),
-          headers: {'content-type': 'application/octet-stream', ...?headers},
-        );
+    group('download', () {
+      final uri = Uri.parse('https://api.example.com/file');
+
+      void stubStream(Future<StreamedHttpResponse> Function() answer) {
+        when(
+          () => mockClient.requestStream(
+            any(),
+            any(),
+            headers: any(named: 'headers'),
+            body: any(named: 'body'),
+            cancelToken: any(named: 'cancelToken'),
+          ),
+        ).thenAnswer((_) => answer());
       }
 
-      test('returns the response bytes verbatim for 200', () async {
-        final payload = Uint8List.fromList([0, 1, 2, 253, 254, 255]);
-        when(
-          () => mockClient.request(
-            any(),
-            any(),
-            headers: any(named: 'headers'),
-            body: any(named: 'body'),
-            timeout: any(named: 'timeout'),
-          ),
-        ).thenAnswer((_) async => bytesResponse(200, bodyBytes: payload));
+      /// A body for a fake-time test. Its cancel returns a future from the
+      /// test's zone: a source whose cancel returns none makes the
+      /// transport's cancellation wrapper finish on the root zone, which
+      /// fakeAsync never runs.
+      StreamController<List<int>> fakeTimeBody({void Function()? onCancel}) =>
+          StreamController(onCancel: () async => onCancel?.call());
 
-        final result = await transport.requestBytes(
-          'GET',
-          Uri.parse('https://api.example.com/file'),
+      StreamedHttpResponse ok(
+        Stream<List<int>> body, {
+        Map<String, String> headers = const {},
+      }) =>
+          StreamedHttpResponse(statusCode: 200, headers: headers, body: body);
+
+      test('returns every chunk joined and counts bytes per chunk', () async {
+        stubStream(
+          () async => ok(
+            Stream.fromIterable([
+              [1, 2, 3],
+              [4, 5],
+            ]),
+            headers: {'content-length': '5'},
+          ),
+        );
+        final progress = <(int, int?)>[];
+
+        final bytes = await transport.download(
+          uri,
+          onProgress: (received, total) => progress.add((received, total)),
         );
 
-        expect(result, equals(payload));
+        expect(bytes, [1, 2, 3, 4, 5]);
+        expect(progress, [(0, 5), (3, 5), (5, 5)]);
       });
 
-      test('maps non-2xx via _throwForStatusCode (representative: 401)',
-          () async {
-        when(
-          () => mockClient.request(
-            any(),
-            any(),
-            headers: any(named: 'headers'),
-            body: any(named: 'body'),
-            timeout: any(named: 'timeout'),
-          ),
-        ).thenAnswer(
-          (_) async => HttpResponse(statusCode: 401, bodyBytes: Uint8List(0)),
+      for (final (header, total) in [
+        (null, null),
+        ('-1', null),
+      ]) {
+        test('takes Content-Length $header as total $total', () async {
+          stubStream(
+            () async => ok(
+              const Stream.empty(),
+              headers: {if (header != null) 'content-length': header},
+            ),
+          );
+          final totals = <int?>[];
+
+          await transport.download(
+            uri,
+            onProgress: (_, total) => totals.add(total),
+          );
+
+          expect(totals, [total]);
+        });
+      }
+
+      test('passes on the refusal of a missing file', () async {
+        stubStream(
+          () async =>
+              const StreamedHttpResponse(statusCode: 404, body: Stream.empty()),
         );
 
         await expectLater(
-          transport.requestBytes(
-            'GET',
-            Uri.parse('https://api.example.com/file'),
-          ),
-          throwsA(
-            isA<AuthException>().having((e) => e.statusCode, 'statusCode', 401),
-          ),
+          transport.download(uri),
+          throwsA(isA<NotFoundException>()),
         );
       });
 
-      test(
-        'throws CancelledException when token is already cancelled',
-        () async {
-          final token = CancelToken()..cancel('Pre-cancelled');
+      test('throws CancelledException for a cancel as the last chunk arrives',
+          () async {
+        final token = CancelToken();
+        stubStream(() async => ok(Stream.value([1, 2, 3])));
 
-          await expectLater(
-            transport.requestBytes(
-              'GET',
-              Uri.parse('https://api.example.com/file'),
-              cancelToken: token,
-            ),
-            throwsA(
-              isA<CancelledException>().having(
-                (e) => e.reason,
-                'reason',
-                'Pre-cancelled',
-              ),
-            ),
+        await expectLater(
+          transport.download(
+            uri,
+            cancelToken: token,
+            onProgress: (received, _) {
+              if (received == 3) token.cancel('closed');
+            },
+          ),
+          throwsA(isA<CancelledException>()),
+        );
+      });
+
+      test('throws CancelledException and releases the body when cancelled',
+          () async {
+        var bodyCancelled = false;
+        final body = StreamController<List<int>>(
+          onCancel: () => bodyCancelled = true,
+        );
+        stubStream(() async => ok(body.stream));
+        final token = CancelToken();
+
+        final download = transport.download(uri, cancelToken: token);
+        await pumpEventQueue();
+        body.add([1]);
+        token.cancel('closed');
+
+        await expectLater(
+          download,
+          throwsA(
+            isA<CancelledException>()
+                .having((e) => e.reason, 'reason', 'closed'),
+          ),
+        );
+        expect(bodyCancelled, isTrue);
+      });
+
+      test('times out a stalled body and releases it', () {
+        fakeAsync((async) {
+          var bodyCancelled = false;
+          final body = fakeTimeBody(onCancel: () => bodyCancelled = true);
+          stubStream(
+            () async => ok(body.stream, headers: {'content-length': '40'}),
           );
+          Object? failure;
 
-          verifyNever(
-            () => mockClient.request(
-              any(),
-              any(),
-              headers: any(named: 'headers'),
-              body: any(named: 'body'),
-              timeout: any(named: 'timeout'),
-            ),
+          transport.download(uri).then<void>(
+                (_) {},
+                onError: (Object e) => failure = e,
+              );
+          async.flushMicrotasks();
+          body.add([1, 2, 3]);
+          async.elapse(const Duration(seconds: 599));
+          expect(failure, isNull);
+
+          async.elapse(const Duration(seconds: 1));
+          expect(
+            failure,
+            isA<NetworkException>()
+                .having((e) => e.isTimeout, 'isTimeout', isTrue)
+                .having(
+                  (e) => e.message,
+                  'message',
+                  'Download timed out after 600s with 3 of 40 bytes received',
+                ),
           );
-        },
-      );
+          expect(bodyCancelled, isTrue);
+        });
+      });
 
-      test('forwards headers to the underlying client', () async {
-        when(
-          () => mockClient.request(
+      test('counts the wait for headers against the same deadline', () {
+        fakeAsync((async) {
+          final body = fakeTimeBody();
+          stubStream(() async {
+            await Future<void>.delayed(const Duration(seconds: 400));
+            return ok(body.stream);
+          });
+          Object? failure;
+
+          transport.download(uri).then<void>(
+                (_) {},
+                onError: (Object e) => failure = e,
+              );
+          async.elapse(const Duration(seconds: 600));
+
+          expect(
+            failure,
+            isA<NetworkException>()
+                .having((e) => e.isTimeout, 'isTimeout', isTrue),
+          );
+        });
+      });
+
+      test('sends nothing for a token already cancelled', () async {
+        final token = CancelToken()..cancel('closed');
+
+        await expectLater(
+          transport.download(uri, cancelToken: token),
+          throwsA(
+            isA<CancelledException>()
+                .having((e) => e.reason, 'reason', 'closed'),
+          ),
+        );
+        verifyNever(
+          () => mockClient.requestStream(
             any(),
             any(),
             headers: any(named: 'headers'),
             body: any(named: 'body'),
-            timeout: any(named: 'timeout'),
+            cancelToken: any(named: 'cancelToken'),
           ),
-        ).thenAnswer((_) async => bytesResponse(200));
-
-        await transport.requestBytes(
-          'GET',
-          Uri.parse('https://api.example.com/file'),
-          headers: {'X-Trace-Id': 'abc123'},
         );
+      });
 
-        final captured = verify(
-          () => mockClient.request(
-            'GET',
-            any(),
-            headers: captureAny(named: 'headers'),
-            body: any(named: 'body'),
-            timeout: any(named: 'timeout'),
-          ),
-        ).captured.single as Map<String, String>;
+      test('times out through a platform client that aborts', () {
+        fakeAsync((async) {
+          final throughClient = HttpTransport(
+            client: DartHttpClient(client: _ResponselessClient()),
+          );
+          final caller = CancelToken();
+          Object? failure;
 
-        expect(captured, containsPair('X-Trace-Id', 'abc123'));
+          throughClient.download(uri, cancelToken: caller).then<void>(
+                (_) {},
+                onError: (Object e) => failure = e,
+              );
+          async.elapse(const Duration(seconds: 600));
+
+          expect(
+            failure,
+            isA<NetworkException>()
+                .having((e) => e.isTimeout, 'isTimeout', isTrue)
+                .having(
+                  (e) => e.message,
+                  'message',
+                  'Download timed out after 600s before the body started',
+                ),
+          );
+          expect(caller.isCancelled, isFalse);
+        });
+      });
+
+      test('times out a body of no stated size with the bytes received', () {
+        fakeAsync((async) {
+          final body = fakeTimeBody();
+          stubStream(() async => ok(body.stream));
+          Object? failure;
+
+          transport.download(uri).then<void>(
+                (_) {},
+                onError: (Object e) => failure = e,
+              );
+          async.flushMicrotasks();
+          body.add([1, 2, 3]);
+          async.elapse(const Duration(seconds: 600));
+
+          expect(
+            failure,
+            isA<NetworkException>().having(
+              (e) => e.message,
+              'message',
+              'Download timed out after 600s with 3 bytes received',
+            ),
+          );
+        });
+      });
+
+      test('uses a deadline the caller gives', () {
+        fakeAsync((async) {
+          stubStream(() async => ok(fakeTimeBody().stream));
+          Object? failure;
+
+          transport
+              .download(uri, timeout: const Duration(seconds: 5))
+              .then<void>(
+                (_) {},
+                onError: (Object e) => failure = e,
+              );
+          async.elapse(const Duration(seconds: 4));
+          expect(failure, isNull);
+
+          async.elapse(const Duration(seconds: 1));
+          expect(
+            failure,
+            isA<NetworkException>()
+                .having((e) => e.isTimeout, 'isTimeout', isTrue),
+          );
+        });
+      });
+
+      for (final (moment, failAt) in [
+        ('the response starts', 0),
+        ('a chunk', 1),
+      ]) {
+        test(
+            'ends with the error onProgress throws at $moment, and releases '
+            'the body', () async {
+          var bodyCancelled = false;
+          final body = StreamController<List<int>>(
+            onCancel: () => bodyCancelled = true,
+          );
+          stubStream(() async => ok(body.stream));
+          final thrown = StateError('progress failed');
+
+          final download = expectLater(
+            transport.download(
+              uri,
+              onProgress: (received, _) {
+                if (received == failAt) throw thrown;
+              },
+            ),
+            throwsA(same(thrown)),
+          );
+          await pumpEventQueue();
+          body
+            ..add([1])
+            ..add([2]);
+
+          await download;
+          expect(bodyCancelled, isTrue);
+        });
+      }
+
+      test('ends with the error the body fails with', () async {
+        final body = StreamController<List<int>>();
+        stubStream(() async => ok(body.stream));
+        const dropped = NetworkException(message: 'connection reset');
+
+        final download = transport.download(uri);
+        await pumpEventQueue();
+        body
+          ..add([1])
+          ..addError(dropped);
+
+        await expectLater(download, throwsA(same(dropped)));
+      });
+
+      test('leaves no timer running once the download ends', () {
+        fakeAsync((async) {
+          final body = fakeTimeBody()..add([1]);
+          unawaited(body.close());
+          stubStream(() async => ok(body.stream));
+
+          transport.download(uri);
+          async.flushMicrotasks();
+
+          expect(async.pendingTimers, isEmpty);
+        });
       });
     });
 
@@ -1959,4 +2245,19 @@ void main() {
       );
     });
   });
+}
+
+/// Never answers. A request's abort trigger fails it the way http's clients
+/// do.
+class _ResponselessClient extends http.BaseClient {
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    final pending = Completer<http.StreamedResponse>();
+    if (request case http.Abortable(:final abortTrigger?)) {
+      abortTrigger.whenComplete(
+        () => pending.completeError(http.RequestAbortedException(request.url)),
+      );
+    }
+    return pending.future;
+  }
 }

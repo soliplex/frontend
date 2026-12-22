@@ -278,6 +278,7 @@ class _ResponseSection extends StatelessWidget {
   }
 
   Widget _content(BuildContext context) {
+    final cancelled = group.status == HttpEventStatus.cancelled;
     if (group.isStream) {
       final streamEnd = group.streamEnd;
       if (streamEnd == null) {
@@ -292,7 +293,7 @@ class _ResponseSection extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (error != null) ...[
-              _ErrorDisplay(message: error.message),
+              _OutcomeMessage(error.message, cancelled: cancelled),
               const SizedBox(height: SoliplexSpacing.s4),
             ],
             _HeadersAndBody(
@@ -303,21 +304,35 @@ class _ResponseSection extends StatelessWidget {
           ],
         );
       }
-      if (streamEnd.error != null) {
-        return _ErrorDisplay(message: streamEnd.error!.message);
+      final error = streamEnd.error;
+      // A cancelled run keeps the events that arrived before the cancel.
+      if (error != null && !cancelled) {
+        return _OutcomeMessage(error.message, cancelled: false);
       }
       final body = streamEnd.body;
-      if (body == null || body.isEmpty) {
-        return const _EmptyHint(message: 'Stream completed with no content');
-      }
-      return StreamContentView(body: body);
+      final content = body == null || body.isEmpty
+          ? _EmptyHint(
+              message: error == null
+                  ? 'Stream completed with no content'
+                  : 'Cancelled before any content arrived',
+            )
+          : StreamContentView(body: body);
+      if (error == null) return content;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _OutcomeMessage(error.message, cancelled: true),
+          const SizedBox(height: SoliplexSpacing.s4),
+          content,
+        ],
+      );
     }
 
     final response = group.response;
     final error = group.error;
 
     if (error != null) {
-      return _ErrorDisplay(message: error.exception.message);
+      return _OutcomeMessage(error.exception.message, cancelled: cancelled);
     }
     if (response == null) {
       return const _EmptyHint(message: 'Waiting for response…');
@@ -650,34 +665,44 @@ class _EmptyHint extends StatelessWidget {
   }
 }
 
-class _ErrorDisplay extends StatelessWidget {
-  const _ErrorDisplay({required this.message});
+/// Shows the message of the exception an exchange ended with. A cancel shows
+/// in neutral colours, anything else as an error.
+class _OutcomeMessage extends StatelessWidget {
+  const _OutcomeMessage(this.message, {required this.cancelled});
 
   final String message;
+
+  /// Whether the exchange's status is [HttpEventStatus.cancelled].
+  final bool cancelled;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
+    final foreground =
+        cancelled ? colorScheme.onSurfaceVariant : colorScheme.onErrorContainer;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(SoliplexSpacing.s3),
       decoration: BoxDecoration(
-        color: colorScheme.errorContainer,
+        color: cancelled
+            ? colorScheme.surfaceContainerHighest
+            : colorScheme.errorContainer,
         borderRadius: BorderRadius.circular(context.radii.sm),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(Icons.error_outline,
-              size: 18, color: colorScheme.onErrorContainer),
+          Icon(
+            cancelled ? Icons.cancel_outlined : Icons.error_outline,
+            size: 18,
+            color: foreground,
+          ),
           const SizedBox(width: SoliplexSpacing.s2),
           Expanded(
             child: SelectableText(
               message,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: colorScheme.onErrorContainer,
-              ),
+              style: theme.textTheme.bodyMedium?.copyWith(color: foreground),
             ),
           ),
         ],

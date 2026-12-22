@@ -10,6 +10,23 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 
 ### Added
 
+- While the PDF viewer fetches a file, it says it is waiting for the
+  server, then shows how much has arrived, then says it is preparing the
+  pages. A bar fills against the file's size when the response or the file
+  listing states one. Otherwise, or once the bytes received pass that
+  size, the viewer counts the bytes beside a spinner. A linked PDF shows
+  "Opening" until it is ready. Closing the viewer, or opening another file
+  in it, stops the download. A download that runs past its deadline says
+  it took too long, beside Retry. A file over the viewer's 50 MB limit
+  stops downloading once its response states a size over the limit, or
+  once more than 50 MB have arrived.
+- `soliplex_client`: `HttpTransport.download` fetches a file and reports
+  the bytes received after each chunk, with the response's
+  `Content-Length`. One deadline, 600 s by default, runs from the call to
+  the last byte, the wait for a connection slot included. At the deadline
+  the request is aborted, and the timeout names how far the download got.
+  `SoliplexApi.getRagDocumentFile`, `getRoomUploadFile`,
+  `getThreadUploadFile` and `getThreadWorkdirFile` take an `onProgress`.
 - In the PDF viewer's search, F3 steps to the next match. Shift+Enter and
   Shift+F3 step to the previous one. On a Mac keyboard, F3 may need Fn
   held. Escape closes the search and keeps the cited passage marked.
@@ -33,6 +50,25 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 
 ### Changed
 
+- `soliplex_client`: a refused file download reads at most 4096 bytes of
+  its error body, for at most 2 seconds, and its `ApiException.body` is
+  null.
+- `soliplex_client`: `DartHttpClient` and `CupertinoHttpClient` abort a
+  GET or HEAD when its `CancelToken` is cancelled. The abort frees the
+  request's connection, and the call throws `CancelledException`. A
+  buffered request with any other method runs to completion. An abort that
+  the token did not cause, such as one from closing the client on the web,
+  throws `NetworkException`.
+- The diagnostics screen's requests pane shows a cancelled request or
+  stream as cancelled, in neutral colours, with the cancel's reason. The
+  Errors filter leaves it out, and a cancelled run keeps the events that
+  arrived before the cancel. A download stopped at its deadline timed out,
+  so it shows as an error, reading "Download deadline passed". A
+  downloaded JSON body that does not parse, such as one too large to keep
+  whole, is not shown.
+- **Library consumers:** `soliplex_client` and `soliplex_client_native`
+  require `http` 1.7.0 or later. `soliplex_client_native` also requires
+  `cupertino_http` 2.3.0 or later.
 - A cited passage in the PDF viewer has a pale green tint round a pale
   blue anchor. The context's tint leaves out the anchor, so the tints never
   stack.
@@ -71,6 +107,12 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   and `activeMatchOutline`.
 - The on-screen keyboard's action key in the PDF viewer's search is the
   Search action.
+
+### Removed
+
+- **Breaking:** **Library consumers:** `soliplex_client`'s
+  `HttpTransport.requestBytes` is removed. A file download uses
+  `HttpTransport.download`, which sends a GET and takes no headers.
 
 ### Fixed
 

@@ -76,6 +76,7 @@ String buildDiagnosticsReport({
     // back empty. `statusDescription` names the outcome and carries the numeric
     // code where there is one, so no separate line is needed for the code.
     out.writeln('    outcome: ${group.statusDescription}');
+    final cancelled = group.status == HttpEventStatus.cancelled;
 
     if (group.response case final response?) {
       out
@@ -95,14 +96,21 @@ String buildDiagnosticsReport({
       out
         ..writeln('    duration: ${end.duration.inMilliseconds}ms')
         ..writeln('    bytesReceived: ${end.bytesReceived}');
-      if (end.error case final error?) {
+      if (end.error case final error? when cancelled) {
+        out.writeln('    CANCELLED: ${error.message}');
+      } else if (end.error case final error?) {
         out
           ..writeln('    STREAM FAILED: $error')
           ..writeln('    platform: ${error.originalError ?? '-'}');
       }
     }
 
-    if (group.error case final error?) {
+    if (group.error case final error? when cancelled) {
+      out.writeln(
+        '    CANCELLED after ${error.duration.inMilliseconds}ms: '
+        '${error.exception.message}',
+      );
+    } else if (group.error case final error?) {
       out
         ..writeln('    FAILED after ${error.duration.inMilliseconds}ms')
         ..writeln('    error: ${error.exception}')

@@ -11,6 +11,11 @@ enum HttpEventStatus {
   streaming,
   streamComplete,
   streamError,
+
+  /// The client cancelled the request or stream before it finished. Not a
+  /// failure, so it is neither an error nor a success. A download stopped at
+  /// its deadline timed out, so it is an error instead.
+  cancelled,
 }
 
 class HttpEventGroup {
@@ -122,9 +127,18 @@ class HttpEventGroup {
     if (isStream) {
       return switch (streamEnd) {
         null => HttpEventStatus.streaming,
+        HttpStreamEndEvent(
+          error: CancelledException(reason: downloadDeadlineReason)
+        ) =>
+          HttpEventStatus.streamError,
+        HttpStreamEndEvent(error: CancelledException()) =>
+          HttpEventStatus.cancelled,
         HttpStreamEndEvent(isSuccess: false) => HttpEventStatus.streamError,
         HttpStreamEndEvent() => HttpEventStatus.streamComplete,
       };
+    }
+    if (error case HttpErrorEvent(exception: CancelledException())) {
+      return HttpEventStatus.cancelled;
     }
     if (error != null) return HttpEventStatus.networkError;
     return switch (response) {
@@ -160,6 +174,7 @@ class HttpEventGroup {
         'network error, ${exception.runtimeType}',
       (HttpEventStatus.streaming, _, _) => 'streaming',
       (HttpEventStatus.streamComplete, _, _) => 'stream complete',
+      (HttpEventStatus.cancelled, _, _) => 'cancelled',
       (HttpEventStatus.streamError, _, _) => switch (streamRefusalStatus) {
           final code? => 'stream error, status $code',
           null => 'stream error',

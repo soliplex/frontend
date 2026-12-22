@@ -245,23 +245,63 @@ void main() {
     late _MockApi api;
     final bytes = Uint8List.fromList([1]);
 
-    setUp(() => api = _MockApi());
+    CancelToken? sentToken;
+
+    setUp(() {
+      api = _MockApi();
+      sentToken = null;
+    });
+
+    /// Answers a file fetch with [bytes], after reporting 1 byte of 2, and
+    /// keeps the token it was sent.
+    Future<Uint8List> reportOneOfTwo(Invocation invocation) async {
+      sentToken = invocation.namedArguments[#cancelToken] as CancelToken?;
+      (invocation.namedArguments[#onProgress] as DownloadProgress?)?.call(1, 2);
+      return bytes;
+    }
+
+    /// Expects [source] to fetch [bytes], pass on the progress reported, and
+    /// send the viewer's token.
+    Future<void> expectFetch(PdfViewerSource source) async {
+      final progress = <(int, int?)>[];
+      final token = CancelToken();
+      final fetched = await (source.load as PdfLoadBytes).fetch(
+        (received, total) => progress.add((received, total)),
+        token,
+      );
+      expect(fetched, bytes);
+      expect(progress, [(1, 2)]);
+      expect(sentToken, same(token));
+    }
 
     test('fetches a room upload through the API', () async {
-      when(() => api.getRoomUploadFile('r', 'a.pdf'))
-          .thenAnswer((_) async => bytes);
+      when(
+        () => api.getRoomUploadFile(
+          'r',
+          'a.pdf',
+          cancelToken: any(named: 'cancelToken'),
+          onProgress: any(named: 'onProgress'),
+        ),
+      ).thenAnswer(reportOneOfTwo);
       final source = pdfViewerSourceFor(
         const RoomUploadPdf(roomId: 'r', filename: 'a.pdf'),
         api,
       );
       expect(source.title, 'a.pdf');
       expect(source.origin, 'Room upload');
-      expect(await (source.load as PdfLoadBytes).fetch(), bytes);
+      await expectFetch(source);
     });
 
     test("fetches a cited document from the room's RAG database", () async {
-      when(() => api.getRagDocumentFile('r', 'doc-1', database: 'notes'))
-          .thenAnswer((_) async => bytes);
+      when(
+        () => api.getRagDocumentFile(
+          'r',
+          'doc-1',
+          database: 'notes',
+          cancelToken: any(named: 'cancelToken'),
+          onProgress: any(named: 'onProgress'),
+        ),
+      ).thenAnswer(reportOneOfTwo);
       final source = pdfViewerSourceFor(
         CitationPdfTarget.opened(_cited('c1'), const [], roomId: 'r'),
         api,
@@ -271,12 +311,18 @@ void main() {
       expect(source.cacheKey, 'cited-document:r/notes/doc-1');
       // CitationPdfViewer shows a citation's pages when its file is gone.
       expect(source.whenGone, isNull);
-      expect(await (source.load as PdfLoadBytes).fetch(), bytes);
+      await expectFetch(source);
     });
 
     test("fetches a listed document from the room's RAG database", () async {
-      when(() => api.getRagDocumentFile('r', 'doc-1'))
-          .thenAnswer((_) async => bytes);
+      when(
+        () => api.getRagDocumentFile(
+          'r',
+          'doc-1',
+          cancelToken: any(named: 'cancelToken'),
+          onProgress: any(named: 'onProgress'),
+        ),
+      ).thenAnswer(reportOneOfTwo);
       final source = pdfViewerSourceFor(
         const RagDocumentPdf(roomId: 'r', documentId: 'doc-1', title: 'a.pdf'),
         api,
@@ -288,23 +334,37 @@ void main() {
         detail: 'The document may have been removed, its original may not '
             'have been kept, or this server may not serve document files.',
       ));
-      expect(await (source.load as PdfLoadBytes).fetch(), bytes);
+      await expectFetch(source);
     });
 
     test('fetches a thread upload through the API', () async {
-      when(() => api.getThreadUploadFile('r', 't', 'a.pdf'))
-          .thenAnswer((_) async => bytes);
+      when(
+        () => api.getThreadUploadFile(
+          'r',
+          't',
+          'a.pdf',
+          cancelToken: any(named: 'cancelToken'),
+          onProgress: any(named: 'onProgress'),
+        ),
+      ).thenAnswer(reportOneOfTwo);
       final source = pdfViewerSourceFor(
         const ThreadUploadPdf(roomId: 'r', threadId: 't', filename: 'a.pdf'),
         api,
       );
       expect(source.origin, 'Thread upload');
-      expect(await (source.load as PdfLoadBytes).fetch(), bytes);
+      await expectFetch(source);
     });
 
     test('fetches a workspace file by its path, and knows its size', () async {
-      when(() => api.getThreadWorkdirFile('r', 't', 'out/report.pdf'))
-          .thenAnswer((_) async => bytes);
+      when(
+        () => api.getThreadWorkdirFile(
+          'r',
+          't',
+          'out/report.pdf',
+          cancelToken: any(named: 'cancelToken'),
+          onProgress: any(named: 'onProgress'),
+        ),
+      ).thenAnswer(reportOneOfTwo);
       final file = WorkdirFile(
         filename: 'out/report.pdf',
         url: Uri.parse('https://e.com/x'),
@@ -316,7 +376,7 @@ void main() {
       );
       expect(source.title, 'report.pdf');
       expect(source.sizeBytes, 2048);
-      expect(await (source.load as PdfLoadBytes).fetch(), bytes);
+      await expectFetch(source);
     });
 
     test('loads a link as itself, naming its host', () {

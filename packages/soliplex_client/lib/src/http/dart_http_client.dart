@@ -114,6 +114,10 @@ class DartHttpClient implements SoliplexHttpClient {
         stackTrace: stackTrace,
       );
     } on http.ClientException catch (e, stackTrace) {
+      // An abort counts as a cancel only when the token is cancelled. A
+      // closed BrowserClient aborts every request with no response headers
+      // yet.
+      if (e is http.RequestAbortedException) cancelToken?.throwIfCancelled();
       throw NetworkException(
         message: 'Client error: ${e.message}',
         originalError: e,
@@ -149,7 +153,11 @@ class DartHttpClient implements SoliplexHttpClient {
         cancelToken?.throwIfCancelled();
       } on CancelledException {
         // Drain the stream to release the underlying TCP socket.
-        unawaited(streamedResponse.stream.listen((_) {}).cancel());
+        unawaited(
+          _cancellableAfterAbort(streamedResponse.stream)
+              .listen((_) {})
+              .cancel(),
+        );
         rethrow;
       }
 
@@ -157,10 +165,13 @@ class DartHttpClient implements SoliplexHttpClient {
         statusCode: streamedResponse.statusCode,
         headers: _normalizeHeaders(streamedResponse.headers),
         reasonPhrase: streamedResponse.reasonPhrase,
-        body: streamedResponse.stream.handleError((
+        body: _cancellableAfterAbort(streamedResponse.stream).handleError((
           Object error,
           StackTrace stackTrace,
         ) {
+          if (error is http.RequestAbortedException) {
+            cancelToken?.throwIfCancelled();
+          }
           throw NetworkException(
             message: 'Stream error: $error',
             originalError: error,
@@ -171,6 +182,10 @@ class DartHttpClient implements SoliplexHttpClient {
     } on CancelledException {
       rethrow;
     } on http.ClientException catch (e, stackTrace) {
+      // An abort counts as a cancel only when the token is cancelled. A
+      // closed BrowserClient aborts every request with no response headers
+      // yet.
+      if (e is http.RequestAbortedException) cancelToken?.throwIfCancelled();
       throw NetworkException(
         message: 'Client error: ${e.message}',
         originalError: e,
@@ -196,8 +211,10 @@ class DartHttpClient implements SoliplexHttpClient {
   /// Creates an HTTP request with the given parameters.
   ///
   /// Returns [http.StreamedRequest] for `Stream<List<int>>` bodies — used
-  /// for streamed uploads with an exact `Content-Length`. Returns
-  /// [http.Request] (buffered) for all other supported body types.
+  /// for streamed uploads with an exact `Content-Length`. Returns an
+  /// [http.AbortableRequest] (buffered) for all other supported body types.
+  /// A GET or HEAD is aborted when [cancelToken] is cancelled, which frees
+  /// its connection.
   http.BaseRequest _createRequest(
     String method,
     Uri uri,
@@ -209,7 +226,16 @@ class DartHttpClient implements SoliplexHttpClient {
       return _createStreamedRequest(method, uri, headers, body, cancelToken);
     }
 
-    final request = http.Request(method.toUpperCase(), uri);
+    final verb = method.toUpperCase();
+    final request = http.AbortableRequest(
+      verb,
+      uri,
+      // A read changes nothing on the server, so cutting it off is safe. A
+      // write is not aborted: an abort after the server has it would leave
+      // its outcome unknown.
+      abortTrigger:
+          verb == 'GET' || verb == 'HEAD' ? cancelToken?.whenCancelled : null,
+    );
 
     if (headers != null) {
       request.headers.addAll(headers);
@@ -351,4 +377,30 @@ class DartHttpClient implements SoliplexHttpClient {
       throw StateError('Cannot use DartHttpClient after close() was called');
     }
   }
+}
+
+/// Forwards [source], and drops a `RequestAbortedException` thrown when the
+/// listener cancels.
+///
+/// BrowserClient's cancel throws one when an abort has failed the body
+/// before the error reached the listener. The abort has already released
+/// the body, so that error reports nothing. Other clients' cancels do not
+/// throw it.
+Stream<List<int>> _cancellableAfterAbort(Stream<List<int>> source) {
+  final controller = StreamController<List<int>>();
+  controller.onListen = () {
+    final subscription = source.listen(
+      controller.add,
+      onError: controller.addError,
+      onDone: controller.close,
+    );
+    controller
+      ..onPause = subscription.pause
+      ..onResume = subscription.resume
+      ..onCancel = () => subscription.cancel().catchError(
+            (Object _) {},
+            test: (error) => error is http.RequestAbortedException,
+          );
+  };
+  return controller.stream;
 }

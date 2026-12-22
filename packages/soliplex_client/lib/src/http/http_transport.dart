@@ -26,6 +26,15 @@ final _credential = RegExp(
   caseSensitive: false,
 );
 
+/// Receives the bytes of a download so far, and its expected size when the
+/// response states one.
+typedef DownloadProgress = void Function(int received, int? total);
+
+/// The reason [HttpTransport.download] gives when it cancels its request at
+/// the deadline. A cancel with this reason is a timeout, not a caller's
+/// cancel.
+const downloadDeadlineReason = 'Download deadline passed';
+
 /// HTTP transport layer with JSON serialization and exception mapping.
 ///
 /// Wraps a [SoliplexHttpClient] and provides:
@@ -141,54 +150,102 @@ class HttpTransport {
     return _decodeResponse<T>(response, fromJson);
   }
 
-  /// Performs an HTTP request and returns the raw response bytes.
+  /// Downloads [uri] with a GET and returns the whole body.
   ///
-  /// Use this for binary downloads (images, file contents, archives) where
-  /// JSON decoding would corrupt the payload. Status-to-exception mapping
-  /// is identical to [request]. Buffers the entire response in memory; for
-  /// large payloads, use [requestStream] instead.
+  /// [onProgress] gets `(0, total)` once a successful response's headers
+  /// arrive, then the byte count so far after each chunk. `total` is the
+  /// response's `Content-Length` when that is a non-negative integer, and
+  /// null otherwise. The count can pass `total`: a gzip-encoded body's
+  /// `Content-Length` counts encoded bytes. A throw from [onProgress] ends
+  /// the download with that error.
   ///
-  /// Parameters:
-  /// - [method]: HTTP method (typically GET).
-  /// - [uri]: The request URI.
-  /// - [headers]: Optional request headers.
-  /// - [timeout]: Request timeout. Uses [defaultTimeout] if not specified.
-  /// - [cancelToken]: Optional token for cancelling the request.
+  /// One deadline of [timeout], or [defaultTimeout], runs from the call to
+  /// the last byte. It covers the wait for a connection slot and a retry
+  /// after a token refresh. When it passes, the request is aborted, which
+  /// frees its connection, and the download throws a timeout. A token
+  /// refresh under way is not cut short. On `dart:io` a connection attempt
+  /// is not cut short either. The timeout can come after either ends. If
+  /// either fails, the download throws that failure instead. The
+  /// deadline never cancels [cancelToken]. A cancel after the deadline ends
+  /// in the timeout.
   ///
   /// Throws:
-  /// - [CancelledException] if the request was cancelled via [cancelToken]
-  /// - [AuthException] for 401 responses
-  /// - [PermissionDeniedException] for 403 responses
-  /// - [NotFoundException] for 404 responses
-  /// - [ApiException] for any other non-2xx response
-  /// - [NetworkException] for connection failures (from client)
-  Future<Uint8List> requestBytes(
-    String method,
+  /// - [NetworkException] with `isTimeout` when the deadline passes, and for
+  ///   connection failures (from client)
+  /// - [CancelledException] if cancelled via [cancelToken]
+  /// - [AuthException], [PermissionDeniedException], [NotFoundException] or
+  ///   [ApiException] for a refusal, as [requestStream] does
+  Future<Uint8List> download(
     Uri uri, {
-    Map<String, String>? headers,
     Duration? timeout,
     CancelToken? cancelToken,
+    DownloadProgress? onProgress,
   }) async {
     cancelToken?.throwIfCancelled();
+    final limit = timeout ?? defaultTimeout;
+    // The request runs on a token of its own, so the deadline can abort it
+    // without cancelling the caller's.
+    final attempt = CancelToken();
+    // A token keeps its first reason, so a cancel that reached [attempt]
+    // first is never relabelled as the deadline.
+    final deadline = Timer(limit, () => attempt.cancel(downloadDeadlineReason));
+    final following = cancelToken?.whenCancelled
+        .asStream()
+        .listen((_) => attempt.cancel(cancelToken.reason));
+    final bytes = BytesBuilder(copy: false);
+    int? total;
+    var started = false;
+    // Cancels the request before a throw from [onProgress] ends the body,
+    // so observers record the download as cancelled, not complete.
+    void report(int received) {
+      try {
+        onProgress?.call(received, total);
+      } on Object {
+        attempt.cancel();
+        rethrow;
+      }
+    }
 
-    final response = await _client.request(
-      method,
-      uri,
-      headers: {...?headers},
-      timeout: timeout ?? defaultTimeout,
-      cancelToken: cancelToken,
-    );
-
-    cancelToken?.throwIfCancelled();
-
-    _throwForStatusCode(response, uri);
-
-    return response.bodyBytes;
+    try {
+      final response = await requestStream('GET', uri, cancelToken: attempt);
+      started = true;
+      total = switch (int.tryParse(response.headers['content-length'] ?? '')) {
+        final length? when length >= 0 => length,
+        _ => null,
+      };
+      try {
+        report(0);
+      } on Object {
+        cancelResponseBody(response.body.listen(null), _logger);
+        rethrow;
+      }
+      await for (final chunk in response.body) {
+        bytes.add(chunk);
+        report(bytes.length);
+      }
+      // The caller's cancel reaches the request a turn later, so one that
+      // lands as the last chunk arrives is caught here.
+      cancelToken?.throwIfCancelled();
+      return bytes.takeBytes();
+    } on CancelledException {
+      if (attempt.reason != downloadDeadlineReason) rethrow;
+      final progress = !started
+          ? 'before the body started'
+          : 'with ${bytes.length}${total == null ? '' : ' of $total'} bytes '
+              'received';
+      throw NetworkException(
+        message: 'Download timed out after ${limit.inSeconds}s $progress',
+        isTimeout: true,
+      );
+    } finally {
+      deadline.cancel();
+      unawaited(following?.cancel());
+    }
   }
 
   /// Performs a streaming HTTP request and returns a [StreamedHttpResponse].
   ///
-  /// Used for SSE (Server-Sent Events) and other streaming protocols.
+  /// Used for SSE (Server-Sent Events) and by [download].
   /// The returned [StreamedHttpResponse] contains the HTTP status code and
   /// headers, plus a body stream that emits byte chunks.
   ///
@@ -287,7 +344,7 @@ class HttpTransport {
   ///
   /// When the token fires, a [CancelledException] is injected into the
   /// controller and the underlying subscription is cancelled. This cancel
-  /// sends TCP RST to the server — it is an abrupt close, not graceful.
+  /// sends TCP RST to the server. It is an abrupt close, not a graceful one.
   /// Callers that receive a terminal application event (e.g. RunFinishedEvent)
   /// should detach from the stream without cancelling to allow the server to
   /// close the connection naturally.
@@ -296,7 +353,15 @@ class HttpTransport {
     CancelToken cancelToken,
   ) {
     late StreamController<List<int>> controller;
-    StreamSubscription<List<int>>? subscription;
+    late final StreamSubscription<List<int>> subscription;
+    var released = false;
+    // Cancels the source once. A paused listener gets the close only when it
+    // resumes, so the token path releases the source itself.
+    void release() {
+      if (released) return;
+      released = true;
+      cancelResponseBody(subscription, _logger);
+    }
 
     controller = StreamController<List<int>>(
       onListen: () {
@@ -306,7 +371,7 @@ class HttpTransport {
             controller
               ..addError(CancelledException(reason: cancelToken.reason))
               ..close();
-            subscription?.cancel();
+            release();
           }
         });
 
@@ -317,9 +382,9 @@ class HttpTransport {
           onDone: controller.close,
         );
       },
-      onPause: () => subscription?.pause(),
-      onResume: () => subscription?.resume(),
-      onCancel: () => subscription?.cancel(),
+      onPause: () => subscription.pause(),
+      onResume: () => subscription.resume(),
+      onCancel: release,
     );
 
     return controller.stream;
@@ -383,10 +448,13 @@ class HttpTransport {
     final statusCode = response.statusCode;
     final reason = _serverReason(utf8.decode(bodyHead, allowMalformed: true));
 
-    // Every value here is safe to log: the only caller, `AgUiStreamClient`,
-    // streams `rooms/{room}/agui/{thread}/{run}`, which holds only
-    // identifiers, and the query is not logged; the reason has been through
-    // [_serverReason]; and the `Server` header names software, not a person.
+    // Every value here is safe to log. `AgUiStreamClient` streams
+    // `rooms/{room}/agui/{thread}/{run}`. `SoliplexApi`'s file getters
+    // fetch uploads, workspace files and RAG documents through [download].
+    // Both kinds of path hold only identifiers and file names. The query is
+    // not logged.
+    // The reason has been through [_serverReason]. The `Server` header
+    // names software, not a person.
     // A body that is not JSON — a proxy's HTML page, say — contributes only
     // its content type and the number of bytes read. Those and the `Server`
     // header are what tell a proxy's refusal from the backend's.

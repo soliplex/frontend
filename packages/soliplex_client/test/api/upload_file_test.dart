@@ -30,23 +30,24 @@ void main() {
 
   void stubBytes(Future<Uint8List> Function() answer) {
     when(
-      () => mockTransport.requestBytes(
-        'GET',
+      () => mockTransport.download(
         any(),
         cancelToken: any(named: 'cancelToken'),
-        headers: any(named: 'headers'),
+        onProgress: any(named: 'onProgress'),
         timeout: any(named: 'timeout'),
       ),
-    ).thenAnswer((_) => answer());
+    ).thenAnswer((invocation) {
+      (invocation.namedArguments[#onProgress] as DownloadProgress?)?.call(3, 4);
+      return answer();
+    });
   }
 
   ({Uri uri, Duration? timeout, CancelToken? cancelToken}) captured() {
     final call = verify(
-      () => mockTransport.requestBytes(
-        'GET',
+      () => mockTransport.download(
         captureAny(),
         cancelToken: captureAny(named: 'cancelToken'),
-        headers: any(named: 'headers'),
+        onProgress: any(named: 'onProgress'),
         timeout: captureAny(named: 'timeout'),
       ),
     ).captured;
@@ -66,6 +67,19 @@ void main() {
   };
 
   group('getRoomUploadFile', () {
+    test('reports download progress', () async {
+      stubBytes(() async => Uint8List(0));
+      final progress = <(int, int?)>[];
+
+      await api.getRoomUploadFile(
+        'room-1',
+        'a.pdf',
+        onProgress: (received, total) => progress.add((received, total)),
+      );
+
+      expect(progress, [(3, 4)]);
+    });
+
     test('returns the response bytes verbatim', () async {
       final payload = Uint8List.fromList([0x25, 0x50, 0x44, 0x46]);
       stubBytes(() async => payload);
@@ -109,6 +123,20 @@ void main() {
   });
 
   group('getThreadUploadFile', () {
+    test('reports download progress', () async {
+      stubBytes(() async => Uint8List(0));
+      final progress = <(int, int?)>[];
+
+      await api.getThreadUploadFile(
+        'room-1',
+        'thread-1',
+        'a.pdf',
+        onProgress: (received, total) => progress.add((received, total)),
+      );
+
+      expect(progress, [(3, 4)]);
+    });
+
     test('returns the response bytes verbatim', () async {
       final payload = Uint8List.fromList([1, 2, 3]);
       stubBytes(() async => payload);
@@ -185,11 +213,10 @@ void main() {
         test('rejects "$name"', () {
           expect(fetch(name), throwsA(isA<ArgumentError>()));
           verifyNever(
-            () => mockTransport.requestBytes(
-              any(),
+            () => mockTransport.download(
               any(),
               cancelToken: any(named: 'cancelToken'),
-              headers: any(named: 'headers'),
+              onProgress: any(named: 'onProgress'),
               timeout: any(named: 'timeout'),
             ),
           );

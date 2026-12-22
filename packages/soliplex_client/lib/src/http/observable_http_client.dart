@@ -290,7 +290,13 @@ class ObservableHttpClient implements SoliplexHttpClient {
       onPause: () => subscription?.pause(),
       onResume: () => subscription?.resume(),
       onCancel: () {
-        emitEnd();
+        // A listener that stops early ends the stream cleanly unless the
+        // request's token was cancelled.
+        emitEnd(
+          error: cancelToken != null && cancelToken.isCancelled
+              ? CancelledException(reason: cancelToken.reason)
+              : null,
+        );
         return subscription?.cancel();
       },
     );
@@ -411,7 +417,7 @@ class ObservableHttpClient implements SoliplexHttpClient {
   }
 
   dynamic _redactTextBody(String text, String contentType, Uri uri) {
-    if (contentType.contains('application/json')) {
+    if (contentType.toLowerCase().contains('application/json')) {
       try {
         final parsed = jsonDecode(text);
         return HttpRedactor.redactJsonBody(parsed, uri);
@@ -423,24 +429,38 @@ class ObservableHttpClient implements SoliplexHttpClient {
     return HttpRedactor.redactString(text, uri);
   }
 
-  /// Redacts the buffered body of a stream. A refused stream answers with
-  /// an ordinary error body (a JSON reason or a proxy's HTML page) rather
-  /// than SSE, so it is redacted the way a text response body is. Same
-  /// contract as [_redactRequestBody]: never throws.
+  /// Redacts the buffered body of a stream. A refusal is redacted the way a
+  /// text response body is. A successful JSON body is shown only when it
+  /// parses, because the buffer keeps only the last [_maxStreamBufferSize]
+  /// bytes and a cut body hides which fields are credentials. Any other
+  /// successful body is put through both the SSE and the form redactors, so
+  /// a missing or unexpected content type cannot pick a weaker redactor.
+  /// Same contract as [_redactRequestBody]: never throws.
   String _redactStreamBody(
     String content,
     StreamedHttpResponse? response,
     Uri uri,
   ) {
     try {
+      final contentType =
+          (response?.headers['content-type'] ?? '').toLowerCase();
       if (response == null || response.isSuccess) {
-        return HttpRedactor.redactSseContent(content, uri);
+        if (!contentType.contains('application/json')) {
+          return HttpRedactor.redactString(
+            HttpRedactor.redactSseContent(content, uri),
+            uri,
+          );
+        }
+        try {
+          final redacted =
+              HttpRedactor.redactJsonBody(jsonDecode(content), uri);
+          return redacted is String ? redacted : jsonEncode(redacted);
+        } on FormatException {
+          return '<JSON body not shown: cut short by the buffer, '
+              'or not valid JSON>';
+        }
       }
-      final redacted = _redactTextBody(
-        content,
-        response.headers['content-type'] ?? '',
-        uri,
-      );
+      final redacted = _redactTextBody(content, contentType, uri);
       return redacted is String ? redacted : jsonEncode(redacted);
     } on Object catch (error, stackTrace) {
       _onDiagnostic(

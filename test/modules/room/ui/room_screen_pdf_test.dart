@@ -57,6 +57,7 @@ class _PdfApi extends FakeSoliplexApi {
     String filename, {
     Duration? timeout,
     CancelToken? cancelToken,
+    DownloadProgress? onProgress,
   }) async {
     fetched.add('$roomId/$filename');
     if (heldFetch case final held?) await held.future;
@@ -70,6 +71,13 @@ class _PdfApi extends FakeSoliplexApi {
   /// Thrown by every cited document's file fetch from now on, when set.
   Object? documentFileError;
 
+  /// When set, holds every cited document's file fetch, after it reports
+  /// 1 MB of 2 MB, until [heldDocumentFetch] completes.
+  Completer<void>? heldDocumentFetch;
+
+  /// The token each document fetch was sent.
+  final documentFetchTokens = <CancelToken?>[];
+
   @override
   Future<Uint8List> getRagDocumentFile(
     String roomId,
@@ -77,8 +85,14 @@ class _PdfApi extends FakeSoliplexApi {
     String? database,
     Duration? timeout,
     CancelToken? cancelToken,
+    DownloadProgress? onProgress,
   }) async {
     fetched.add('$roomId/$database/$documentId');
+    documentFetchTokens.add(cancelToken);
+    if (heldDocumentFetch case final held?) {
+      onProgress?.call(1024 * 1024, 2 * 1024 * 1024);
+      await held.future;
+    }
     if (!hasDocumentFiles) {
       throw const NotFoundException(message: 'document not a local file');
     }
@@ -2411,6 +2425,36 @@ void main() {
       expect(views.document.passages, [
         _passageOf(['c4']),
       ]);
+    });
+
+    testWidgets('shows how much of the document has arrived', (tester) async {
+      setWindow(tester, const Size(1600, 900));
+      seedCitations();
+      final held = api.heldDocumentFetch = Completer<void>();
+      addTearDown(held.complete);
+      await pump(tester);
+
+      await tester.tap(find.byTooltip('View source PDF').first);
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('1 MB of 2 MB'), findsOneWidget);
+    });
+
+    testWidgets('stops the download when the viewer closes', (tester) async {
+      setWindow(tester, const Size(1600, 900));
+      seedCitations();
+      final held = api.heldDocumentFetch = Completer<void>();
+      addTearDown(held.complete);
+      await pump(tester);
+      await tester.tap(find.byTooltip('View source PDF').first);
+      await tester.pump();
+      await tester.pump();
+
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pump();
+
+      expect(api.documentFetchTokens.single?.isCancelled, isTrue);
     });
 
     for (final (citation, where) in [

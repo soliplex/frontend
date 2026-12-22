@@ -1035,6 +1035,39 @@ void main() {
         observableClient.close();
       });
 
+      test('redacts a JSON body whatever the content type casing', () async {
+        const body = '{"name": "config", "api_key": "secret-key"}';
+        final observableClient = ObservableHttpClient(
+          client: mockClient,
+          observers: [recorder],
+        );
+        when(
+          () => mockClient.request(
+            any(),
+            any(),
+            headers: any(named: 'headers'),
+            body: any(named: 'body'),
+            timeout: any(named: 'timeout'),
+          ),
+        ).thenAnswer(
+          (_) async => HttpResponse(
+            statusCode: 200,
+            bodyBytes: Uint8List.fromList(body.codeUnits),
+            headers: const {'content-type': 'Application/JSON'},
+          ),
+        );
+
+        await observableClient.request(
+          'GET',
+          Uri.parse('https://example.com/api'),
+        );
+
+        final responseEvent = recorder.eventsOfType<HttpResponseEvent>().single;
+        expect(responseEvent.body, {'name': 'config', 'api_key': '[REDACTED]'});
+
+        observableClient.close();
+      });
+
       test('image/svg+xml is redacted as text, not marker-ized', () async {
         // SVG is XML text that can carry sensitive data, so it must go
         // through the text redactor rather than the binary size marker.
@@ -2167,6 +2200,112 @@ void main() {
         final end = recorder.eventsOfType<HttpStreamEndEvent>().single;
         expect(end.body, contains('Not permitted'));
         expect(end.body, isNot(contains('secret-jwt')));
+      });
+
+      for (final (cancelled, expected) in [
+        (
+          true,
+          isA<CancelledException>()
+              .having((e) => e.reason, 'reason', 'deadline')
+        ),
+        (false, isNull),
+      ]) {
+        test(
+            'records a stream ended early ${cancelled ? 'by its token as '
+                'cancelled' : 'by its listener as complete'}', () async {
+          final token = CancelToken();
+          when(
+            () => mockClient.requestStream(
+              any(),
+              any(),
+              headers: any(named: 'headers'),
+              body: any(named: 'body'),
+              cancelToken: any(named: 'cancelToken'),
+            ),
+          ).thenAnswer(
+            (_) async => StreamedHttpResponse(
+              statusCode: 200,
+              body: StreamController<List<int>>().stream,
+            ),
+          );
+          final response = await observableClient.requestStream(
+            'GET',
+            Uri.parse('https://example.com/file'),
+            cancelToken: token,
+          );
+          final listener = response.body.listen(null);
+
+          if (cancelled) token.cancel('deadline');
+          await listener.cancel();
+
+          final end = recorder.eventsOfType<HttpStreamEndEvent>().single;
+          expect(end.error, expected);
+        });
+      }
+
+      test('redacts form fields in a downloaded text file', () async {
+        stubStream(
+          StreamedHttpResponse(
+            statusCode: 200,
+            headers: const {'content-type': 'text/plain'},
+            body: Stream.value('token=secret123&data=value'.codeUnits),
+          ),
+        );
+
+        final response = await observableClient.requestStream(
+          'GET',
+          Uri.parse('https://example.com/workdirs/r/t/file/notes.txt'),
+        );
+        await response.body.drain<void>();
+
+        final end = recorder.eventsOfType<HttpStreamEndEvent>().single;
+        expect(end.body, contains('data=value'));
+        expect(end.body, isNot(contains('secret123')));
+      });
+
+      test('hides a JSON download too large to keep whole', () async {
+        final filler = 'x' * (600 * 1024);
+        stubStream(
+          StreamedHttpResponse(
+            statusCode: 200,
+            headers: const {'content-type': 'application/json'},
+            body: Stream.fromIterable([
+              '{"filler": "$filler", '.codeUnits,
+              '"access_token": "secret-jwt"}'.codeUnits,
+            ]),
+          ),
+        );
+
+        final response = await observableClient.requestStream(
+          'GET',
+          Uri.parse('https://example.com/workdirs/r/t/file/big.json'),
+        );
+        await response.body.drain<void>();
+
+        final end = recorder.eventsOfType<HttpStreamEndEvent>().single;
+        expect(end.body, isNot(contains('secret-jwt')));
+      });
+
+      test('redacts a downloaded JSON file as JSON', () async {
+        stubStream(
+          StreamedHttpResponse(
+            statusCode: 200,
+            headers: const {'content-type': 'Application/JSON'},
+            body: Stream.value(
+              '{"name": "config", "api_key": "secret-key"}'.codeUnits,
+            ),
+          ),
+        );
+
+        final response = await observableClient.requestStream(
+          'GET',
+          Uri.parse('https://example.com/workdirs/r/t/file/config.json'),
+        );
+        await response.body.drain<void>();
+
+        final end = recorder.eventsOfType<HttpStreamEndEvent>().single;
+        expect(end.body, contains('config'));
+        expect(end.body, isNot(contains('secret-key')));
       });
 
       test('records a binary stream body as a size marker', () async {

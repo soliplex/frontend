@@ -469,6 +469,38 @@ void main() {
       },
     );
 
+    for (final (moment, failAt) in [
+      ('the response starts', 0),
+      ('a chunk', 1),
+    ]) {
+      test(
+          'observer records a download whose onProgress throws at $moment '
+          'as failed', () async {
+        final controller = StreamController<List<int>>();
+        platform.nextStreamResponse = StreamedHttpResponse(
+          statusCode: 200,
+          body: controller.stream,
+        );
+
+        final download = expectLater(
+          transport.download(
+            testUri,
+            onProgress: (received, _) {
+              if (received == failAt) throw StateError('progress failed');
+            },
+          ),
+          throwsStateError,
+        );
+        await pumpEventQueue();
+        controller.add([1]);
+        await download;
+        await pumpEventQueue();
+
+        expect(observer.ofType<HttpStreamEndEvent>().single.isSuccess, isFalse);
+        await controller.close();
+      });
+    }
+
     test(
       'connection error during requestStream emits both onStreamStart and '
       'onStreamEnd(error)',

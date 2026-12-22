@@ -168,10 +168,10 @@ class _CitationPdfViewerState extends State<CitationPdfViewer> {
       origin: source.origin,
       cacheKey: source.cacheKey,
       sizeBytes: source.sizeBytes,
-      load: PdfLoadBytes(() async {
+      load: PdfLoadBytes((onProgress, cancelToken) async {
         final Uint8List bytes;
         try {
-          bytes = await fetch();
+          bytes = await fetch(onProgress, cancelToken);
         } on NotFoundException {
           if (mounted) widget.onUnavailable(_citation);
           rethrow;

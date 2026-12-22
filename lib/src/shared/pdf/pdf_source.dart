@@ -1,4 +1,6 @@
 import 'package:flutter/foundation.dart';
+import 'package:soliplex_client/soliplex_client.dart'
+    show CancelToken, DownloadProgress;
 
 /// A PDF the viewer can open: what to call it, and how to get its bytes.
 @immutable
@@ -25,8 +27,9 @@ class PdfViewerSource {
 
   final PdfLoad load;
 
-  /// The size the server listed, when it listed one, so a file too large to
-  /// view is turned away before it is fetched.
+  /// The size the server listed, when it listed one. A file too large to view
+  /// is turned away before it is fetched. A download whose response states
+  /// no size shows its progress against this size.
   final int? sizeBytes;
 
   /// What to say when the server has no such file, where the usual "removed
@@ -41,12 +44,16 @@ sealed class PdfLoad {
 }
 
 /// Bytes fetched through the app's own API client — so token refresh, the
-/// diagnostics capture and typed errors all apply. The viewer calls [fetch]
-/// itself, and again on a retry.
+/// diagnostics capture and typed errors all apply. The viewer calls [fetch],
+/// again on a retry, and shows the progress [fetch] reports. The viewer
+/// cancels the [CancelToken] it passes once it no longer wants the bytes.
 final class PdfLoadBytes extends PdfLoad {
   const PdfLoadBytes(this.fetch);
 
-  final Future<Uint8List> Function() fetch;
+  final Future<Uint8List> Function(
+    DownloadProgress onProgress,
+    CancelToken cancelToken,
+  ) fetch;
 }
 
 /// A public document pdfrx downloads itself. Never sent with credentials: a

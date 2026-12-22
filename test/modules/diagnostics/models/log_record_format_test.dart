@@ -13,7 +13,7 @@ void main() {
       loggerName: 'soliplex.connection_probe',
       error: 'NetworkException: Client error',
       attributes: {
-        'hosts': ['"ai.example.mil"'],
+        'hosts': ['"example.com"'],
         'platformError': '[domain=NSURLErrorDomain, code=-1003]',
         'elapsedMs': 32,
       },
@@ -22,7 +22,7 @@ void main() {
     final line = formatLogRecord(record);
 
     expect(line, contains('soliplex.connection_probe'));
-    expect(line, contains('"ai.example.mil"'));
+    expect(line, contains('"example.com"'));
     expect(line, contains('code=-1003'));
     expect(line, contains('elapsedMs=32'));
     expect(line, contains('error: NetworkException: Client error'));

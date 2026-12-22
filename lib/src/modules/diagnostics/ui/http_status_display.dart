@@ -50,6 +50,7 @@ class HttpStatusDisplay extends StatelessWidget {
       HttpEventStatus.streaming => colorScheme.secondary,
       HttpEventStatus.streamComplete => context.success,
       HttpEventStatus.streamError => colorScheme.error,
+      HttpEventStatus.cancelled => colorScheme.onSurfaceVariant,
     };
   }
 
@@ -78,6 +79,11 @@ class HttpStatusDisplay extends StatelessWidget {
             '${streamEnd?.bytesReceived.toHttpBytesString() ?? '—'})',
       HttpEventStatus.streamError => '${group.streamRefusalStatus ?? 'error'} '
           '(${streamEnd?.duration.toHttpDurationString() ?? '—'})',
+      HttpEventStatus.cancelled => streamEnd != null
+          ? 'cancelled (${streamEnd.duration.toHttpDurationString()}, '
+              '${streamEnd.bytesReceived.toHttpBytesString()})'
+          : 'cancelled '
+              '(${error?.duration.toHttpDurationString() ?? '—'})',
     };
   }
 
