@@ -16,7 +16,7 @@ import 'package:soliplex_agent/src/runtime/session_extension.dart';
 import 'package:soliplex_agent/src/runtime/thread_state.dart';
 import 'package:soliplex_agent/src/tools/tool_registry_resolver.dart';
 import 'package:soliplex_client/soliplex_client.dart'
-    show MessagePart, RunInProgress, RunStore, ThreadHistory;
+    show MessagePart, RunStore, ThreadHistory;
 import 'package:soliplex_logging/soliplex_logging.dart';
 
 /// Facade for spawning and coordinating multiple [AgentSession]s.
@@ -251,15 +251,16 @@ class AgentRuntime {
     return session;
   }
 
-  /// Follows [run], already going on the backend in thread [threadId], in a
-  /// new session, as [spawn] starts one: it takes a concurrency slot, and once
-  /// it ends, the next [spawn] on the thread sends the conversation it left.
+  /// Follows run [runId], already going on the backend in thread [threadId], in
+  /// a new session, as [spawn] starts one: it takes a concurrency slot, and
+  /// once it ends, the next [spawn] on the thread sends the conversation it
+  /// left.
   ///
-  /// Creates no thread and no run; the thread's loaded runs list [run].
+  /// Creates no thread and no run; the thread's loaded runs list [runId].
   Future<AgentSession> follow({
     required String roomId,
     required String threadId,
-    required RunInProgress run,
+    required String runId,
   }) async {
     _guardNotDisposed();
     await _waitForSlot();
@@ -272,7 +273,7 @@ class AgentRuntime {
     );
     return _launch(
       session,
-      () => session.follow(run: run),
+      () => session.follow(runId: runId),
       parent: null,
       timeout: null,
       autoDispose: false,

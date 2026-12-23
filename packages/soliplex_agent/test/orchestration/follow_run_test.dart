@@ -90,7 +90,7 @@ final _earlierRun = RunRecord(
   finished: true,
 );
 
-/// [_followed] as the backend lists it, sent what [before] left.
+/// The followed run as the backend lists it, sent what [before] left.
 RunRecord _followedRecord({List<Object?> before = const []}) => RunRecord(
       runId: _runId,
       parentRunId: before.isEmpty ? null : 'run-0',
@@ -103,18 +103,6 @@ RunRecord _followedRecord({List<Object?> before = const []}) => RunRecord(
 
 RunStore _storeOf(List<RunRecord> records) =>
     RunStore(_key.threadId, records: records);
-
-/// The run in progress as history reports it: the message it was sent, under
-/// the id the client that sent it gave it.
-final _followed = RunInProgress(
-  runId: _runId,
-  userMessage: TextMessage.create(
-    id: 'user-stored',
-    user: ChatUser.user,
-    text: 'Weather?',
-    runId: _runId,
-  ),
-);
 
 /// Everything the conversation holds that a reader sees or sends, with the
 /// user message's id, which a live send mints and a followed run reads from
@@ -251,7 +239,7 @@ void main() {
     stubFollow(Stream.fromIterable(_answeredRun().map(_overTheWire)));
     final followed = await follower.followToCompletion(
       key: _key,
-      run: _followed,
+      runId: _runId,
       toolExecutor: _noTools,
     );
 
@@ -273,7 +261,7 @@ void main() {
     stubFollow(events.stream);
     final ended = orchestrator.followToCompletion(
       key: _key,
-      run: _followed,
+      runId: _runId,
       toolExecutor: _noTools,
     );
     for (final event in _answeredRun().take(3)) {
@@ -302,7 +290,7 @@ void main() {
 
     final state = await orchestrator.followToCompletion(
       key: _key,
-      run: _followed,
+      runId: _runId,
       toolExecutor: _noTools,
     );
 
@@ -378,7 +366,7 @@ void main() {
 
     final state = await follower.followToCompletion(
       key: _key,
-      run: _followed,
+      runId: _runId,
       toolExecutor: (pending) async => [
         for (final call in pending)
           call.copyWith(status: ToolCallStatus.completed, result: 'sunny'),

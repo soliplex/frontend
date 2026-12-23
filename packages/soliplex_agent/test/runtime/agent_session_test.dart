@@ -793,17 +793,7 @@ void main() {
       );
       addTearDown(session.dispose);
 
-      await session.follow(
-        run: RunInProgress(
-          runId: _runId,
-          userMessage: TextMessage.create(
-            id: 'user-1',
-            user: ChatUser.user,
-            text: 'Hi',
-            runId: _runId,
-          ),
-        ),
-      );
+      await session.follow(runId: _runId);
       await session.result;
 
       expect(observing.observer.seen.first, '$_runId starts');

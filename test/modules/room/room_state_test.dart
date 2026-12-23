@@ -193,15 +193,8 @@ void main() {
     api.nextRoom = Room(id: 'room-1', name: 'Test');
     api.nextThreads = [];
     api.nextThreadRuns = threadWithRunInProgress(
-      RunInProgress(
-        runId: 'run-1',
-        userMessage: TextMessage.create(
-          id: 'u-1',
-          user: ChatUser.user,
-          text: 'Still going?',
-          runId: 'run-1',
-        ),
-      ),
+      runId: 'run-1',
+      question: UserMessage(id: 'u-1', content: 'Still going?'),
     );
     final state = RoomState(
       serverEntry: following,

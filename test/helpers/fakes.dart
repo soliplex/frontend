@@ -33,8 +33,8 @@ ReadonlySignal<Map<String, ServerEntry>> emptyServers() =>
 /// `ThreadViewState.followRun` for a view whose history never reports a run
 /// in progress. It throws if called, but the view catches the throw, so a test
 /// that does meet a run in progress does not fail on it.
-Future<AgentSession> neverFollowed(RunInProgress run) =>
-    throw StateError('Unexpected run in progress: ${run.runId}');
+Future<AgentSession> neverFollowed(String runId) =>
+    throw StateError('Unexpected run in progress: $runId');
 
 /// Minimal app identity for widget tests: a trivial inline logo (no asset
 /// loading) plus a placeholder name.
@@ -1028,17 +1028,20 @@ class RecordingAgUiStreamClient extends FakeAgUiStreamClient {
   }
 }
 
-/// A thread whose only run is [run], still going on the backend, as the API
-/// reads it.
-RunStore threadWithRunInProgress(RunInProgress run) => RunStore(
+/// A thread whose only run is [runId], asked [question] and still going on the
+/// backend, as the API reads it.
+RunStore threadWithRunInProgress({
+  required String runId,
+  required UserMessage question,
+}) =>
+    RunStore(
       'thread-1',
       records: [
         RunRecord(
-          runId: run.runId,
+          runId: runId,
           parentRunId: null,
           input: [
-            UserMessage(id: run.userMessage.id, content: run.userMessage.text)
-                .toJson(),
+            question.toJson(),
           ],
           state: const {},
           events: const [],

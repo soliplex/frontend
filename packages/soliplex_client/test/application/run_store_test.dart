@@ -248,6 +248,120 @@ void main() {
     });
   });
 
+  test("an unfinished run shows its question, dated by the run's start", () {
+    final store =
+        RunStore(_threadId, records: [_stored('run-1', finished: false)]);
+
+    expect(store.history.runInProgressId, 'run-1');
+    final question = store.history.messages.single;
+    expect(question.id, 'u-run-1');
+    expect(question.createdAt, DateTime.utc(2026));
+  });
+
+  test('a run stopped here is not in progress, whatever the backend says', () {
+    _open(store, 'run-1', _reply('run-1', ends: false));
+    store
+      ..setLocalStatus('run-1', StoppedLocally(DateTime.utc(2026)))
+      ..merge(_read([_stored('run-1', finished: false)]));
+
+    expect(store.history.runInProgressId, isNull);
+  });
+
+  group('RunStore.follow', () {
+    /// A turn of three runs, the last still going, after a turn of its own.
+    RunStore chained() {
+      RunRecord run(
+        String runId, {
+        required String? parentRunId,
+        required List<Message> input,
+        required List<BaseEvent> events,
+      }) =>
+          RunRecord(
+            runId: runId,
+            parentRunId: parentRunId,
+            input: [for (final message in input) message.toJson()],
+            state: const {},
+            events: [
+              for (final event in events) DecodedEvent(event, const {}),
+            ],
+            created: DateTime.utc(2026),
+            finished: events.isNotEmpty,
+          );
+      final asked = [
+        _question('u-1'),
+        const AssistantMessage(id: 'a-run-1', content: 'Reply'),
+        _question('u-2'),
+      ];
+      List<Message> answered(String runId) => [
+            AssistantMessage(
+              id: 'p-$runId',
+              toolCalls: [
+                ToolCall(
+                  id: 'c-$runId',
+                  function:
+                      const FunctionCall(name: 'weather', arguments: '{}'),
+                ),
+              ],
+            ),
+            ToolMessage(id: 'r-$runId', toolCallId: 'c-$runId', content: 'ok'),
+          ];
+      return RunStore(
+        _threadId,
+        records: [
+          run(
+            'run-1',
+            parentRunId: null,
+            input: [asked.first],
+            events: _reply('run-1'),
+          ),
+          run(
+            'run-2',
+            parentRunId: 'run-1',
+            input: asked,
+            events: _call('run-2'),
+          ),
+          run(
+            'run-3',
+            parentRunId: 'run-2',
+            input: [...asked, ...answered('run-2')],
+            events: _call('run-3'),
+          ),
+          run(
+            'run-4',
+            parentRunId: 'run-3',
+            input: [...asked, ...answered('run-2'), ...answered('run-3')],
+            events: const [],
+          ),
+        ],
+      );
+    }
+
+    test('tells of the turn it resumes, from its first run', () {
+      final told = _RunsTold();
+
+      final resumes = chained().follow('run-4', observer: told);
+
+      expect(resumes, isTrue);
+      expect(told.runIds, ['run-2', 'run-3']);
+      expect(
+        told.endings,
+        [RunEnding.waitingOnClientTool, RunEnding.waitingOnClientTool],
+      );
+    });
+
+    test('tells of nothing for a run that starts its own turn', () {
+      final told = _RunsTold();
+      final store = RunStore(
+        _threadId,
+        records: [_stored('run-1'), _stored('run-2', finished: false)],
+      );
+
+      expect(store.follow('run-2', observer: told), isFalse);
+      expect(told.runIds, isEmpty);
+      expect(told.endings, isEmpty);
+    });
+  });
+
   group('RunStore.release', () {
     test('leaves a run that was streaming for a reload to read', () {
       _open(store, 'run-1', _reply('run-1', ends: false));

@@ -132,9 +132,9 @@ whatever the server has of it.
 - `messageStates` -- per-message metadata (sources/citations)
 - `runs` -- the id of each run whose events are held, in run order
 - `runOutcomes` -- how each run that ended ended, keyed by run id
-- `runInProgress` -- the thread's newest run when the backend is still
-  going on it, with the message that started it; null when there is none a
-  client can follow. It is in none of the fields above.
+- `runInProgressId` -- the thread's newest run when the backend is still
+  going on it; null otherwise. `messages` and `transcript` hold its question.
+  Nothing it streamed is in any field.
 
 A run still going on the backend (one another device sent, or this app sent
 before it restarted) can be followed to its end with `runtime.follow`. The
@@ -148,11 +148,11 @@ rebuilding its work (steps, tool calls, activities).
 final read = await api.getThreadRuns('chat', threadId);
 final key = (serverId: runtime.serverId, roomId: 'chat', threadId: threadId);
 final history = runtime.ensureThreadState(key).load(read, observer: null);
-if (history.runInProgress case final run?) {
+if (history.runInProgressId case final runId?) {
   final session = await runtime.follow(
     roomId: 'chat',
     threadId: threadId,
-    run: run,
+    runId: runId,
   );
   await session.result;
 }

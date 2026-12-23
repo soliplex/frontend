@@ -9,8 +9,8 @@ import 'package:soliplex_logging/soliplex_logging.dart';
 /// is folded as its stream delivers it, a reopened thread's runs as replay
 /// reads their stored events. For the same events both report the same calls
 /// in the same order, except for a client-tool wait that ended without
-/// resuming the turn: that ending stores no event, so live alone reports it,
-/// and replay reports how the waiting run's own events ended.
+/// resuming the turn: that ending stores no event, so replay reports it only
+/// for a run still held as this app left it.
 ///
 /// What either shows is only its end state; a reader that needs every step in
 /// between watches here instead of folding the events a second time.

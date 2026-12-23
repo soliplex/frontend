@@ -24,7 +24,7 @@ class ThreadHistory {
     Set<ThreadStateWarning> storedStateWarnings = const {},
     this.transcript = const Transcript(),
     this.latestMeasurement,
-    this.runInProgress,
+    this.runInProgressId,
     this.unusedInitialRunId,
   })  : messages = List.unmodifiable(messages),
         aguiState = Map.unmodifiable(aguiState),
@@ -97,7 +97,7 @@ class ThreadHistory {
   /// The AG-UI history the thread's next send carries.
   ///
   /// Read from the backend, it is what the newest run was sent, with what it
-  /// streamed when its terminal event arrived. While [runInProgress] goes
+  /// streamed when its terminal event arrived. While [runInProgressId] goes
   /// on, that is what it was sent, its question included.
   /// Rebuilt from the backend, a stopped run ended with `RUN_FINISHED`,
   /// because the backend finishes it and stores the rest of it; captured from
@@ -116,45 +116,19 @@ class ThreadHistory {
 
   /// The thread's newest run when the backend has not finished it yet: a run
   /// still going, which a client can follow to its end. Null when the newest
-  /// run has finished; was never sent a message (a thread's initial run before
-  /// its first send); has an entry whose id or message cannot be read; or
-  /// repeats a message the thread already holds: a run resumed after a
-  /// client tool does, which cannot be followed without resuming that turn,
-  /// and following any other would show the message twice.
+  /// run has finished, streams here, was never sent a message (a thread's
+  /// initial run before its first send), or has an entry whose id cannot be
+  /// read.
   ///
-  /// Not part of [messages], [transcript], [runs] or [runOutcomes]: nothing
-  /// of it is replayed, because its stored events are only what it has sent
-  /// so far.
-  final RunInProgress? runInProgress;
+  /// [messages] and [transcript] hold what it was asked. Nothing it streamed
+  /// is replayed, because its stored events are only what it has sent so far.
+  final String? runInProgressId;
 
   /// The thread's initial run while nothing has been sent on it: the
   /// thread's only run, never sent input and never finished. Null
   /// otherwise. As the backend reported it when this history was read; the
   /// run may have been started since.
   final String? unusedInitialRunId;
-}
-
-/// A run the backend is still going on, with the message that started it.
-@immutable
-class RunInProgress {
-  /// Creates the record of run [runId], started by [userMessage], a user's
-  /// message stamped with [runId].
-  RunInProgress({required this.runId, required this.userMessage})
-      : assert(
-          userMessage.user == ChatUser.user,
-          'a run is started by a user message',
-        ),
-        assert(
-          userMessage.runId == runId,
-          'the message is stamped with the run it started',
-        );
-
-  /// The run still going.
-  final String runId;
-
-  /// The user message the run was sent, read from its stored input, because
-  /// the run's events never carry it.
-  final TextMessage userMessage;
 }
 
 /// A run whose events the history read.

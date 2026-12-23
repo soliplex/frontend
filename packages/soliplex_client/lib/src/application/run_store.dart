@@ -210,8 +210,29 @@ class RunStore {
   }
 
   /// Opens run [runId], which the backend is going on with, to add its events
-  /// from the first.
-  void follow(String runId) => _open(_records[_indexOf(runId)]);
+  /// from the first. When it resumes a turn, [observer] is told the turn's
+  /// runs before it. Answers whether it does.
+  bool follow(String runId, {required RunFoldObserver? observer}) {
+    final index = _indexOf(runId);
+    final resumes = _tellTurnBefore(index, observer);
+    _open(_records[index]);
+    return resumes;
+  }
+
+  bool _tellTurnBefore(int index, RunFoldObserver? observer) {
+    final plan = _Plan(_records);
+    var start = index;
+    while (_walkTo(start, plan).resumes(_records[start])) {
+      start = _indexOf(_records[start].parentRunId!);
+    }
+    if (start == index) return false;
+    if (observer != null) {
+      final walk = _Walk.telling(observer, from: _walkTo(start, plan));
+      _records.getRange(start, index).forEach(walk.take);
+      observer.runEnded(RunEnding.waitingOnClientTool);
+    }
+    return true;
+  }
 
   void _open(RunRecord run) {
     final held = _records.indexWhere((other) => other.runId == run.runId);
@@ -326,7 +347,7 @@ class RunStore {
       storedStateWarnings: {..._listing.scopeWarnings, ...walk._warnings},
       transcript: conversation.transcript,
       latestMeasurement: _measurement(walk, loading: loading),
-      runInProgress: _runInProgress(walk, loading: loading),
+      runInProgressId: _runInProgressId,
       unusedInitialRunId: _listing.unusedInitialRunId,
     );
   }
@@ -360,26 +381,12 @@ class RunStore {
     );
   }
 
-  /// The newest run while it is still going, unless the thread already shows
-  /// its question: it then resumes that question's turn after a client tool,
-  /// or asks it a second time, and following it does neither.
-  RunInProgress? _runInProgress(_Walk walk, {required bool loading}) {
-    final run = _records.lastOrNull;
-    if (run == null || run.finished || run.wasRead) return null;
-    final question = walk._openingQuestion(run);
-    if (question == null) return null;
-    if (walk._shownQuestions.contains(question.id)) {
-      if (loading) {
-        _logger.info(
-          'replay: the run in progress repeats a message the thread already '
-          'holds; it is not followed.',
-          attributes: {'threadId': threadId, 'runId': run.runId},
-        );
-      }
-      return null;
-    }
-    return RunInProgress(runId: run.runId, userMessage: question);
-  }
+  /// The newest run while it is still going and nothing here streams it.
+  String? get _runInProgressId => switch (_records.lastOrNull) {
+        final run? when run.wasSent && !run.finished && !run.wasRead =>
+          run.runId,
+        _ => null,
+      };
 
   _LiveRun _begin(_Walk walk, RunRecord run) =>
       _LiveRun(run.runId, walk, walk.begin(run));
@@ -444,28 +451,14 @@ typedef _OpenedRun = ({
 
 /// What a walk needs to know of every record before it takes the first.
 class _Plan {
-  _Plan(List<RunRecord> records)
-      : _leftOut = _leftOutOf(records),
-        _unreadQuestions = {
-          for (final run in records)
-            if (!run.wasRead)
-              if (_lastUserMessage(run.input) case final raw?)
-                _userMessageId(raw, run.runId),
-        };
+  _Plan(List<RunRecord> records) : _leftOut = _leftOutOf(records);
 
   /// Runs outside the conversation.
   final Set<String> _leftOut;
 
-  /// Questions of runs that were not read. A later input repeats them, and
-  /// they are left out with their run: [ThreadHistory.runs] does not name it,
-  /// so a reader keeps its own copy of the question.
-  final Set<String> _unreadQuestions;
-
   /// Whether a walk by this plan stands under [other] too.
   bool agreesWith(_Plan other) =>
-      const SetEquality<String>().equals(_leftOut, other._leftOut) &&
-      const SetEquality<String>()
-          .equals(_unreadQuestions, other._unreadQuestions);
+      const SetEquality<String>().equals(_leftOut, other._leftOut);
 
   /// The runs whose output the tip was not sent. One that streamed no message
   /// or call has nothing the tip could be missing. One stopped or cut off here
@@ -495,7 +488,7 @@ class _Walk {
     this._threadId,
     this._base,
     this.plan, {
-    required GuardedRunFoldObserver? told,
+    required RunFoldObserver? told,
   })  : _told = told,
         _shown = Conversation(
           threadId: _threadId,
@@ -515,10 +508,21 @@ class _Walk {
   /// A walk that goes on from where [other] stands without moving it. It tells
   /// no observer: [other]'s is told of the load it was given for.
   _Walk.from(_Walk other)
-      : _threadId = other._threadId,
+      : this._goingOn(other, told: null, untoldEnding: other._untoldEnding);
+
+  /// A walk that goes on from where [from] stands and tells [observer] of the
+  /// runs it takes, and of none before them.
+  _Walk.telling(RunFoldObserver observer, {required _Walk from})
+      : this._goingOn(from, told: observer, untoldEnding: null);
+
+  _Walk._goingOn(
+    _Walk other, {
+    required RunFoldObserver? told,
+    required RunEnding? untoldEnding,
+  })  : _threadId = other._threadId,
         _base = other._base,
         plan = other.plan,
-        _told = null,
+        _told = told,
         _shown = other._shown,
         _shownQuestions = {...other._shownQuestions},
         _transcript = other._transcript,
@@ -529,11 +533,11 @@ class _Walk {
         _incomplete = {...other._incomplete},
         _covered = {...other._covered},
         _previous = other._previous,
-        _untoldEnding = other._untoldEnding;
+        _untoldEnding = untoldEnding;
 
   final String _threadId;
   final ThreadHistory _base;
-  final GuardedRunFoldObserver? _told;
+  final RunFoldObserver? _told;
   _Plan plan;
 
   /// What the thread shows so far.
@@ -580,8 +584,8 @@ class _Walk {
   }
 
   /// Folds [run] whole, or shows that it could not be read. An unfinished run
-  /// that is not open here is not shown. What it was sent is still what the
-  /// model has.
+  /// that is not open here shows only what it was asked. What it was sent is
+  /// still what the model has.
   void take(RunRecord run) {
     if (run.fetchError != null) {
       _showUnread(run);
@@ -594,7 +598,17 @@ class _Walk {
       }
       end(run, opened, live.fold, live.pausedIn);
     } else if (run.wasSent) {
+      _showAsked(run);
       _sendAsGiven(run);
+    }
+  }
+
+  /// Shows what [run], whose events are not held, was asked.
+  void _showAsked(RunRecord run) {
+    final question = _openingQuestion(run);
+    _showQuestions(run, question);
+    if ((question?.id, run.created) case (final id?, final created?)) {
+      _shown = _shown.withMessageTime(id, created);
     }
   }
 
@@ -625,7 +639,8 @@ class _Walk {
   bool _wasSentIncompleteState(RunRecord run) =>
       _incomplete[run.parentRunId] ?? _base.aguiStateIncomplete;
 
-  /// Shows a tile in place of [run], which could not be read.
+  /// Shows what [run], which could not be read, was asked, and a tile in place
+  /// of its reply.
   void _showUnread(RunRecord run) {
     _logger.error(
       'replay: run ${run.runId} in thread $_threadId could not be fetched.',
@@ -633,6 +648,7 @@ class _Walk {
       stackTrace: run.fetchStackTrace,
     );
     _previous = null;
+    _showAsked(run);
     _shown = _shown.withAppendedMessage(
       DroppedEventMessage.create(
         id: 'dropped-${run.runId}-fetch',
@@ -787,16 +803,18 @@ class _Walk {
     );
   }
 
+  /// Whether [run] answers the client-tool wait of the last run taken.
+  bool resumes(RunRecord run) =>
+      _answersTools(run.input) &&
+      (_previous?.waitsOnClientTool ?? false) &&
+      _previous?.fold.runId == run.parentRunId;
+
   /// The fold of the run whose client-tool wait [run] answers, or null when
   /// [run] starts a turn of its own.
   RunFold? _runResumedBy(RunRecord run) {
     if (!_answersTools(run.input)) return null;
     final previous = _previous;
-    if (previous != null &&
-        previous.waitsOnClientTool &&
-        previous.fold.runId == run.parentRunId) {
-      return previous.fold;
-    }
+    if (resumes(run)) return previous!.fold;
     _logger.warning(
       'replay: run ${run.runId} in thread $_threadId does not continue its '
       'parent; it starts a turn of its own.',
@@ -830,7 +848,6 @@ class _Walk {
     for (final raw in run.input) {
       if (raw is! Map<String, dynamic> || !isUserMessage(raw)) continue;
       final id = _userMessageId(raw, run.runId);
-      if (id != opening.id && plan._unreadQuestions.contains(id)) continue;
       if (!_shownQuestions.add(id)) continue;
       _shown = _shown.withAppendedMessage(
         id == opening.id ? opening : _userMessage(raw, run.runId),

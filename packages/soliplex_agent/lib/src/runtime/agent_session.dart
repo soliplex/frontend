@@ -419,14 +419,14 @@ class AgentSession implements ToolExecutionContext {
         ),
       );
 
-  /// Follows [run], already going on the backend, as [start] runs a new one:
-  /// the session ends when the run's turn does.
+  /// Follows run [runId], already going on the backend, as [start] runs a new
+  /// one: the session ends when the run's turn does.
   ///
   /// Called internally by `AgentRuntime`.
-  Future<void> follow({required RunInProgress run}) => _begin(
+  Future<void> follow({required String runId}) => _begin(
         () => _orchestrator.followToCompletion(
           key: threadKey,
-          run: run,
+          runId: runId,
           toolExecutor: _executeAll,
           onReconnectStatus: _onReconnectStatus,
           observer: _runFold,

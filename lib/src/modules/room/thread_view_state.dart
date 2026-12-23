@@ -88,7 +88,7 @@ class ThreadViewState {
     required this.threadId,
     required ThreadState thread,
     required RunRegistry registry,
-    required Future<AgentSession> Function(RunInProgress run) followRun,
+    required Future<AgentSession> Function(String runId) followRun,
     required ReadonlySignal<int?> contextWindow,
     this.onHistoryLoaded,
   })  : _connection = connection,
@@ -121,7 +121,7 @@ class ThreadViewState {
   final RunRegistry _registry;
 
   /// Starts a session following a run still going on the backend.
-  final Future<AgentSession> Function(RunInProgress run) _followRun;
+  final Future<AgentSession> Function(String runId) _followRun;
 
   /// This thread's context reading. Built and disposed with the view, so it
   /// can never outlive, or be shared across, the view whose history, runs
@@ -275,10 +275,19 @@ class ThreadViewState {
 
   /// Returns all execution trackers for this thread: historical (from loaded
   /// thread history) merged with any live trackers from the active session.
+  ///
+  /// The session's turn has one band that no message has claimed, and it moves
+  /// from run to run, so a historical one under any of the turn's runs is
+  /// stale.
   Map<String, ExecutionTracker> get executionTrackers {
     final ext = _activeSession.value?.getExtension<ExecutionTrackerExtension>();
     if (ext == null) return Map.unmodifiable(_historicalTrackers);
-    return {..._historicalTrackers, ...ext.trackers};
+    final stale = {for (final runId in ext.runs) noResponseMessageId(runId)};
+    return {
+      for (final MapEntry(:key, :value) in _historicalTrackers.entries)
+        if (!stale.contains(key)) key: value,
+      ...ext.trackers,
+    };
   }
 
   /// Pending approval for the active session, or `null` when no session is
@@ -687,13 +696,7 @@ class ThreadViewState {
   void _detachSession() {
     // Absorb live trackers from the extension before clearing the session
     // reference, so historical data persists after the session ends.
-    final ext = _activeSession.value?.getExtension<ExecutionTrackerExtension>();
-    if (ext != null) {
-      // Live tracker wins over any historical entry with the same key.
-      for (final entry in ext.trackers.entries) {
-        _historicalTrackers[entry.key] = entry.value;
-      }
-    }
+    _holdBands(executionTrackers);
     _runStateUnsub?.call();
     _runStateUnsub = null;
     _reconnectStatusUnsub?.call();
@@ -789,7 +792,7 @@ class ThreadViewState {
       final replay = ExecutionBands.replayed();
       final history = _thread.load(read, observer: replay);
       // Outside the run fold guard; why that holds is on `finish`.
-      _replaceBands(replay.finish(), history);
+      _holdBands(replay.finish());
       _showHistory(history);
       if (!_loadWarningsShown) {
         _loadWarningsShown = true;
@@ -807,7 +810,9 @@ class ThreadViewState {
       }
       onHistoryLoaded?.call(threadId, history);
       contextUsage.historyLoaded(history);
-      if (history.runInProgress case final run?) unawaited(_follow(run));
+      if (history.runInProgressId case final runId?) {
+        unawaited(_follow(runId));
+      }
     } on PermissionDeniedException catch (error) {
       if (token.isCancelled) return;
       _cancelToken = null;
@@ -847,58 +852,42 @@ class ThreadViewState {
     }
   }
 
-  /// Holds [bands], rebuilt from the runs [history] comes to, but those of the
-  /// turn a session still runs: that turn's bands are the session's own, which
-  /// can still move to other keys.
-  void _replaceBands(
-    Map<String, ExecutionTracker> bands,
-    ThreadHistory history,
-  ) {
-    final live = {
-      ...?_activeSession.value?.getExtension<ExecutionTrackerExtension>()?.runs,
-    };
-    final liveKeys = {
-      for (final runId in live) noResponseMessageId(runId),
-      for (final message in history.messages)
-        if (live.contains(message.runId)) message.id,
-    };
+  void _holdBands(Map<String, ExecutionTracker> bands) {
     _historicalTrackers
       ..clear()
-      ..addAll({
-        for (final MapEntry(:key, :value) in bands.entries)
-          if (!liveKeys.contains(key)) key: value,
-      });
+      ..addAll(bands);
   }
 
-  /// Follows [run], which history reports still going on the backend, as the
+  /// Follows run [runId], which history reports still going on the backend, as the
   /// view's live session: it renders, blocks a send and can be stopped as a
   /// run sent from here does.
   ///
   /// Not when a session already holds the thread: a send, a run already
   /// followed, or one restored from the registry.
-  Future<void> _follow(RunInProgress run) async {
+  Future<void> _follow(String runId) async {
     if (_sessionState.value != null) {
-      _logSkippedFollow(run, 'sessionHoldsThread');
+      _logSkippedFollow(runId, 'sessionHoldsThread');
       return;
     }
     _sessionState.value = AgentSessionState.spawning;
     _settingUpFollow = true;
     try {
-      final session = await _followRun(run);
+      final session = await _followRun(runId);
       if (_isDisposed) {
         // Nothing shows this follow, and the next view of the thread follows
         // the run itself; registering this one too would make one of the two
         // cancel the other. Disposed rather than cancelled, so the run is left
         // to the backend.
         session.dispose();
-        _logSkippedFollow(run, 'viewClosed');
+        _logSkippedFollow(runId, 'viewClosed');
         return;
       }
       _logger.info(
         'Following a run still going on the backend',
-        attributes: {'threadId': threadId, 'runId': run.runId},
+        attributes: {'threadId': threadId, 'runId': runId},
       );
-      unawaited(session.result.then((result) => _logFollowEnded(run, result)));
+      unawaited(
+          session.result.then((result) => _logFollowEnded(runId, result)));
       _registry.register(threadKey, session);
       if (_stopOnceFollowing) session.cancel();
       _attachSession(session);
@@ -908,7 +897,7 @@ class ThreadViewState {
         stackTrace: stackTrace,
         attributes: {
           'threadId': threadId,
-          'runId': run.runId,
+          'runId': runId,
           'failure': describeFailure(error),
         },
       );
@@ -919,19 +908,19 @@ class ThreadViewState {
     }
   }
 
-  void _logSkippedFollow(RunInProgress run, String reason) {
+  void _logSkippedFollow(String runId, String reason) {
     _logger.info(
       'Not following a run still going on the backend',
-      attributes: {'threadId': threadId, 'runId': run.runId, 'reason': reason},
+      attributes: {'threadId': threadId, 'runId': runId, 'reason': reason},
     );
   }
 
-  void _logFollowEnded(RunInProgress run, AgentResult result) {
+  void _logFollowEnded(String runId, AgentResult result) {
     _logger.info(
       'Followed run ended',
       attributes: {
         'threadId': threadId,
-        'runId': run.runId,
+        'runId': runId,
         ...switch (result) {
           AgentSuccess() => {'result': 'completed'},
           AgentFailure(reason: FailureReason.cancelled) => {

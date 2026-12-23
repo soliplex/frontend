@@ -190,17 +190,19 @@ class RunOrchestrator {
     );
   }
 
-  /// Follows [run], already going on the backend, to the end of its turn, as
-  /// [runToCompletion] drives a run it starts: the same states, the same
-  /// endings, and a client tool the run waits on is run and the turn resumed.
+  /// Follows run [runId], already going on the backend, to the end of its
+  /// turn, as [runToCompletion] drives a run it starts: the same states, the
+  /// same endings, and a client tool the run waits on is run and the turn
+  /// resumed.
   ///
-  /// Sends nothing to start [run]; only a resume after a client tool creates
-  /// a run, the next one, as live does. The thread's store lists [run] with
+  /// Sends nothing to start [runId]; only a resume after a client tool creates
+  /// a run, the next one, as live does. The thread's store lists [runId] with
   /// what it was sent, and the run's events, from its first, are folded onto
-  /// that. [observer] is told what [runToCompletion] tells it.
+  /// that. [observer] is told what [runToCompletion] tells it, from the first
+  /// run of the turn.
   Future<RunState> followToCompletion({
     required ThreadKey key,
-    required RunInProgress run,
+    required String runId,
     required ToolExecutorCallback toolExecutor,
     void Function(ReconnectStatus)? onReconnectStatus,
     RunFoldObserver? observer,
@@ -210,7 +212,7 @@ class RunOrchestrator {
         toolExecutor,
         onReconnectStatus,
         observer: observer,
-        open: () async => _followStream(key, run),
+        open: () async => _followStream(key, runId),
       );
 
   /// What [runToCompletion] and [followToCompletion] share: [open] subscribes
@@ -544,18 +546,18 @@ class RunOrchestrator {
     return true;
   }
 
-  /// Subscribes to [run]'s stream, from its first event, for
+  /// Subscribes to run [runId]'s stream, from its first event, for
   /// [followToCompletion].
-  void _followStream(ThreadKey key, RunInProgress run) {
+  void _followStream(ThreadKey key, String runId) {
     _cancelToken ??= CancelToken();
     final handle = _llmProvider.followRun(
       key: key,
-      runId: run.runId,
+      runId: runId,
       cancelToken: _cancelToken,
       onReconnectStatus: _activeOnReconnectStatus,
     );
-    _runs.follow(run.runId);
-    _subscribeToStream(key, handle);
+    final continuesTurn = _runs.follow(runId, observer: _observer);
+    _subscribeToStream(key, handle, continuesTurn: continuesTurn);
   }
 
   /// Drains an SSE stream we no longer own (cancel/dispose during a
@@ -1048,11 +1050,21 @@ class RunOrchestrator {
       messages: conversation.transcript.messages,
       state: conversation.aguiState,
     );
-    _subscribeToStream(key, handle);
+    // Every caller that resumes a turn does so from the wait on its client
+    // tools, and every other caller opens a turn from outside one.
+    _subscribeToStream(
+      key,
+      handle,
+      continuesTurn: _currentState is ToolYieldingState,
+    );
   }
 
   /// Subscribes to the stream of [handle], a run the store holds open.
-  void _subscribeToStream(ThreadKey key, LlmRunHandle handle) {
+  void _subscribeToStream(
+    ThreadKey key,
+    LlmRunHandle handle, {
+    required bool continuesTurn,
+  }) {
     // Cancel stale subscription from the previous run.
     // `_subscriptionEpoch` (incremented below) guards `onDone` only,
     // which can fire after the new subscription replaces the old one.
@@ -1065,9 +1077,6 @@ class RunOrchestrator {
     _terminalCompleter = Completer<RunState>();
     _subscriptionEpoch++;
     final epoch = _subscriptionEpoch;
-    // Every caller that resumes a turn does so from the wait on its client
-    // tools, and every other caller opens a turn from outside one.
-    final continuesTurn = _currentState is ToolYieldingState;
     _observer?.runStarted(
       _runs.foldOf(handle.runId),
       continuesTurn: continuesTurn,

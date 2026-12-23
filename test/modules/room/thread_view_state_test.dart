@@ -4037,16 +4037,6 @@ void main() {
     late AgentRuntime runtime;
     late ThreadViewState state;
 
-    final runInProgress = RunInProgress(
-      runId: 'run-2',
-      userMessage: TextMessage.create(
-        id: 'user-stored',
-        user: ChatUser.user,
-        text: 'Still going?',
-        runId: 'run-2',
-      ),
-    );
-
     void feed(BaseEvent event) =>
         streams.followed.add(DecodedEvent(event, const {}));
 
@@ -4060,12 +4050,18 @@ void main() {
       runtimeManager = AgentRuntimeManager(
         platform: TestPlatformConstraints(),
         toolRegistryResolver: (_) async => const ToolRegistry(),
+        extensionFactory: () async =>
+            [ExecutionTrackerExtension(logger: testLogger())],
         logger: testLogger(),
         forwardedPropsFor: (_) => () => const {},
         servers: emptyServers(),
       );
       runtime = runtimeManager.getRuntime(connection);
-      api.nextThreadRuns = threadWithRunInProgress(runInProgress);
+    });
+
+    /// Opens the thread as the backend reads it.
+    Future<void> open(RunStore read) async {
+      api.nextThreadRuns = read;
       state = ThreadViewState(
         connection: connection,
         auth: auth,
@@ -4073,8 +4069,11 @@ void main() {
         threadId: 'thread-1',
         thread: runtime.ensureThreadState(_threadKey),
         registry: registry,
-        followRun: (run) =>
-            runtime.follow(roomId: 'room-1', threadId: 'thread-1', run: run),
+        followRun: (runId) => runtime.follow(
+          roomId: 'room-1',
+          threadId: 'thread-1',
+          runId: runId,
+        ),
         contextWindow: Signal<int?>(null),
       );
       await pumpEventQueue();
@@ -4082,7 +4081,7 @@ void main() {
       feed(const TextMessageStartEvent(messageId: 'reply'));
       feed(const TextMessageContentEvent(messageId: 'reply', delta: 'Partly'));
       await pumpEventQueue();
-    });
+    }
 
     tearDown(() async {
       state.dispose();
@@ -4096,79 +4095,170 @@ void main() {
         ];
 
     test(
-        'a thread opened mid-run shows the message that started it and the '
-        'reply as it streams', () async {
-      expect(texts(), ['Still going?']);
-      expect(
-        state.streamingState.value,
-        isA<TextStreaming>().having((s) => s.text, 'text', 'Partly'),
+        'a run that resumes a client tool is followed to its end, with the '
+        "work of the turn's earlier run", () async {
+      final question = UserMessage(id: 'u-1', content: 'Where am I?');
+      const thought = 'I need the location';
+      await open(
+        RunStore(
+          'thread-1',
+          records: [
+            RunRecord(
+              runId: 'run-1',
+              parentRunId: null,
+              input: [question.toJson()],
+              state: const {},
+              events: [
+                for (final event in <BaseEvent>[
+                  RunStartedEvent(threadId: 'thread-1', runId: 'run-1'),
+                  const ReasoningMessageStartEvent(messageId: 'r1'),
+                  const ReasoningMessageContentEvent(
+                    messageId: 'r1',
+                    delta: thought,
+                  ),
+                  const ReasoningMessageEndEvent(messageId: 'r1'),
+                  const ToolCallStartEvent(
+                    toolCallId: 'c1',
+                    toolCallName: 'locate',
+                  ),
+                  const ToolCallEndEvent(toolCallId: 'c1'),
+                  const RunFinishedEvent(threadId: 'thread-1', runId: 'run-1'),
+                ])
+                  DecodedEvent(event, const {}),
+              ],
+              created: DateTime.utc(2026),
+              finished: true,
+            ),
+            RunRecord(
+              runId: 'run-2',
+              parentRunId: 'run-1',
+              input: [
+                question.toJson(),
+                const AssistantMessage(
+                  id: 'p1',
+                  toolCalls: [
+                    ToolCall(
+                      id: 'c1',
+                      function: FunctionCall(name: 'locate', arguments: '{}'),
+                    ),
+                  ],
+                ).toJson(),
+                ToolMessage(id: 't1', toolCallId: 'c1', content: 'Paris')
+                    .toJson(),
+              ],
+              state: const {},
+              events: const [],
+              created: DateTime.utc(2026, 1, 1, 0, 1),
+              finished: false,
+            ),
+          ],
+        ),
       );
+
+      expect(texts(), ['Where am I?']);
       expect(state.activeRunId.value, 'run-2');
-      expect(state.isCancellable.value, isTrue);
-    });
-
-    test('the composer sends nothing while the followed run goes on', () async {
-      api.nextCreateRun = RunInfo(
-        id: 'run-3',
-        threadId: 'thread-1',
-        createdAt: DateTime.utc(2026),
+      expect(state.executionTrackers.keys, ['reply']);
+      expect(
+        state.executionTrackers['reply']!.thinkingBlocks.value,
+        [thought],
+        reason: 'the reply hosts the work of the whole turn',
       );
-      await state.sendMessage([TextPart('Too soon')], runtime);
-      await pumpEventQueue();
 
-      expect(streams.inputs, isEmpty);
-    });
-
-    test('a send after the followed run ends carries its turn', () async {
-      final ended = _endedFollows();
-      feed(const TextMessageContentEvent(messageId: 'reply', delta: ' done'));
       feed(const TextMessageEndEvent(messageId: 'reply'));
       feed(const RunFinishedEvent(threadId: 'thread-1', runId: 'run-2'));
       await streams.followed.close();
       await pumpEventQueue();
-      expect(texts(), ['Still going?', 'Partly done']);
-      expect(registry.completedOutcome(state.threadKey), isA<CompletedRun>());
-      expect(ended(), [(runId: 'run-2', result: 'completed')]);
-
-      api.nextCreateRun = RunInfo(
-        id: 'run-3',
-        threadId: 'thread-1',
-        createdAt: DateTime.utc(2026),
-      );
-      await state.sendMessage([TextPart('Next')], runtime);
-      // The send returns once its session starts; the run opens after.
-      await pumpEventQueue();
-
-      expect(
-        [
-          for (final m in streams.inputs.single.messages!) m.toJson()['content']
-        ],
-        ['Still going?', 'Partly done', 'Next'],
-      );
-    });
-
-    test(
-        'Stop while following ends the run cancelled, as Stop on a live run '
-        'does, and the run is not followed again', () async {
-      final skipped = _skippedFollows();
-      final ended = _endedFollows();
-      state.cancelRun();
-      await pumpEventQueue();
 
       final loaded = state.messages.value as MessagesLoaded;
-      expect(texts(), ['Still going?', 'Partly']);
-      expect(loaded.runOutcomes['run-2']?.reason, TerminalReason.cancelled);
-      expect(state.sessionState.value, isNull);
-      expect(registry.completedOutcome(state.threadKey), isA<CancelledRun>());
+      expect(texts(), ['Where am I?', 'Partly']);
+      expect(loaded.messages.whereType<ToolCallMessage>(), hasLength(1));
+      expect(loaded.runOutcomes.keys, ['run-2']);
+      expect(state.executionTrackers.keys, ['reply']);
+    });
 
-      // The backend finishes a stopped run in its own time, so history can
-      // still report it as going.
-      await state.refresh();
+    group('that started its turn', () {
+      setUp(() => open(threadWithRunInProgress(
+            runId: 'run-2',
+            question: UserMessage(id: 'user-stored', content: 'Still going?'),
+          )));
 
-      expect(registry.activeSession(state.threadKey), isNull);
-      expect(state.sessionState.value, isNull);
-      expect(skipped(), isEmpty);
-      expect(ended(), [(runId: 'run-2', result: 'cancelled')]);
+      test(
+          'a thread opened mid-run shows the message that started it and the '
+          'reply as it streams', () async {
+        expect(texts(), ['Still going?']);
+        expect(
+          state.streamingState.value,
+          isA<TextStreaming>().having((s) => s.text, 'text', 'Partly'),
+        );
+        expect(state.activeRunId.value, 'run-2');
+        expect(state.isCancellable.value, isTrue);
+      });
+
+      test('the composer sends nothing while the followed run goes on',
+          () async {
+        api.nextCreateRun = RunInfo(
+          id: 'run-3',
+          threadId: 'thread-1',
+          createdAt: DateTime.utc(2026),
+        );
+        await state.sendMessage([TextPart('Too soon')], runtime);
+        await pumpEventQueue();
+
+        expect(streams.inputs, isEmpty);
+      });
+
+      test('a send after the followed run ends carries its turn', () async {
+        final ended = _endedFollows();
+        feed(const TextMessageContentEvent(messageId: 'reply', delta: ' done'));
+        feed(const TextMessageEndEvent(messageId: 'reply'));
+        feed(const RunFinishedEvent(threadId: 'thread-1', runId: 'run-2'));
+        await streams.followed.close();
+        await pumpEventQueue();
+        expect(texts(), ['Still going?', 'Partly done']);
+        expect(registry.completedOutcome(state.threadKey), isA<CompletedRun>());
+        expect(ended(), [(runId: 'run-2', result: 'completed')]);
+
+        api.nextCreateRun = RunInfo(
+          id: 'run-3',
+          threadId: 'thread-1',
+          createdAt: DateTime.utc(2026),
+        );
+        await state.sendMessage([TextPart('Next')], runtime);
+        // The send returns once its session starts; the run opens after.
+        await pumpEventQueue();
+
+        expect(
+          [
+            for (final m in streams.inputs.single.messages!)
+              m.toJson()['content']
+          ],
+          ['Still going?', 'Partly done', 'Next'],
+        );
+      });
+
+      test(
+          'Stop while following ends the run cancelled, as Stop on a live run '
+          'does, and the run is not followed again', () async {
+        final skipped = _skippedFollows();
+        final ended = _endedFollows();
+        state.cancelRun();
+        await pumpEventQueue();
+
+        final loaded = state.messages.value as MessagesLoaded;
+        expect(texts(), ['Still going?', 'Partly']);
+        expect(loaded.runOutcomes['run-2']?.reason, TerminalReason.cancelled);
+        expect(state.sessionState.value, isNull);
+        expect(registry.completedOutcome(state.threadKey), isA<CancelledRun>());
+
+        // The backend finishes a stopped run in its own time, so history can
+        // still report it as going.
+        await state.refresh();
+
+        expect(registry.activeSession(state.threadKey), isNull);
+        expect(state.sessionState.value, isNull);
+        expect(skipped(), isEmpty);
+        expect(ended(), [(runId: 'run-2', result: 'cancelled')]);
+      });
     });
   });
 
@@ -4181,15 +4271,7 @@ void main() {
     registry.register(running.threadKey, running);
     api.nextThreadHistory = ThreadHistory(
       messages: const [],
-      runInProgress: RunInProgress(
-        runId: 'run-1',
-        userMessage: TextMessage.create(
-          id: 'u-1',
-          user: ChatUser.user,
-          text: 'Hi',
-          runId: 'run-1',
-        ),
-      ),
+      runInProgressId: 'run-1',
     );
 
     final state = ThreadViewState(
@@ -4199,7 +4281,7 @@ void main() {
       threadId: 'thread-1',
       thread: ThreadState('thread-1'),
       registry: registry,
-      followRun: (run) async => ManualAgentSession(running.threadKey),
+      followRun: (runId) async => ManualAgentSession(running.threadKey),
       contextWindow: Signal<int?>(null),
     );
     await pumpEventQueue();
@@ -4219,16 +4301,6 @@ void main() {
     late bool setupFails;
     late ThreadViewState state;
 
-    final runInProgress = RunInProgress(
-      runId: 'run-1',
-      userMessage: TextMessage.create(
-        id: 'u-1',
-        user: ChatUser.user,
-        text: 'Hi',
-        runId: 'run-1',
-      ),
-    );
-
     /// A view whose follow waits on a gate of its own, added to [setups],
     /// before it asks the runtime, as a follow waits for a concurrency slot
     /// or for its session's extensions.
@@ -4239,7 +4311,7 @@ void main() {
           threadId: 'thread-1',
           thread: runtime.ensureThreadState(_threadKey),
           registry: registry,
-          followRun: (run) async {
+          followRun: (runId) async {
             final gate = Completer<void>();
             setups.add(gate);
             await gate.future;
@@ -4247,7 +4319,7 @@ void main() {
             return runtime.follow(
               roomId: 'room-1',
               threadId: 'thread-1',
-              run: run,
+              runId: runId,
             );
           },
           contextWindow: Signal<int?>(null),
@@ -4270,7 +4342,10 @@ void main() {
       runtime = runtimeManager.getRuntime(connection);
       setups = [];
       setupFails = false;
-      api.nextThreadRuns = threadWithRunInProgress(runInProgress);
+      api.nextThreadRuns = threadWithRunInProgress(
+        runId: 'run-1',
+        question: UserMessage(id: 'u-1', content: 'Hi'),
+      );
       state = openView();
       await pumpEventQueue();
     });
@@ -4346,15 +4421,7 @@ void main() {
     addTearDown(() => LogManager.instance.removeSink(sink));
     api.nextThreadHistory = ThreadHistory(
       messages: const [],
-      runInProgress: RunInProgress(
-        runId: 'run-1',
-        userMessage: TextMessage.create(
-          id: 'u-1',
-          user: ChatUser.user,
-          text: 'Hi',
-          runId: 'run-1',
-        ),
-      ),
+      runInProgressId: 'run-1',
     );
     final state = ThreadViewState(
       connection: connection,

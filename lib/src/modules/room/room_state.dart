@@ -239,8 +239,8 @@ class RoomState {
         threadId: threadId,
       )),
       registry: _registry,
-      followRun: (run) =>
-          runtime.follow(roomId: _roomId, threadId: threadId, run: run),
+      followRun: (runId) =>
+          runtime.follow(roomId: _roomId, threadId: threadId, runId: runId),
       contextWindow: _contextWindow,
       onHistoryLoaded: onHistoryLoaded,
     );

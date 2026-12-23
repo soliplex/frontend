@@ -645,15 +645,7 @@ void main() {
       final followed = await runtime.follow(
         roomId: _roomId,
         threadId: _threadId,
-        run: RunInProgress(
-          runId: 'run-followed',
-          userMessage: TextMessage.create(
-            id: 'user-stored',
-            user: ChatUser.user,
-            text: 'Hi there',
-            runId: 'run-followed',
-          ),
-        ),
+        runId: 'run-followed',
       );
       expect(await followed.result, isA<AgentSuccess>());
       await pumpEventQueue();

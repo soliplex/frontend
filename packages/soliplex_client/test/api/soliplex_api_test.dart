@@ -6653,8 +6653,8 @@ void main() {
       ];
 
       test(
-          'reports the newest run the backend has not finished, with its '
-          'user message, and leaves it out of everything shown', () async {
+          'reports the newest run the backend has not finished, and shows only '
+          'its question', () async {
         stubThread({
           'run-1': {...finishedRunOne, 'run_input': sentHello('user-1')},
           'run-2': {
@@ -6673,13 +6673,10 @@ void main() {
 
         final history = await api.loadThread('room-123', 'thread-456');
 
-        final inProgress = history.runInProgress!;
-        expect(inProgress.runId, 'run-2');
-        expect(inProgress.userMessage.id, 'user-2');
-        expect(inProgress.userMessage.text, 'hello');
+        expect(history.runInProgressId, 'run-2');
         expect(
           [for (final m in history.messages) m.id],
-          ['user-1', 'msg-1'],
+          ['user-1', 'msg-1', 'user-2'],
         );
         expect([for (final r in history.runs) r.runId], ['run-1']);
         expect(history.runOutcomes.keys, ['run-1']);
@@ -6713,7 +6710,7 @@ void main() {
         stubRun('run-1', events: runOneEvents, runInput: sentHello('user-1'));
         final history = await api.loadThread('room-123', 'thread-456');
 
-        expect(history.runInProgress, isNull);
+        expect(history.runInProgressId, isNull);
         final reply = history.messages.whereType<TextMessage>().last;
         expect(reply.id, 'msg-1');
         expect(reply.text, 'Hi');
@@ -6729,7 +6726,7 @@ void main() {
 
         final history = await api.loadThread('room-123', 'thread-456');
 
-        expect(history.runInProgress, isNull);
+        expect(history.runInProgressId, isNull);
       });
 
       test(
@@ -6746,18 +6743,16 @@ void main() {
 
         final history = await api.loadThread('room-123', 'thread-456');
 
-        expect(history.runInProgress, isNull);
+        expect(history.runInProgressId, isNull);
         expect(unreadable(), hasLength(1));
         expect(unreadable().single.level, LogLevel.warning);
         expect(unreadable().single.attributes['runId'], 'run-1');
       });
 
       test(
-          'does not report a run that continues the turn of the run before '
-          'it, as a run resumed after a client tool does, and says so in the '
-          'log', () async {
-        final notFollowed =
-            captureRecords('repeats a message the thread already holds');
+          'reports a run that continues the turn of the run before it, as a '
+          'run resumed after a client tool does, and shows its question once',
+          () async {
         stubThread({
           'run-1': {...finishedRunOne, 'run_input': sentHello('user-1')},
           'run-2': {
@@ -6791,9 +6786,14 @@ void main() {
 
         final history = await api.loadThread('room-123', 'thread-456');
 
-        expect(history.runInProgress, isNull);
-        expect(notFollowed(), hasLength(1));
-        expect(notFollowed().single.attributes['runId'], 'run-2');
+        expect(history.runInProgressId, 'run-2');
+        expect(
+          [
+            for (final m in history.messages)
+              if (m.user == ChatUser.user) m.id,
+          ],
+          ['user-1'],
+        );
       });
 
       test(
@@ -6816,7 +6816,7 @@ void main() {
 
         final history = await api.loadThread('room-123', 'thread-456');
 
-        expect(history.runInProgress?.runId, 'run-2');
+        expect(history.runInProgressId, 'run-2');
         expect(notFollowed(), isEmpty);
       });
 
@@ -6841,7 +6841,7 @@ void main() {
 
         final history = await api.loadThread('room-123', 'thread-456');
 
-        expect(history.runInProgress, isNull);
+        expect(history.runInProgressId, isNull);
         expect(warnings(), hasLength(1));
         expect(warnings().single.level, LogLevel.warning);
         expect(warnings().single.attributes['runId'], 'run-1');
@@ -9896,8 +9896,8 @@ void main() {
 
         final history = await api.loadThread('room-123', 'thread-456');
 
-        expect(history.runInProgress?.userMessage.id, 'u2');
-        expect([for (final m in history.messages) m.id], ['u1']);
+        expect(history.runInProgressId, 'run-2');
+        expect([for (final m in history.messages) m.id], ['u1', 'u2']);
         expect(
           history.runOutcomes['run-1']?.reason,
           TerminalReason.cancelled,
@@ -9956,7 +9956,7 @@ void main() {
           expect(history.aguiState, {'sent to': 'run-2'});
           expect(
             [for (final m in history.messages) m.id],
-            ['u1', 'a1', 'dropped-run-2-fetch'],
+            ['u1', 'a1', 'u2', 'dropped-run-2-fetch'],
           );
         });
 
@@ -9965,8 +9965,13 @@ void main() {
           final history = await readWithout('run-1');
 
           expect(
-            [for (final m in history.messages) m.id],
-            ['dropped-run-1-fetch', 'u2', 'a2'],
+            [for (final m in history.messages) (m.id, m.runId)],
+            [
+              ('u1', 'run-1'),
+              ('dropped-run-1-fetch', 'run-1'),
+              ('u2', 'run-2'),
+              ('a2', 'run-2'),
+            ],
           );
           expect(
             [for (final m in history.transcript.messages) m.id],
