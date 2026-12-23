@@ -37,6 +37,7 @@ class ExecutionTracker {
     required Logger logger,
   })  : _logger = logger,
         _elapsed = elapsed,
+        _source = activities,
         _activities = Signal<List<ActivityRecord>>(activities.value) {
     // Mirror the turn's activities into our local signal so the tracker
     // stays self-contained when ThreadViewState absorbs it on detach:
@@ -54,6 +55,9 @@ class ExecutionTracker {
 
   final Logger _logger;
   final Signal<List<ActivityRecord>> _activities;
+
+  /// The turn's activities, which [_activities] mirrors.
+  final ReadonlySignal<List<ActivityRecord>> _source;
 
   /// How far into this band the step changing now is, or null when unknown.
   final Duration? Function() _elapsed;
@@ -117,8 +121,7 @@ class ExecutionTracker {
     if (_isFrozen) return;
     _isThinkingStreaming.value = false;
     _completeAllSteps(unfinishedAs);
-    _activitiesUnsub?.call();
-    _activitiesUnsub = null;
+    _stopMirroring();
     _isFrozen = true;
   }
 
@@ -440,8 +443,17 @@ class ExecutionTracker {
     }
   }
 
-  void dispose() {
-    _activitiesUnsub?.call();
+  void dispose() => _stopMirroring();
+
+  /// Stops mirroring the turn's activities, keeping those it holds now.
+  ///
+  /// Reads them once more: inside another signal's callback, signals has yet
+  /// to notify the subscription of what that callback set.
+  void _stopMirroring() {
+    final unsubscribe = _activitiesUnsub;
+    if (unsubscribe == null) return;
     _activitiesUnsub = null;
+    unsubscribe();
+    _activities.value = _source.peek();
   }
 }

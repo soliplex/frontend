@@ -485,6 +485,37 @@ void main() {
       );
     });
 
+    // Signals hold back what a callback sets until the outermost callback
+    // returns, so the band stops mirroring before it is told of the change.
+    for (final (name, stopMirroring) in [
+      ('frozen', () => tracker.freeze(StepStatus.completed)),
+      ('disposed', () => tracker.dispose()),
+    ]) {
+      test(
+          "a band $name inside another signal's callback holds the activities "
+          'set in that callback', () {
+        const record = ActivityRecord(
+          messageId: 'rag:call_1',
+          activityType: 'skill_tool_call',
+          content: {'tool_name': 'search'},
+          timestamp: 1,
+        );
+        final run = Signal<int>(0);
+        addTearDown(run.dispose);
+        addTearDown(
+          run.subscribe((value) {
+            if (value == 0) return;
+            activities.value = const [record];
+            stopMirroring();
+          }),
+        );
+
+        run.value = 1;
+
+        expect(tracker.activities.value, [record]);
+      });
+    }
+
     test('freeze decouples the tracker from the source activities signal', () {
       // ThreadViewState._detachSession absorbs the live tracker into its
       // historical map, and the turn's TrackerRegistry, owner of the source
