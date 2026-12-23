@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 `dart run tool/bump_version.dart`.
 
-## [Unreleased]
+## [0.125.0+116] - 2026-12-23
 
 ### Added
 
@@ -53,6 +53,9 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 - `soliplex_agent`: `AgentRuntime` takes an optional `sendFullHistory`,
   read for each run. If it returns true, the run sends the whole
   transcript.
+- **Library consumers:** `soliplex_design`'s `SoliplexInput` takes an
+  `onEditingComplete` callback. It replaces the field's default handling
+  of a submit, which can move focus off the field.
 
 ### Changed
 
@@ -109,7 +112,8 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   at any zoom. Each holds 3:1 or better against paper and the citation
   tints (WCAG 1.4.11), and text under a tint or a selection holds 4.5:1 or
   better (WCAG 1.4.3).
-- `PaperHighlights` adds `selectionInCitation`, `citationContext`,
+- **Breaking:** **Library consumers:** `soliplex_design`'s
+  `PaperHighlights` adds `selectionInCitation`, `citationContext`,
   `citationAnchor`, `citationBar`, `citationAnchorBar`,
   `searchMatchOutline`, `searchCurrentMatch` and
   `searchCurrentMatchOutline`, and drops `match` and `activeMatch`.
@@ -121,7 +125,8 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   "Indexed: whole page" badge at its top-left corner. Brackets keep their
   width on screen at any zoom. A gutter narrower than a bracket puts it over
   the next block's text.
-- `PaperHighlights` adds `textBlockBracket` (`#92400E`) and drops `context`
+- **Breaking:** **Library consumers:** `soliplex_design`'s
+  `PaperHighlights` adds `textBlockBracket` (`#92400E`) and drops `context`
   and `activeMatchOutline`.
 - The on-screen keyboard's action key in the PDF viewer's search is the
   Search action.
@@ -185,6 +190,9 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   drops a question.
 - A run that resumes after a client tool is followed when the thread is opened
   again.
+- A message sent after a thread's first message failed or was stopped stays in
+  the thread after a reload.
+- The "New messages" line no longer appears above a message the user just sent.
 
 ## [0.124.0+115] - 2026-12-16
 
