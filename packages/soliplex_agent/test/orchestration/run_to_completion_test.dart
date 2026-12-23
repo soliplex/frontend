@@ -112,7 +112,10 @@ void main() {
   late MockLogger logger;
   late RunOrchestrator orchestrator;
 
+  late RunStore runs;
+
   setUp(() {
+    runs = RunStore(_key.threadId);
     api = MockSoliplexApi();
     agUiStreamClient = MockAgUiStreamClient();
     logger = MockLogger();
@@ -145,6 +148,7 @@ void main() {
   group('runToCompletion', () {
     test('happy path: SSE → CompletedState', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -169,6 +173,7 @@ void main() {
 
     test('stream error after RunFinished does not change result', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -203,6 +208,7 @@ void main() {
 
     test('tool yield: SSE → ToolYielding → resume → Completed', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -238,6 +244,7 @@ void main() {
 
     test('multiple tool cycles (depth 3)', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -278,6 +285,7 @@ void main() {
       final (:provider, :createRunBodies) =
           providerRecordingCreateRunBodies(agUiStreamClient);
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: provider,
         toolRegistry: _registryWith(),
         logger: logger,
@@ -315,6 +323,7 @@ void main() {
 
     test('tool depth exceeded → FailedState', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -348,6 +357,7 @@ void main() {
 
     test('cancel during SSE → CancelledState', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -382,6 +392,7 @@ void main() {
 
     test('cancel during tool execution → CancelledState', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -416,6 +427,7 @@ void main() {
 
     test('dispose during tool execution → CancelledState', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -449,6 +461,7 @@ void main() {
 
     test('tool executor throws → FailedState', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -473,6 +486,7 @@ void main() {
 
     test('resume API throws → FailedState (R4)', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -509,6 +523,7 @@ void main() {
   group('runToCompletion mutual exclusion (R3)', () {
     test('startRun throws during active runToCompletion', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -551,6 +566,7 @@ void main() {
 
     test('submitToolOutputs throws during active runToCompletion', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -593,6 +609,7 @@ void main() {
   group('runToCompletion epoch guard', () {
     test('stale onDone from old subscription ignored', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -645,6 +662,7 @@ void main() {
   group('runToCompletion completer resolution (R1)', () {
     test('completer resolves for CompletedState', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -666,6 +684,7 @@ void main() {
 
     test('completer resolves for FailedState', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -692,6 +711,7 @@ void main() {
 
     test('completer resolves for CancelledState', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -713,6 +733,7 @@ void main() {
 
     test('completer resolves for ToolYieldingState (loop continues)', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -755,6 +776,7 @@ void main() {
   group('runToCompletion cancellation', () {
     test('cancelRun cancels the token handed to the provider', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -813,6 +835,7 @@ void main() {
       resolved = lowBandwidth;
       sent = [];
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -860,6 +883,7 @@ void main() {
     test('a throwing resolver fails the turn', () async {
       orchestrator.dispose();
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -911,6 +935,7 @@ void main() {
     setUp(() {
       sent = [];
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,

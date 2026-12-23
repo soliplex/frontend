@@ -67,29 +67,42 @@ List<Map<String, dynamic>> _answeredRun() => [
           .toJson(),
     ];
 
+Map<String, dynamic> _asked(String id, String text) =>
+    UserMessage(id: id, content: text).toJson();
+
 /// The thread before the run: one earlier turn.
-ThreadHistory _earlierTurn() => ThreadHistory(
-      messages: [
-        TextMessage.create(id: 'u-0', user: ChatUser.user, text: 'Earlier'),
-        TextMessage.create(
-          id: 'a-0',
-          user: ChatUser.assistant,
-          text: 'Before',
-        ),
-      ],
+final _earlierRun = RunRecord(
+  runId: 'run-0',
+  parentRunId: null,
+  input: [_asked('u-0', 'Earlier')],
+  state: const {},
+  events: [
+    for (final event in [
+      RunStartedEvent(threadId: 'thread', runId: 'run-0').toJson(),
+      const TextMessageStartEvent(messageId: 'a-0').toJson(),
+      const TextMessageContentEvent(messageId: 'a-0', delta: 'Before').toJson(),
+      const TextMessageEndEvent(messageId: 'a-0').toJson(),
+      const RunFinishedEvent(threadId: 'thread', runId: 'run-0').toJson(),
+    ])
+      _overTheWire(event),
+  ],
+  created: DateTime.utc(2026),
+  finished: true,
+);
+
+/// The followed run as the backend lists it, sent what [before] left.
+RunRecord _followedRecord({List<Object?> before = const []}) => RunRecord(
+      runId: _runId,
+      parentRunId: before.isEmpty ? null : 'run-0',
+      input: [...before, _asked('user-stored', 'Weather?')],
+      state: const {},
+      events: const [],
+      created: DateTime.utc(2026),
+      finished: false,
     );
 
-/// The run in progress as history reports it: the message it was sent, under
-/// the id the client that sent it gave it.
-final _followed = RunInProgress(
-  runId: _runId,
-  userMessage: TextMessage.create(
-    id: 'user-stored',
-    user: ChatUser.user,
-    text: 'Weather?',
-    runId: _runId,
-  ),
-);
+RunStore _storeOf(List<RunRecord> records) =>
+    RunStore(_key.threadId, records: records);
 
 /// Everything the conversation holds that a reader sees or sends, with the
 /// user message's id, which a live send mints and a followed run reads from
@@ -152,7 +165,12 @@ void main() {
   setUp(() {
     api = _MockSoliplexApi();
     client = _MockAgUiStreamClient();
-    orchestrator = _orchestrator(api, client, const ToolRegistry());
+    orchestrator = _orchestrator(
+      api,
+      client,
+      const ToolRegistry(),
+      runs: _storeOf([_followedRecord()]),
+    );
   });
 
   tearDown(() => orchestrator.dispose());
@@ -171,7 +189,8 @@ void main() {
   test(
       'a followed run ends in the conversation a live run of the same events '
       'ends in', () async {
-    when(() => api.createRun('room', 'thread')).thenAnswer(
+    when(() => api.createRun('room', 'thread', parentRunId: 'run-0'))
+        .thenAnswer(
       (_) async => RunInfo(
         id: _runId,
         threadId: 'thread',
@@ -187,23 +206,41 @@ void main() {
         onReconnectStatus: any(named: 'onReconnectStatus'),
       ),
     ).thenAnswer((_) => Stream.fromIterable(_answeredRun().map(_overTheWire)));
-    final live = await orchestrator.runToCompletion(
+    final sender = _orchestrator(
+      api,
+      client,
+      const ToolRegistry(),
+      runs: _storeOf([_earlierRun]),
+    );
+    addTearDown(sender.dispose);
+    final live = await sender.runToCompletion(
       key: _key,
       userMessage: [const TextPart('Weather?')],
       toolExecutor: _noTools,
-      cachedHistory: _earlierTurn(),
     );
     final liveConversation = _conversationOf(live);
     final liveUserId = liveConversation.messages[2].id;
 
-    final follower = _orchestrator(api, client, const ToolRegistry());
+    final follower = _orchestrator(
+      api,
+      client,
+      const ToolRegistry(),
+      runs: _storeOf([
+        _earlierRun,
+        _followedRecord(
+          before: [
+            _asked('u-0', 'Earlier'),
+            const AssistantMessage(id: 'a-0', content: 'Before').toJson(),
+          ],
+        ),
+      ]),
+    );
     addTearDown(follower.dispose);
     stubFollow(Stream.fromIterable(_answeredRun().map(_overTheWire)));
     final followed = await follower.followToCompletion(
       key: _key,
-      run: _followed,
+      runId: _runId,
       toolExecutor: _noTools,
-      cachedHistory: _earlierTurn(),
     );
 
     expect(live, isA<CompletedState>());
@@ -224,9 +261,8 @@ void main() {
     stubFollow(events.stream);
     final ended = orchestrator.followToCompletion(
       key: _key,
-      run: _followed,
+      runId: _runId,
       toolExecutor: _noTools,
-      cachedHistory: null,
     );
     for (final event in _answeredRun().take(3)) {
       events.add(_overTheWire(event));
@@ -254,9 +290,8 @@ void main() {
 
     final state = await orchestrator.followToCompletion(
       key: _key,
-      run: _followed,
+      runId: _runId,
       toolExecutor: _noTools,
-      cachedHistory: null,
     );
 
     expect(
@@ -280,6 +315,7 @@ void main() {
       api,
       client,
       registry,
+      runs: _storeOf([_followedRecord()]),
       forwardedProps: () => lowBandwidth,
     );
     addTearDown(follower.dispose);
@@ -330,12 +366,11 @@ void main() {
 
     final state = await follower.followToCompletion(
       key: _key,
-      run: _followed,
+      runId: _runId,
       toolExecutor: (pending) async => [
         for (final call in pending)
           call.copyWith(status: ToolCallStatus.completed, result: 'sunny'),
       ],
-      cachedHistory: null,
     );
 
     expect(
@@ -350,9 +385,11 @@ RunOrchestrator _orchestrator(
   SoliplexApi api,
   AgUiStreamClient client,
   ToolRegistry registry, {
+  required RunStore runs,
   ForwardedPropsResolver? forwardedProps,
 }) =>
     RunOrchestrator(
+      runs: runs,
       llmProvider: AgUiLlmProvider(api: api, agUiStreamClient: client),
       toolRegistry: registry,
       logger: _MockLogger(),

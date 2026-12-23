@@ -181,10 +181,12 @@ AgentSession createSession({
   List<SessionExtension> extensions = const [],
   bool ephemeral = false,
   RunOrchestrator? orchestrator,
+  RunStore? runs,
 }) {
   final registry = toolRegistry ?? const ToolRegistry();
   final effectiveOrchestrator = orchestrator ??
       RunOrchestrator(
+        runs: runs ?? RunStore('thread-1'),
         llmProvider:
             AgUiLlmProvider(api: api, agUiStreamClient: agUiStreamClient),
         toolRegistry: registry,
@@ -200,7 +202,7 @@ AgentSession createSession({
       const (serverId: 'fb', roomId: 'fb', threadId: 'fb'),
     );
     when(() => effectiveRuntime.ensureThreadState(any<ThreadKey>()))
-        .thenReturn(ThreadState());
+        .thenReturn(ThreadState('thread-1'));
   }
   return AgentSession(
     threadKey: _key,
@@ -270,6 +272,66 @@ void main() {
       expect(success.output, equals('Hello world'));
       expect(success.runId, equals(_runId));
       expect(success.threadKey, equals(_key));
+    });
+
+    test('its output is its own reply when another run was loaded meanwhile',
+        () async {
+      final events = StreamController<BaseEvent>();
+      stubCreateRun();
+      stubRunAgent(stream: events.stream);
+      final runs = RunStore(_key.threadId);
+      final session = createSession(
+        api: api,
+        agUiStreamClient: agUiStreamClient,
+        logger: logger,
+        runs: runs,
+      );
+      addTearDown(session.dispose);
+
+      await session.start(userMessage: [const TextPart('Hi')]);
+      runs.merge(
+        RunStore(
+          _key.threadId,
+          records: [
+            RunRecord(
+              runId: _runId,
+              parentRunId: null,
+              input: [UserMessage(id: 'mine', content: 'Hi').toJson()],
+              state: const {},
+              events: const [],
+              created: DateTime.utc(2026),
+              finished: false,
+            ),
+            RunRecord(
+              runId: 'run-elsewhere',
+              parentRunId: null,
+              input: [UserMessage(id: 'q', content: 'Hey').toJson()],
+              state: const {},
+              events: [
+                for (final event in <BaseEvent>[
+                  const TextMessageStartEvent(messageId: 'other'),
+                  const TextMessageContentEvent(
+                    messageId: 'other',
+                    delta: 'Not mine',
+                  ),
+                  const TextMessageEndEvent(messageId: 'other'),
+                  const RunFinishedEvent(
+                    threadId: 'thread-1',
+                    runId: 'run-elsewhere',
+                  ),
+                ])
+                  DecodedEvent(event, const {}),
+              ],
+              created: DateTime.utc(2026),
+              finished: true,
+            ),
+          ],
+        ),
+      );
+      _happyPathEvents().forEach(events.add);
+      unawaited(events.close());
+
+      expect(((await session.result) as AgentSuccess).output, 'Hello world');
     });
 
     test('state transitions spawning → running → completed', () async {
@@ -480,6 +542,7 @@ void main() {
       // the session would dispose the orchestrator too, but it also forces the
       // session terminal, so `cancel` returns before it ever gets there.
       final orchestrator = RunOrchestrator(
+        runs: RunStore('thread-1'),
         llmProvider:
             AgUiLlmProvider(api: api, agUiStreamClient: agUiStreamClient),
         toolRegistry: const ToolRegistry(),
@@ -773,21 +836,24 @@ void main() {
         agUiStreamClient: agUiStreamClient,
         logger: logger,
         extensions: [observing],
+        runs: RunStore(
+          'thread-1',
+          records: [
+            RunRecord(
+              runId: _runId,
+              parentRunId: null,
+              input: [UserMessage(id: 'user-1', content: 'Hi').toJson()],
+              state: const {},
+              events: const [],
+              created: DateTime.utc(2026),
+              finished: false,
+            ),
+          ],
+        ),
       );
       addTearDown(session.dispose);
 
-      await session.follow(
-        run: RunInProgress(
-          runId: _runId,
-          userMessage: TextMessage.create(
-            id: 'user-1',
-            user: ChatUser.user,
-            text: 'Hi',
-            runId: _runId,
-          ),
-        ),
-        cachedHistory: null,
-      );
+      await session.follow(runId: _runId);
       await session.result;
 
       expect(observing.observer.seen.first, '$_runId starts');

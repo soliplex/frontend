@@ -155,7 +155,8 @@ class NoResponseTileWidget extends StatelessWidget {
 /// Whether a tile reports how its run ended, given whether the run [answered]
 /// with a reply or a surface. An answer speaks for a run that finished; a run
 /// that failed or was cancelled may have stopped short of what it meant to
-/// say, so that is still reported beside the answer.
+/// say, and one left out of the conversation is not known to the model, so
+/// those are still reported beside the answer.
 bool _reportsOutcome({
   required TerminalReason reason,
   required bool answered,
@@ -181,6 +182,8 @@ String? _reportLabel(TerminalReason reason) => switch (reason) {
       TerminalReason.finished => 'Report a problem',
       // The user stopped this themselves; there is nothing to tell them.
       TerminalReason.cancelled => null,
+      // The run ended well.
+      TerminalReason.leftOut => null,
     };
 
 class _TerminalReasonBubble extends StatelessWidget {
@@ -217,6 +220,11 @@ class _TerminalReasonBubble extends StatelessWidget {
           Icons.cancel_outlined,
           // The reply or surface above it is the run's response.
           answered ? 'Run cancelled' : 'Run cancelled without a response',
+        ),
+      TerminalReason.leftOut => (
+          Icons.info_outline,
+          "A newer message was sent without this reply, so the assistant "
+              "didn't see it.",
         ),
     };
     return NoticeBubble(icon: icon, label: label);

@@ -614,6 +614,33 @@ void main() {
       });
     });
 
+    group('a reply shows how its run ended under it', () {
+      NoResponseTile finishedRun(String run) =>
+          NoResponseTile.finished(runId: run, thinkingText: '');
+
+      List<RenderedTile> tilesFor(NoResponseTile outcome) => layOut(
+            messages: [
+              user('u1', run: 'run-0'),
+              assistant('m1', text: 'Man', run: 'run-0'),
+              user('u2', run: 'run-1'),
+              assistant('m2', text: 'Blue', run: 'run-1'),
+            ],
+            outcomes: {'run-0': outcome, 'run-1': finishedRun('run-1')},
+          );
+
+      for (final outcome in [
+        NoResponseTile.cancelled(runId: 'run-0', thinkingText: ''),
+        NoResponseTile.leftOut(runId: 'run-0', thinkingText: ''),
+      ]) {
+        test('when it is ${outcome.reason.name}', () {
+          final tiles = tilesFor(outcome);
+
+          expect(idsOf(tiles), ['u1', 'm1', outcome.id, 'u2', 'm2']);
+          expect(tiles[2].besideReply, isTrue);
+        });
+      }
+    });
+
     group('what stands in for a run, and what does not', () {
       List<String> withSurvivor(ChatMessage survivor) => idsOf(
             layOut(

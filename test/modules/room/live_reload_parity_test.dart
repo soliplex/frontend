@@ -1045,19 +1045,19 @@ void main() {
           prompt: 'Q',
           events: [
             RunStartedEvent(threadId: 't', runId: runId),
-            const TextMessageStartEvent(messageId: 'a'),
-            const TextMessageContentEvent(messageId: 'a', delta: 'A'),
-            const TextMessageEndEvent(messageId: 'a'),
+            TextMessageStartEvent(messageId: 'a-$runId'),
+            TextMessageContentEvent(messageId: 'a-$runId', delta: 'A'),
+            TextMessageEndEvent(messageId: 'a-$runId'),
             RunFinishedEvent(threadId: 't', runId: runId),
           ],
         );
-    final history = await storedHistory([
-      answered('run-1'),
-      answered('run-2'),
-    ]);
+    final thread = ThreadState(_key.threadId)
+      ..load(
+        await storedRuns([answered('run-1'), answered('run-2')]),
+        observer: null,
+      );
 
-    final live =
-        startLiveSession(key: _key, runId: _runId, cachedHistory: history);
+    final live = startLiveSession(key: _key, runId: _runId, thread: thread);
     await Future<void>.delayed(Duration.zero);
 
     expect(live.parents, ['run-2']);

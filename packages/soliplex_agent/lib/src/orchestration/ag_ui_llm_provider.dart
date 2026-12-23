@@ -126,9 +126,9 @@ class AgUiLlmProvider implements AgentLlmProvider {
     String runId,
     CancelToken? cancelToken,
   ) async {
-    final ThreadHistory history;
+    final RunStore runs;
     try {
-      history = await _api.getThreadHistory(
+      runs = await _api.getThreadRuns(
         key.roomId,
         key.threadId,
         cancelToken: cancelToken,
@@ -155,7 +155,7 @@ class AgUiLlmProvider implements AgentLlmProvider {
       );
       return false;
     }
-    return history.unusedInitialRunId != runId;
+    return runs.unusedInitialRunId != runId;
   }
 
   @override

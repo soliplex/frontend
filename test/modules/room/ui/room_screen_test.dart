@@ -15,12 +15,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:soliplex_a2ui/soliplex_a2ui.dart';
 import 'package:soliplex_agent/soliplex_agent.dart';
 import 'package:soliplex_client/soliplex_client.dart' show appendUserMessage;
+import 'package:soliplex_client/src/application/run_store.dart'
+    show ThreadListing;
 import 'package:soliplex_frontend/src/modules/room/ui/context_gauge.dart';
 import 'package:soliplex_design/soliplex_design.dart';
 import 'package:soliplex_logging/soliplex_logging.dart';
 
 import 'package:soliplex_frontend/src/stores/lobby_read_markers.dart';
 import 'package:soliplex_frontend/src/shared/unread_dot.dart';
+import 'package:soliplex_frontend/src/modules/room/ui/unread_divider.dart';
 import 'package:soliplex_frontend/src/modules/room/agent_runtime_manager.dart';
 import 'package:soliplex_frontend/src/stores/document_selections.dart';
 import 'package:soliplex_frontend/src/modules/room/message_expansions.dart';
@@ -660,23 +663,335 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
-    await tester.pumpWidget(MaterialApp(
-      home: RoomScreen(
-        appName: 'Test App',
-        serverEntry: entry,
-        roomId: 'room-1',
-        threadId: threadId,
-        runtimeManager: runtimeManager,
-        registry: registry,
-        uploadRegistry: uploadRegistry,
-        downloadRegistry: downloadRegistry,
-        fileSort: fileSort,
-        threadSidebarHidden: threadSidebarHidden,
-        documentSelections: DocumentSelections(),
-      ),
-    ));
+    await tester.pumpWidget(ProviderScope(
+        overrides: [
+          messageExpansionsProvider.overrideWithValue(MessageExpansions()),
+        ],
+        child: MaterialApp(
+          home: RoomScreen(
+            appName: 'Test App',
+            serverEntry: entry,
+            roomId: 'room-1',
+            threadId: threadId,
+            runtimeManager: runtimeManager,
+            registry: registry,
+            uploadRegistry: uploadRegistry,
+            downloadRegistry: downloadRegistry,
+            fileSort: fileSort,
+            threadSidebarHidden: threadSidebarHidden,
+            documentSelections: DocumentSelections(),
+          ),
+        )));
     await tester.pumpAndSettle();
   }
+
+  group('a thread that lacks its latest run', () {
+    const notice =
+        "Couldn't load the latest messages. Retry to continue this thread.";
+    bool composerEnabled(WidgetTester tester) =>
+        tester.widget<ChatInput>(find.byType(ChatInput)).enabled;
+
+    setUp(() => api.nextThreadRuns = threadWithFinishedRun(lacking: true));
+
+    testWidgets('shuts the composer until a retry reads the run',
+        (tester) async {
+      await openThread(tester);
+      expect(find.text('Hello'), findsOneWidget);
+      expect(find.text(notice), findsOneWidget);
+      expect(composerEnabled(tester), isFalse);
+
+      api.nextThreadRuns = threadWithFinishedRun(lacking: false);
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(find.text(notice), findsNothing);
+      expect(composerEnabled(tester), isTrue);
+    });
+
+    testWidgets('is one opened again whose load failed', (tester) async {
+      runtimeManager.getRuntime(entry.connection).ensureThreadState(
+        (
+          serverId: entry.connection.serverId,
+          roomId: 'room-1',
+          threadId: 'thread-1',
+        ),
+      ).load(threadWithFinishedRun(lacking: false), observer: null);
+      api.nextThreadHistoryError =
+          const NetworkException(message: 'Connection failed');
+
+      await openThread(tester);
+
+      expect(find.text('Hi there'), findsOneWidget);
+      expect(find.text(notice), findsOneWidget);
+      expect(composerEnabled(tester), isFalse);
+    });
+
+    testWidgets('takes a message when the backend failed the load',
+        (tester) async {
+      runtimeManager.getRuntime(entry.connection).ensureThreadState(
+        (
+          serverId: entry.connection.serverId,
+          roomId: 'room-1',
+          threadId: 'thread-1',
+        ),
+      ).load(threadWithFinishedRun(lacking: false), observer: null);
+      api.nextThreadHistoryError =
+          const ApiException(message: 'HTTP 500', statusCode: 500);
+
+      await openThread(tester);
+
+      expect(find.text("Couldn't load the latest messages."), findsOneWidget);
+      expect(find.text('HTTP 500'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(composerEnabled(tester), isTrue);
+    });
+
+    testWidgets(
+        'says why, and offers no retry, when a retry cannot load the thread',
+        (tester) async {
+      runtimeManager.getRuntime(entry.connection).ensureThreadState(
+        (
+          serverId: entry.connection.serverId,
+          roomId: 'room-1',
+          threadId: 'thread-1',
+        ),
+      ).load(threadWithFinishedRun(lacking: false), observer: null);
+      api.nextThreadHistoryError =
+          const NotFoundException(message: 'No such room');
+
+      await openThread(tester);
+
+      expect(find.text('Hi there'), findsOneWidget);
+      expect(find.text("Couldn't load the latest messages."), findsOneWidget);
+      expect(find.text('No such room'), findsOneWidget);
+      expect(find.text('Retry'), findsNothing);
+      expect(composerEnabled(tester), isTrue);
+    });
+
+    testWidgets('marks what the load adds to the messages held as new',
+        (tester) async {
+      SharedPreferences.setMockInitialValues(const {});
+      entry = createTestServerEntry(api: api, auth: authWithIdentity());
+      await ThreadAnchorStorage.saveRoom(
+        serverId: entry.serverId,
+        userId: testUserIdentity,
+        roomId: 'room-1',
+        anchors: const {'thread-1': 'a-1'},
+      );
+      final held = threadWithFinishedRun(lacking: false);
+      runtimeManager.getRuntime(entry.connection).ensureThreadState(
+        (
+          serverId: entry.connection.serverId,
+          roomId: 'room-1',
+          threadId: 'thread-1',
+        ),
+      ).load(held, observer: null);
+      api.nextThreadRuns = RunStore('thread-1', records: [
+        ...held.records,
+        ...threadWithRunInProgress(
+          runId: 'run-2',
+          question: UserMessage(id: 'u-2', content: 'From elsewhere'),
+        ).records,
+      ]);
+      api.threadRunsGate = Completer<void>();
+
+      await openThread(tester);
+      expect(find.text('Hi there'), findsOneWidget);
+      expect(find.text('From elsewhere'), findsNothing);
+
+      api.threadRunsGate!.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.text('From elsewhere'), findsOneWidget);
+      expect(find.byType(UnreadDivider), findsOneWidget);
+    });
+
+    testWidgets(
+        'marks what a retry adds as new after the backend failed the load',
+        (tester) async {
+      SharedPreferences.setMockInitialValues(const {});
+      entry = createTestServerEntry(api: api, auth: authWithIdentity());
+      await ThreadAnchorStorage.saveRoom(
+        serverId: entry.serverId,
+        userId: testUserIdentity,
+        roomId: 'room-1',
+        anchors: const {'thread-1': 'a-1'},
+      );
+      final held = threadWithFinishedRun(lacking: false);
+      runtimeManager.getRuntime(entry.connection).ensureThreadState(
+        (
+          serverId: entry.connection.serverId,
+          roomId: 'room-1',
+          threadId: 'thread-1',
+        ),
+      ).load(held, observer: null);
+      api.nextThreadRuns = RunStore('thread-1', records: [
+        ...held.records,
+        ...threadWithRunInProgress(
+          runId: 'run-2',
+          question: UserMessage(id: 'u-2', content: 'From elsewhere'),
+        ).records,
+      ]);
+      api.nextThreadHistoryError =
+          const ApiException(message: 'HTTP 500', statusCode: 500);
+
+      await openThread(tester);
+      expect(find.text('Hi there'), findsOneWidget);
+      expect(find.text('From elsewhere'), findsNothing);
+
+      api.nextThreadHistoryError = null;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('From elsewhere'), findsOneWidget);
+      expect(find.byType(UnreadDivider), findsOneWidget);
+    });
+
+    /// Opens a thread read to its end before, whose load the backend fails.
+    Future<void> openReadThreadFailing(
+      WidgetTester tester,
+      FakeAgUiStreamClient stream,
+    ) async {
+      SharedPreferences.setMockInitialValues(const {});
+      entry = createTestServerEntry(
+        api: api,
+        auth: authWithIdentity(),
+        agUiStreamClient: stream,
+      );
+      await ThreadAnchorStorage.saveRoom(
+        serverId: entry.serverId,
+        userId: testUserIdentity,
+        roomId: 'room-1',
+        anchors: const {'thread-1': 'a-1'},
+      );
+      runtimeManager.getRuntime(entry.connection).ensureThreadState(
+        (
+          serverId: entry.connection.serverId,
+          roomId: 'room-1',
+          threadId: 'thread-1',
+        ),
+      ).load(threadWithFinishedRun(lacking: false), observer: null);
+      api.nextThreadHistoryError =
+          const ApiException(message: 'HTTP 500', statusCode: 500);
+      await openThread(tester);
+      expect(find.text('Retry'), findsOneWidget);
+    }
+
+    testWidgets('does not mark a message sent instead of a retry as new',
+        (tester) async {
+      final stream = _HeldAgUiStreamClient();
+      addTearDown(stream.events.close);
+      await openReadThreadFailing(tester, stream);
+      api.nextCreateRun = RunInfo(
+        id: 'run-2',
+        threadId: 'thread-1',
+        createdAt: DateTime.utc(2026),
+      );
+
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(ChatInput),
+          matching: find.byType(TextField),
+        ),
+        'A question',
+      );
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(stream.inputs, hasLength(1));
+      expect(find.text('A question'), findsOneWidget);
+      expect(find.byType(UnreadDivider), findsNothing);
+    });
+
+    testWidgets('marks a run that a retry finds going, and follows, as new',
+        (tester) async {
+      final stream = FollowableAgUiStreamClient();
+      addTearDown(stream.followed.close);
+      await openReadThreadFailing(tester, stream);
+
+      api
+        ..nextThreadHistoryError = null
+        ..nextThreadRuns = RunStore('thread-1', records: [
+          ...threadWithFinishedRun(lacking: false).records,
+          ...threadWithRunInProgress(
+            runId: 'run-2',
+            question: UserMessage(id: 'u-2', content: 'From elsewhere'),
+          ).records,
+        ]);
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(stream.followed.hasListener, isTrue);
+      expect(find.text('From elsewhere'), findsOneWidget);
+      expect(find.byType(UnreadDivider), findsOneWidget);
+    });
+
+    testWidgets('takes no suggestion until a retry loads it', (tester) async {
+      api.nextRoom = const Room(
+        id: 'room-1',
+        name: 'General',
+        suggestions: ['Ask me anything'],
+      );
+      final unwritten = RunStore('thread-1', records: [
+        RunRecord(
+          runId: 'run-1',
+          parentRunId: null,
+          input: const [],
+          state: const {},
+          events: const [],
+          created: DateTime.utc(2026),
+          finished: false,
+        ),
+      ]);
+      runtimeManager.getRuntime(entry.connection).ensureThreadState(
+        (
+          serverId: entry.connection.serverId,
+          roomId: 'room-1',
+          threadId: 'thread-1',
+        ),
+      ).load(unwritten, observer: null);
+      api.nextThreadHistoryError =
+          const NetworkException(message: 'Connection failed');
+      VoidCallback? onTap() => tester
+          .widget<InkWell>(find.ancestor(
+            of: find.text('Ask me anything'),
+            matching: find.byType(InkWell),
+          ))
+          .onTap;
+
+      await openThread(tester);
+      expect(find.text(notice), findsOneWidget);
+      expect(onTap(), isNull);
+
+      api
+        ..nextThreadHistoryError = null
+        ..nextThreadRuns = unwritten;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(onTap(), isNotNull);
+    });
+
+    testWidgets('offers the retry again when one fails', (tester) async {
+      await openThread(tester);
+
+      api.nextThreadHistoryError =
+          const NetworkException(message: 'Connection failed');
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(find.text(notice), findsOneWidget);
+      expect(composerEnabled(tester), isFalse);
+
+      api
+        ..nextThreadHistoryError = null
+        ..nextThreadRuns = threadWithFinishedRun(lacking: false);
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(composerEnabled(tester), isTrue);
+    });
+  });
 
   group('thread sidebar toggle', () {
     setUp(() {
@@ -908,6 +1223,37 @@ void main() {
       // fewer messages than the restored run's, so the ended run's count is
       // the one read.
       measure(window: 32768, tokens: 1);
+      List<DecodeOutcome> replied(String runId) => [
+            for (final event in [
+              RunStartedEvent(threadId: 'thread-1', runId: runId),
+              TextMessageStartEvent(messageId: 'a-$runId'),
+              TextMessageContentEvent(messageId: 'a-$runId', delta: 'Reply'),
+              TextMessageEndEvent(messageId: 'a-$runId'),
+              RunFinishedEvent(threadId: 'thread-1', runId: runId),
+            ])
+              DecodedEvent(event, const {}),
+          ];
+      api.nextThreadRuns = RunStore(
+        'thread-1',
+        listing: ThreadListing(
+          documentFilter: null,
+          databaseSources: null,
+          scopeWarnings: const {},
+          latestUsage: RunUsage(runId: 'run-1', finalInputTokens: 1),
+          unusedInitialRunId: null,
+        ),
+        records: [
+          RunRecord(
+            runId: 'run-1',
+            parentRunId: null,
+            input: const [],
+            state: const {},
+            events: replied('run-1'),
+            created: DateTime.utc(2026),
+            finished: true,
+          ),
+        ],
+      );
       api.nextRunUsage = RunUsage(
         runId: 'run-restored',
         finalInputTokens: 27000,
@@ -917,18 +1263,27 @@ void main() {
         roomId: 'room-1',
         threadId: 'thread-1',
       );
+      final question =
+          UserMessage(id: 'u-restored', content: 'the restored question');
+      final runs = runtimeManager
+          .getRuntime(entry.connection)
+          .ensureThreadState(key)
+          .runs
+        ..open(
+          runId: 'run-restored',
+          parentRunId: null,
+          messages: [question],
+          state: const {},
+        );
+      for (final outcome in replied('run-restored')) {
+        runs.add('run-restored', outcome);
+      }
+      runs.setLocalStatus('run-restored', null);
       final session = ManualAgentSession(key);
       registry.register(key, session);
       session.completeAsCompleted(
         runId: 'run-restored',
-        conversation: appendUserMessage(
-          Conversation.empty(threadId: 'thread-1'),
-          TextMessage.create(
-            id: 'u-restored',
-            user: ChatUser.user,
-            text: 'the restored question',
-          ),
-        ),
+        conversation: Conversation.empty(threadId: 'thread-1'),
       );
       await tester.pump();
 

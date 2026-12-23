@@ -10,25 +10,30 @@ import '../../helpers/test_logger.dart';
 TextMessage _msg(String id) =>
     TextMessage.create(id: id, user: ChatUser.assistant, text: id);
 
+List<RenderedTile> _tiles(List<ChatMessage> messages) => [
+      for (final message in messages)
+        (message: message, band: null, besideReply: false),
+    ];
+
 void main() {
   group('firstUnreadMessageId', () {
-    final messages = [_msg('a'), _msg('b'), _msg('c')];
+    final tiles = _tiles([_msg('a'), _msg('b'), _msg('c')]);
 
     test('returns the message after the anchor', () {
-      expect(firstUnreadMessageId(messages, 'a'), 'b');
-      expect(firstUnreadMessageId(messages, 'b'), 'c');
+      expect(firstUnreadMessageId(tiles, 'a'), 'b');
+      expect(firstUnreadMessageId(tiles, 'b'), 'c');
     });
 
     test('null when no anchor', () {
-      expect(firstUnreadMessageId(messages, null), isNull);
+      expect(firstUnreadMessageId(tiles, null), isNull);
     });
 
     test('null when anchor is the last message', () {
-      expect(firstUnreadMessageId(messages, 'c'), isNull);
+      expect(firstUnreadMessageId(tiles, 'c'), isNull);
     });
 
     test('null when anchor is absent from the list', () {
-      expect(firstUnreadMessageId(messages, 'zzz'), isNull);
+      expect(firstUnreadMessageId(tiles, 'zzz'), isNull);
     });
 
     test('null for an empty list', () {
@@ -36,8 +41,10 @@ void main() {
     });
 
     test('null when the next message is the loading sentinel', () {
-      final messages = [_msg('a'), LoadingMessage.create(id: loadingMessageId)];
-      expect(firstUnreadMessageId(messages, 'a'), isNull);
+      final tiles = _tiles(
+        [_msg('a'), LoadingMessage.create(id: loadingMessageId)],
+      );
+      expect(firstUnreadMessageId(tiles, 'a'), isNull);
     });
   });
 
@@ -128,16 +135,13 @@ void main() {
           thinkingText: 'weighing it',
         ),
       };
-      final shown = [
-        for (final tile in layOutTimeline(
-          messages: messages,
-          bands: const {},
-          outcomes: outcomes,
-          streaming: null,
-          activeRunId: null,
-        ).tiles)
-          tile.message,
-      ];
+      final shown = layOutTimeline(
+        messages: messages,
+        bands: const {},
+        outcomes: outcomes,
+        streaming: null,
+        activeRunId: null,
+      ).tiles;
 
       final anchor = lastShownMessageId(
         messages: messages,
@@ -147,7 +151,8 @@ void main() {
         activeRunId: null,
       );
 
-      expect(shown.map((m) => m.id), ['u1', noResponseMessageId('run-1')]);
+      expect(
+          shown.map((t) => t.message.id), ['u1', noResponseMessageId('run-1')]);
       expect(anchor, equals(noResponseMessageId('run-1')));
       expect(firstUnreadMessageId(shown, anchor), isNull);
     });
@@ -257,6 +262,84 @@ void main() {
         ),
         isNull,
       );
+    });
+  });
+
+  group('a thread left after its run was stopped', () {
+    const question = TextMessage(
+      id: 'u1',
+      user: ChatUser.user,
+      createdAt: null,
+      text: 'ask',
+      runId: 'run-1',
+    );
+    const reply = TextMessage(
+      id: 'm1',
+      user: ChatUser.assistant,
+      createdAt: null,
+      text: 'Partly',
+      runId: 'run-1',
+    );
+    const newer = TextMessage(
+      id: 'u2',
+      user: ChatUser.user,
+      createdAt: null,
+      text: 'ask again',
+      runId: 'run-2',
+    );
+    final stopped = {
+      'run-1': NoResponseTile.cancelled(runId: 'run-1', thinkingText: ''),
+    };
+    final finished = {
+      'run-1': NoResponseTile.finished(runId: 'run-1', thinkingText: ''),
+    };
+
+    late String? anchor;
+
+    setUp(() {
+      anchor = lastShownMessageId(
+        messages: const [question, reply],
+        outcomes: stopped,
+        bands: const {},
+        streaming: null,
+        activeRunId: null,
+      );
+    });
+
+    List<RenderedTile> reopened(
+      List<ChatMessage> messages,
+      Map<String, NoResponseTile> outcomes,
+    ) =>
+        layOutTimeline(
+          messages: messages,
+          bands: const {},
+          outcomes: outcomes,
+          streaming: null,
+          activeRunId: null,
+        ).tiles;
+
+    test('marks a newer message once the stop notice is gone', () {
+      final tiles = reopened(const [question, reply, newer], finished);
+
+      expect(tiles.map((t) => t.message.id), ['u1', 'm1', 'u2']);
+      expect(firstUnreadMessageId(tiles, anchor), 'u2');
+    });
+
+    test('marks nothing when only the stop notice follows the reply', () {
+      final tiles = reopened(const [question, reply], stopped);
+
+      expect(tiles.last.besideReply, isTrue);
+      expect(firstUnreadMessageId(tiles, anchor), isNull);
+    });
+
+    test('marks a newer message below a stop notice still there', () {
+      final tiles = reopened(const [question, reply, newer], stopped);
+
+      expect(
+        tiles.map((t) => t.message.id),
+        ['u1', 'm1', noResponseMessageId('run-1'), 'u2'],
+      );
+      expect(firstUnreadMessageId(tiles, anchor), 'u2');
     });
   });
 }

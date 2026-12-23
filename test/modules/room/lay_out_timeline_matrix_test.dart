@@ -270,8 +270,8 @@ List<_Row> _rows() => [
       // --- E: temporal -------------------------------------------------------
       (
         case_: 'E2',
-        what: 'a committed reasoning-only reply keeps its tile, and no outcome '
-            'joins it',
+        what: 'a committed reasoning-only reply keeps its tile, and the cancel '
+            'is reported under it',
         messages: [
           _user('u1'),
           _assistant('m1', run: 'run-0', thinking: 'weighing it'),
@@ -280,7 +280,7 @@ List<_Row> _rows() => [
         outcomes: {'run-0': _cancelled('run-0')},
         streaming: null,
         activeRunId: null,
-        tiles: ['u1', 'm1'],
+        tiles: ['u1', 'm1', noResponseMessageId('run-0')],
         placement: {'m1': 'm1'},
       ),
 

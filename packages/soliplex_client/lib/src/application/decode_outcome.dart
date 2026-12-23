@@ -4,7 +4,7 @@ import 'package:meta/meta.dart';
 /// Result of decoding a single AG-UI event payload.
 ///
 /// Used at both the live SSE boundary (`AgUiStreamClient`) and the replay
-/// boundary (`replayThreadHistory`) so a malformed or unrecognized event
+/// boundary (`runEventsFromJson`) so a malformed or unrecognized event
 /// surfaces as a tile in the conversation rather than aborting the run. A
 /// [RetiredEvent] is the one payload set aside without a tile.
 @immutable

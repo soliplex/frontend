@@ -167,12 +167,16 @@ void main() {
   late RunOrchestrator orchestrator;
   late int segment;
 
+  late RunStore runs;
+
   setUp(() {
+    runs = RunStore(_key.threadId);
     segment = 0;
     api = _MockSoliplexApi();
     agUiStreamClient = _MockAgUiStreamClient();
     logger = _MockLogger();
     orchestrator = RunOrchestrator(
+      runs: runs,
       llmProvider:
           AgUiLlmProvider(api: api, agUiStreamClient: agUiStreamClient),
       toolRegistry: _registry(),

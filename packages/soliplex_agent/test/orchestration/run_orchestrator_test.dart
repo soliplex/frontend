@@ -37,6 +37,9 @@ const ThreadKey _key = (
 
 const _runId = 'run-abc';
 
+/// The id of the second run a test creates.
+const _secondRunId = '$_runId-2';
+
 /// The optimistic user echo the orchestrator put in the conversation.
 TextMessage _echo(RunOrchestrator orchestrator) =>
     (orchestrator.currentState as CompletedState)
@@ -45,27 +48,39 @@ TextMessage _echo(RunOrchestrator orchestrator) =>
         .whereType<TextMessage>()
         .firstWhere((m) => m.user == ChatUser.user);
 
-RunInfo _runInfo() =>
-    RunInfo(id: _runId, threadId: _key.threadId, createdAt: DateTime(2026));
+/// The id of the run [runAgent] was called to start.
+String _runIdOf(Invocation runAgent) =>
+    (runAgent.positionalArguments[1] as SimpleRunAgentInput).runId!;
 
-List<BaseEvent> _happyPathEvents() => [
-      RunStartedEvent(threadId: 'thread-1', runId: _runId),
+RunInfo _runInfo({String runId = _runId}) =>
+    RunInfo(id: runId, threadId: _key.threadId, createdAt: DateTime(2026));
+
+List<BaseEvent> _happyPathEvents({String runId = _runId}) => [
+      RunStartedEvent(threadId: 'thread-1', runId: runId),
       const TextMessageStartEvent(messageId: 'msg-1'),
       const TextMessageContentEvent(messageId: 'msg-1', delta: 'Hello'),
       const TextMessageEndEvent(messageId: 'msg-1'),
-      const RunFinishedEvent(threadId: 'thread-1', runId: _runId),
+      RunFinishedEvent(threadId: 'thread-1', runId: runId),
     ];
 
-List<BaseEvent> _toolCallEvents({String toolName = 'weather'}) => [
-      RunStartedEvent(threadId: 'thread-1', runId: _runId),
+List<BaseEvent> _toolCallEvents({
+  String runId = _runId,
+  String toolName = 'weather',
+}) =>
+    [
+      RunStartedEvent(threadId: 'thread-1', runId: runId),
       ToolCallStartEvent(toolCallId: 'tc-1', toolCallName: toolName),
       const ToolCallArgsEvent(toolCallId: 'tc-1', delta: '{"city":"NYC"}'),
       const ToolCallEndEvent(toolCallId: 'tc-1'),
-      const RunFinishedEvent(threadId: 'thread-1', runId: _runId),
+      RunFinishedEvent(threadId: 'thread-1', runId: runId),
     ];
 
-List<BaseEvent> _reasonsThenYields({String toolName = 'weather'}) => [
-      RunStartedEvent(threadId: 'thread-1', runId: _runId),
+List<BaseEvent> _reasonsThenYields({
+  String runId = _runId,
+  String toolName = 'weather',
+}) =>
+    [
+      RunStartedEvent(threadId: 'thread-1', runId: runId),
       const ReasoningMessageStartEvent(messageId: 'reason-1'),
       const ReasoningMessageContentEvent(
         messageId: 'reason-1',
@@ -75,15 +90,15 @@ List<BaseEvent> _reasonsThenYields({String toolName = 'weather'}) => [
       ToolCallStartEvent(toolCallId: 'tc-1', toolCallName: toolName),
       const ToolCallArgsEvent(toolCallId: 'tc-1', delta: '{"city":"NYC"}'),
       const ToolCallEndEvent(toolCallId: 'tc-1'),
-      const RunFinishedEvent(threadId: 'thread-1', runId: _runId),
+      RunFinishedEvent(threadId: 'thread-1', runId: runId),
     ];
 
-List<BaseEvent> _resumeTextEvents() => [
-      RunStartedEvent(threadId: 'thread-1', runId: _runId),
+List<BaseEvent> _resumeTextEvents({String runId = _runId}) => [
+      RunStartedEvent(threadId: 'thread-1', runId: runId),
       const TextMessageStartEvent(messageId: 'msg-2'),
       const TextMessageContentEvent(messageId: 'msg-2', delta: 'Sunny'),
       const TextMessageEndEvent(messageId: 'msg-2'),
-      const RunFinishedEvent(threadId: 'thread-1', runId: _runId),
+      RunFinishedEvent(threadId: 'thread-1', runId: runId),
     ];
 
 ToolRegistry _registryWith({String toolName = 'weather'}) {
@@ -117,16 +132,22 @@ void main() {
     registerFallbackValue(_FakeCancelToken());
     registerFallbackValue(Uri());
   });
+  late int runsCreated;
   late MockSoliplexApi api;
   late MockAgUiStreamClient agUiStreamClient;
   late MockLogger logger;
   late RunOrchestrator orchestrator;
 
+  late RunStore runs;
+
   setUp(() {
+    runs = RunStore(_key.threadId);
+    runsCreated = 0;
     api = MockSoliplexApi();
     agUiStreamClient = MockAgUiStreamClient();
     logger = MockLogger();
     orchestrator = RunOrchestrator(
+      runs: runs,
       llmProvider: AgUiLlmProvider(
         api: api,
         agUiStreamClient: agUiStreamClient,
@@ -140,10 +161,17 @@ void main() {
     orchestrator.dispose();
   });
 
+  /// Gives each run a test creates an id of its own: [_runId], then
+  /// [_secondRunId], and so on.
   void stubCreateRun() {
     when(
       () => api.createRun(any(), any(), parentRunId: any(named: 'parentRunId')),
-    ).thenAnswer((_) async => _runInfo());
+    ).thenAnswer((_) async {
+      runsCreated++;
+      return _runInfo(
+        runId: runsCreated == 1 ? _runId : '$_runId-$runsCreated',
+      );
+    });
   }
 
   void stubRunAgent({required Stream<BaseEvent> stream}) {
@@ -845,11 +873,12 @@ void main() {
     });
   });
 
-  group('cachedHistory', () {
+  group('the thread the store holds', () {
     test('a send on a history names the run the history ends with', () async {
       final (:provider, :createRunBodies) =
           providerRecordingCreateRunBodies(agUiStreamClient);
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: provider,
         toolRegistry: const ToolRegistry(),
         logger: logger,
@@ -862,19 +891,28 @@ void main() {
           resumePolicy: any(named: 'resumePolicy'),
           onReconnectStatus: any(named: 'onReconnectStatus'),
         ),
-      ).thenAnswer((_) => _wrap(Stream.fromIterable(_happyPathEvents())));
+      ).thenAnswer(
+        (invocation) => _wrap(
+          Stream.fromIterable(_happyPathEvents(runId: _runIdOf(invocation))),
+        ),
+      );
 
       await orchestrator
           .startRun(key: _key, userMessage: [const TextPart('Hi')]);
       await Future<void>.delayed(Duration.zero);
       final first = orchestrator.currentState as CompletedState;
+      runs.merge(
+        RunStore.holding(
+          _key.threadId,
+          ThreadHistory(
+            messages: first.conversation.messages,
+            transcript: first.conversation.transcript,
+          ),
+        ),
+      );
       await orchestrator.startRun(
         key: _key,
         userMessage: [const TextPart('And again')],
-        cachedHistory: ThreadHistory(
-          messages: first.conversation.messages,
-          transcript: first.conversation.transcript,
-        ),
       );
       await Future<void>.delayed(Duration.zero);
 
@@ -903,10 +941,10 @@ void main() {
         ],
       );
 
+      runs.merge(RunStore.holding(_key.threadId, history));
       await orchestrator.startRun(
         key: _key,
         userMessage: [const TextPart('Follow-up')],
-        cachedHistory: history,
       );
       await Future<void>.delayed(Duration.zero);
 
@@ -934,7 +972,7 @@ void main() {
       );
     });
 
-    test('null cachedHistory produces single user message', () async {
+    test('an empty store produces single user message', () async {
       stubCreateRun();
       stubRunAgent(stream: Stream.fromIterable(_happyPathEvents()));
 
@@ -954,7 +992,7 @@ void main() {
       );
     });
 
-    test('aguiState from cachedHistory flows to Conversation', () async {
+    test('aguiState from the store flows to Conversation', () async {
       stubCreateRun();
       stubRunAgent(stream: Stream.fromIterable(_happyPathEvents()));
 
@@ -969,10 +1007,10 @@ void main() {
         aguiState: const {'key': 'value'},
       );
 
+      runs.merge(RunStore.holding(_key.threadId, history));
       await orchestrator.startRun(
         key: _key,
         userMessage: [const TextPart('More')],
-        cachedHistory: history,
       );
       await Future<void>.delayed(Duration.zero);
 
@@ -980,7 +1018,7 @@ void main() {
       expect(completed.conversation.aguiState, containsPair('key', 'value'));
     });
 
-    test('cachedHistory works with runToCompletion', () async {
+    test('runToCompletion sends the held thread', () async {
       stubCreateRun();
       stubRunAgent(stream: Stream.fromIterable(_happyPathEvents()));
 
@@ -999,11 +1037,11 @@ void main() {
         ],
       );
 
+      runs.merge(RunStore.holding(_key.threadId, history));
       final result = await orchestrator.runToCompletion(
         key: _key,
         userMessage: [const TextPart('Turn 2')],
         toolExecutor: (_) async => [],
-        cachedHistory: history,
       );
 
       expect(result, isA<CompletedState>());
@@ -1046,7 +1084,7 @@ void main() {
       expect(rag['document_filter'], "id = 'abc-123'");
     });
 
-    test('runToCompletion merges stateOverlay with cachedHistory aguiState',
+    test('runToCompletion merges stateOverlay with the held aguiState',
         () async {
       stubCreateRun();
       stubRunAgent(stream: Stream.fromIterable(_happyPathEvents()));
@@ -1061,11 +1099,11 @@ void main() {
         },
       );
 
+      runs.merge(RunStore.holding(_key.threadId, history));
       final result = await orchestrator.runToCompletion(
         key: _key,
         userMessage: [const TextPart('test')],
         toolExecutor: (_) async => [],
-        cachedHistory: history,
         stateOverlay: {
           'rag': <String, dynamic>{'document_filter': "id = 'abc-123'"},
         },
@@ -1093,11 +1131,11 @@ void main() {
         },
       );
 
+      runs.merge(RunStore.holding(_key.threadId, history));
       final result = await orchestrator.runToCompletion(
         key: _key,
         userMessage: [const TextPart('test')],
         toolExecutor: (_) async => [],
-        cachedHistory: history,
       );
 
       final completed = result as CompletedState;
@@ -1119,11 +1157,11 @@ void main() {
         },
       );
 
+      runs.merge(RunStore.holding(_key.threadId, history));
       final result = await orchestrator.runToCompletion(
         key: _key,
         userMessage: [const TextPart('test')],
         toolExecutor: (_) async => [],
-        cachedHistory: history,
       );
 
       final completed = result as CompletedState;
@@ -1147,11 +1185,11 @@ void main() {
         },
       );
 
+      runs.merge(RunStore.holding(_key.threadId, history));
       final result = await orchestrator.runToCompletion(
         key: _key,
         userMessage: [const TextPart('test')],
         toolExecutor: (_) async => [],
-        cachedHistory: history,
         stateOverlay: {
           'rag': <String, dynamic>{
             'config': <String, dynamic>{
@@ -1180,11 +1218,11 @@ void main() {
         },
       );
 
+      runs.merge(RunStore.holding(_key.threadId, history));
       final result = await orchestrator.runToCompletion(
         key: _key,
         userMessage: [const TextPart('test')],
         toolExecutor: (_) async => [],
-        cachedHistory: history,
         stateOverlay: {
           'rag': <String, dynamic>{'document_filter': "id = 'x-1'"},
         },
@@ -1211,11 +1249,11 @@ void main() {
         },
       );
 
+      runs.merge(RunStore.holding(_key.threadId, history));
       final result = await orchestrator.runToCompletion(
         key: _key,
         userMessage: [const TextPart('test')],
         toolExecutor: (_) async => [],
-        cachedHistory: history,
         stateOverlay: {
           'rag': <String, dynamic>{'config': null},
         },
@@ -1240,11 +1278,11 @@ void main() {
         },
       );
 
+      runs.merge(RunStore.holding(_key.threadId, history));
       final result = await orchestrator.runToCompletion(
         key: _key,
         userMessage: [const TextPart('test')],
         toolExecutor: (_) async => [],
-        cachedHistory: history,
         stateOverlay: {
           'rag': <String, dynamic>{
             'citations': <int>[99],
@@ -1271,11 +1309,11 @@ void main() {
         },
       );
 
+      runs.merge(RunStore.holding(_key.threadId, history));
       final result = await orchestrator.runToCompletion(
         key: _key,
         userMessage: [const TextPart('test')],
         toolExecutor: (_) async => [],
-        cachedHistory: history,
         stateOverlay: {
           'rag': {'new_key': 'new_value'},
         },
@@ -1301,11 +1339,11 @@ void main() {
         },
       );
 
+      runs.merge(RunStore.holding(_key.threadId, history));
       final result = await orchestrator.runToCompletion(
         key: _key,
         userMessage: [const TextPart('test')],
         toolExecutor: (_) async => [],
-        cachedHistory: history,
         stateOverlay: const {},
       );
 
@@ -1323,6 +1361,7 @@ void main() {
   group('tool yielding', () {
     test('pending client tools → ToolYieldingState', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -1357,6 +1396,7 @@ void main() {
 
     test('server-side tools (not in registry) → CompletedState', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -1466,6 +1506,7 @@ void main() {
 
     test('cancelRun during a tool yield parks a cancelled outcome', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -1617,13 +1658,18 @@ void main() {
       stubCreateRun();
       stubRunAgent(stream: Stream.fromIterable(_happyPathEvents()));
 
+      runs.merge(
+        RunStore.holding(
+          _key.threadId,
+          ThreadHistory(
+            messages: const [],
+            runOutcomes: {'run-earlier': parked},
+          ),
+        ),
+      );
       await orchestrator.startRun(
         key: _key,
         userMessage: [const TextPart('Hi')],
-        cachedHistory: ThreadHistory(
-          messages: const [],
-          runOutcomes: {'run-earlier': parked},
-        ),
       );
       await Future<void>.delayed(Duration.zero);
 
@@ -1636,6 +1682,7 @@ void main() {
       // whether the run is over or waiting on a tool. The branch that knows
       // takes it back.
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -1680,6 +1727,7 @@ void main() {
 
     test('resume → Running → Completed', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -1690,7 +1738,7 @@ void main() {
       stubCreateRun();
       stubRunAgentSequential(
         first: Stream.fromIterable(_toolCallEvents()),
-        second: Stream.fromIterable(_resumeTextEvents()),
+        second: Stream.fromIterable(_resumeTextEvents(runId: _secondRunId)),
       );
 
       await orchestrator
@@ -1706,6 +1754,7 @@ void main() {
 
     test('the resumed tool result names the run that yielded', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -1716,7 +1765,7 @@ void main() {
       stubCreateRun();
       stubRunAgentSequential(
         first: Stream.fromIterable(_toolCallEvents()),
-        second: Stream.fromIterable(_resumeTextEvents()),
+        second: Stream.fromIterable(_resumeTextEvents(runId: _secondRunId)),
       );
 
       await orchestrator
@@ -1737,13 +1786,14 @@ void main() {
       final (:provider, :createRunBodies) =
           providerRecordingCreateRunBodies(agUiStreamClient);
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: provider,
         toolRegistry: _registryWith(),
         logger: logger,
       );
       stubRunAgentSequential(
-        first: Stream.fromIterable(_toolCallEvents()),
-        second: Stream.fromIterable(_resumeTextEvents()),
+        first: Stream.fromIterable(_toolCallEvents(runId: 'run-1')),
+        second: Stream.fromIterable(_resumeTextEvents(runId: 'run-2')),
       );
 
       await orchestrator
@@ -1790,6 +1840,7 @@ void main() {
   group('tool chain', () {
     test('2 rounds of yield/submit/resume', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -1807,12 +1858,13 @@ void main() {
           resumePolicy: any(named: 'resumePolicy'),
           onReconnectStatus: any(named: 'onReconnectStatus'),
         ),
-      ).thenAnswer((_) {
+      ).thenAnswer((invocation) {
         callCount++;
+        final runId = _runIdOf(invocation);
         if (callCount <= 2) {
-          return _wrap(Stream.fromIterable(_toolCallEvents()));
+          return _wrap(Stream.fromIterable(_toolCallEvents(runId: runId)));
         }
-        return _wrap(Stream.fromIterable(_resumeTextEvents()));
+        return _wrap(Stream.fromIterable(_resumeTextEvents(runId: runId)));
       });
 
       await orchestrator
@@ -1837,6 +1889,7 @@ void main() {
   group('depth limit', () {
     test('exceed max → FailedState(toolExecutionFailed)', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -1853,7 +1906,11 @@ void main() {
           resumePolicy: any(named: 'resumePolicy'),
           onReconnectStatus: any(named: 'onReconnectStatus'),
         ),
-      ).thenAnswer((_) => _wrap(Stream.fromIterable(_toolCallEvents())));
+      ).thenAnswer(
+        (invocation) => _wrap(
+          Stream.fromIterable(_toolCallEvents(runId: _runIdOf(invocation))),
+        ),
+      );
 
       await orchestrator
           .startRun(key: _key, userMessage: [const TextPart('Weather?')]);
@@ -1881,6 +1938,7 @@ void main() {
       // surface as `networkLost` so the UI can render reconnect copy
       // instead of a tool-failure message.
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -1937,6 +1995,7 @@ void main() {
 
     setUp(() {
       yielding = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -2007,6 +2066,7 @@ void main() {
 
     test('a tool loop that exceeds its depth', () async {
       yielding = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -2015,10 +2075,27 @@ void main() {
         logger: logger,
         maxToolDepth: 1,
       );
-      stubRunAgent(stream: Stream.fromIterable(_reasonsThenYields()));
+      // The run that goes past the depth is the second, so the thread's
+      // initial run takes the first and the created one gets [_runId].
+      when(
+        () => agUiStreamClient.runAgent(
+          any(),
+          any(),
+          cancelToken: any(named: 'cancelToken'),
+          resumePolicy: any(named: 'resumePolicy'),
+          onReconnectStatus: any(named: 'onReconnectStatus'),
+        ),
+      ).thenAnswer(
+        (invocation) => _wrap(
+          Stream.fromIterable(
+            _reasonsThenYields(runId: _runIdOf(invocation)),
+          ),
+        ),
+      );
 
       final result = await yielding.runToCompletion(
         key: _key,
+        existingRunId: 'run-initial',
         userMessage: [const TextPart('Weather?')],
         toolExecutor: (_) async => _executedTools(),
       );
@@ -2045,6 +2122,34 @@ void main() {
       expect(parked.reason, equals(TerminalReason.cancelled));
       expect(parked.thinkingText, equals('weighing it'));
     });
+
+    for (final (name, tool) in <(String, List<ToolCallInfo> Function())>[
+      ('returns', _executedTools),
+      ('throws', () => throw StateError('tool failed')),
+    ]) {
+      test('a disposal leaves the run to the backend, though the tool $name',
+          () async {
+        stubRunAgent(stream: Stream.fromIterable(_reasonsThenYields()));
+        final executing = Completer<void>();
+        final finish = Completer<void>();
+        final ended = yielding.runToCompletion(
+          key: _key,
+          userMessage: [const TextPart('Weather?')],
+          toolExecutor: (_) async {
+            executing.complete();
+            await finish.future;
+            return tool();
+          },
+        );
+        await executing.future;
+
+        yielding.dispose();
+        finish.complete();
+
+        expect(await ended, isA<CancelledState>());
+        expect(runs.records.single.localStatus, isNull);
+      });
+    }
 
     test('the user stops it, and keeps what it was reasoning', () async {
       stubRunAgent(stream: Stream.fromIterable(_reasonsThenYields()));
@@ -2104,6 +2209,7 @@ void main() {
     test('a reset and then a dispose as the run starts waiting ends as reset',
         () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -2134,6 +2240,7 @@ void main() {
     test('a reset and then a dispose while a client tool runs ends as reset',
         () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -2166,6 +2273,7 @@ void main() {
     test('a reset while a client tool runs, then the tool fails, ends as reset',
         () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -2195,6 +2303,7 @@ void main() {
 
     test('cancelRun → CancelledState', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -2219,6 +2328,7 @@ void main() {
 
     test('startRun blocked during ToolYieldingState', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -2309,6 +2419,7 @@ void main() {
       //   - _driveToolLoop's catch routes a cancel-byproduct exception
       //     to CancelledState, not FailedState.
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -2379,7 +2490,7 @@ void main() {
         reason: 'cancelRun must transition to CancelledState immediately',
       );
 
-      resumeCreateRun.complete(_runInfo());
+      resumeCreateRun.complete(_runInfo(runId: _secondRunId));
       final result = await runFuture;
 
       expect(
@@ -2417,6 +2528,7 @@ void main() {
       // ToolYieldingState, re-running the tool up to maxToolDepth times
       // before failing on the depth guard.
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -2475,7 +2587,7 @@ void main() {
         reason: 'reset must transition to IdleState immediately',
       );
 
-      resumeCreateRun.complete(_runInfo());
+      resumeCreateRun.complete(_runInfo(runId: _secondRunId));
       final result = await runFuture;
 
       expect(
@@ -2499,6 +2611,7 @@ void main() {
       // The failure belongs to a resume the reset already abandoned, so it
       // is not the run failing.
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -2564,6 +2677,7 @@ void main() {
 
     test('cancelRun during submitToolOutputs await aborts', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -2593,7 +2707,7 @@ void main() {
       orchestrator.cancelRun();
 
       // Complete the createRun after cancellation.
-      resumeCompleter.complete(_runInfo());
+      resumeCompleter.complete(_runInfo(runId: _secondRunId));
       await Future<void>.delayed(Duration.zero);
 
       expect(orchestrator.currentState, isA<CancelledState>());
@@ -2798,8 +2912,9 @@ void main() {
   });
 
   group('AG-UI state round-trip', () {
-    test('_buildInput sends aguiState from cachedHistory to backend', () async {
+    test('sends the held aguiState to the backend', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -2821,10 +2936,10 @@ void main() {
         aguiState: const {'filter': 'docs', 'citations': <String>[]},
       );
 
+      runs.merge(RunStore.holding(_key.threadId, history));
       await orchestrator.startRun(
         key: _key,
         userMessage: [const TextPart('More')],
-        cachedHistory: history,
       );
       await Future<void>.delayed(Duration.zero);
 
@@ -2856,6 +2971,7 @@ void main() {
       // index must survive or cited ids stop resolving, and `document_filter`
       // must survive or document filtering silently stops.
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -2902,10 +3018,10 @@ void main() {
         },
       );
 
+      runs.merge(RunStore.holding(_key.threadId, history));
       await orchestrator.startRun(
         key: _key,
         userMessage: [const TextPart('More')],
-        cachedHistory: history,
       );
       await Future<void>.delayed(Duration.zero);
 
@@ -2938,6 +3054,7 @@ void main() {
       'state accumulated via StateSnapshotEvent survives to resume run',
       () async {
         orchestrator = RunOrchestrator(
+          runs: runs,
           llmProvider: AgUiLlmProvider(
             api: api,
             agUiStreamClient: agUiStreamClient,
@@ -2979,7 +3096,9 @@ void main() {
             );
           }
           // Second run: just complete.
-          return _wrap(Stream.fromIterable(_resumeTextEvents()));
+          return _wrap(
+            Stream.fromIterable(_resumeTextEvents(runId: _secondRunId)),
+          );
         });
 
         await orchestrator
@@ -3012,6 +3131,7 @@ void main() {
 
     test('state modified across multiple runs via runToCompletion', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -3056,7 +3176,7 @@ void main() {
           // Run 2: update state via new snapshot + yield tool again.
           return _wrap(
             Stream<BaseEvent>.fromIterable([
-              RunStartedEvent(threadId: 'thread-1', runId: _runId),
+              RunStartedEvent(threadId: 'thread-1', runId: _secondRunId),
               const StateSnapshotEvent(
                 snapshot: {
                   'turn': 2,
@@ -3072,12 +3192,14 @@ void main() {
                 delta: '{"city":"LA"}',
               ),
               const ToolCallEndEvent(toolCallId: 'tc-2'),
-              const RunFinishedEvent(threadId: 'thread-1', runId: _runId),
+              const RunFinishedEvent(threadId: 'thread-1', runId: _secondRunId),
             ]),
           );
         }
         // Run 3: complete.
-        return _wrap(Stream.fromIterable(_resumeTextEvents()));
+        return _wrap(
+          Stream.fromIterable(_resumeTextEvents(runId: '$_runId-3')),
+        );
       });
 
       final result = await orchestrator.runToCompletion(
@@ -3109,7 +3231,7 @@ void main() {
       // 3 calls total.
       expect(captured, hasLength(3));
 
-      // Run 1: initial state should be empty (no cachedHistory).
+      // Run 1: initial state should be empty (an empty store).
       final input1 = captured[0] as SimpleRunAgentInput;
       final state1 = input1.state as Map<String, dynamic>;
       expect(state1, isEmpty);
@@ -3130,8 +3252,10 @@ void main() {
       );
     });
 
-    test('empty state sent when no cachedHistory or snapshots', () async {
+    test('empty state sent when the store is empty and no snapshot came',
+        () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -3571,6 +3695,7 @@ void main() {
 
     test('extracts citations at ToolYieldingState', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -3614,6 +3739,7 @@ void main() {
 
     test('citations accumulate across tool-resume cycle', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -3659,7 +3785,7 @@ void main() {
         // stays session-cumulative.
         return _wrap(
           Stream<BaseEvent>.fromIterable([
-            RunStartedEvent(threadId: 'thread-1', runId: _runId),
+            RunStartedEvent(threadId: 'thread-1', runId: _secondRunId),
             const TextMessageStartEvent(messageId: 'msg-2'),
             const TextMessageContentEvent(messageId: 'msg-2', delta: 'Done'),
             ragDelta(
@@ -3670,7 +3796,7 @@ void main() {
               citations: ['chunk-2'],
             ),
             const TextMessageEndEvent(messageId: 'msg-2'),
-            const RunFinishedEvent(threadId: 'thread-1', runId: _runId),
+            const RunFinishedEvent(threadId: 'thread-1', runId: _secondRunId),
           ]),
         );
       });
@@ -3711,6 +3837,7 @@ void main() {
       // makes this the case where a lost merge is silent: the citation renders
       // with its text intact and its image missing.
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -3762,7 +3889,7 @@ void main() {
         }
         return _wrap(
           Stream<BaseEvent>.fromIterable([
-            RunStartedEvent(threadId: 'thread-1', runId: _runId),
+            RunStartedEvent(threadId: 'thread-1', runId: _secondRunId),
             const TextMessageStartEvent(messageId: 'msg-2'),
             const TextMessageContentEvent(messageId: 'msg-2', delta: 'Done'),
             StateSnapshotEvent(
@@ -3783,7 +3910,7 @@ void main() {
               },
             ),
             const TextMessageEndEvent(messageId: 'msg-2'),
-            const RunFinishedEvent(threadId: 'thread-1', runId: _runId),
+            const RunFinishedEvent(threadId: 'thread-1', runId: _secondRunId),
           ]),
         );
       });
@@ -3812,6 +3939,7 @@ void main() {
 
     test('duplicate chunks across segments are deduplicated', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -3859,7 +3987,7 @@ void main() {
         // Invocation 2 re-cites chunk-2 (duplicate) and adds chunk-3.
         return _wrap(
           Stream<BaseEvent>.fromIterable([
-            RunStartedEvent(threadId: 'thread-1', runId: _runId),
+            RunStartedEvent(threadId: 'thread-1', runId: _secondRunId),
             const TextMessageStartEvent(messageId: 'msg-2'),
             const TextMessageContentEvent(
               messageId: 'msg-2',
@@ -3874,7 +4002,7 @@ void main() {
               citations: ['chunk-2', 'chunk-3'],
             ),
             const TextMessageEndEvent(messageId: 'msg-2'),
-            const RunFinishedEvent(threadId: 'thread-1', runId: _runId),
+            const RunFinishedEvent(threadId: 'thread-1', runId: _secondRunId),
           ]),
         );
       });
@@ -3917,25 +4045,25 @@ void main() {
 
       orchestrator.reset();
 
-      stubRunAgent(stream: Stream.fromIterable(_happyPathEvents()));
+      stubRunAgent(
+        stream: Stream.fromIterable(_happyPathEvents(runId: _secondRunId)),
+      );
       await orchestrator
           .startRun(key: _key, userMessage: [const TextPart('Hi')]);
       await Future<void>.delayed(Duration.zero);
 
       expect(orchestrator.currentState, isA<CompletedState>());
       final completed = orchestrator.currentState as CompletedState;
-      final entry = completed.conversation.messageStates.values.first;
+      final entry = completed.conversation.messageStates.values.last;
       expect(entry.sourceReferences, isEmpty);
     });
 
     test("does not leak a prior turn's citations into the next turn", () async {
       // Two turns back-to-back with no reset between them. Turn 1 cites
       // chunk-1; turn 2 cites nothing, but chunk-1 is still in turn 2's
-      // cumulative citation_index. The turn accumulator is cleared at turn
-      // start, so turn 2 shows no sources — otherwise turn 1's id would
-      // resolve against turn 2's state and leak in. This isolates the
-      // turn-start clear: reset and syncToThread also null _userMessageId
-      // (short-circuiting resolve), so only a back-to-back run exercises it.
+      // cumulative citation_index. A turn starts with no citations, so turn
+      // 2 shows no sources. Otherwise turn 1's id would resolve against turn
+      // 2's state and leak in.
       stubCreateRun();
       stubRunAgent(stream: Stream.fromIterable(citationEvents()));
 
@@ -3946,7 +4074,7 @@ void main() {
 
       stubRunAgent(
         stream: Stream.fromIterable(<BaseEvent>[
-          RunStartedEvent(threadId: 'thread-1', runId: _runId),
+          RunStartedEvent(threadId: 'thread-1', runId: _secondRunId),
           StateSnapshotEvent(
             snapshot: {
               'rag': {
@@ -3958,7 +4086,7 @@ void main() {
           const TextMessageStartEvent(messageId: 'msg-2'),
           const TextMessageContentEvent(messageId: 'msg-2', delta: 'Answer'),
           const TextMessageEndEvent(messageId: 'msg-2'),
-          const RunFinishedEvent(threadId: 'thread-1', runId: _runId),
+          const RunFinishedEvent(threadId: 'thread-1', runId: _secondRunId),
         ]),
       );
       await orchestrator
@@ -3967,7 +4095,7 @@ void main() {
 
       expect(orchestrator.currentState, isA<CompletedState>());
       final completed = orchestrator.currentState as CompletedState;
-      final entry = completed.conversation.messageStates.values.first;
+      final entry = completed.conversation.messageStates.values.last;
       expect(entry.sourceReferences, isEmpty);
     });
 
@@ -4441,6 +4569,7 @@ void main() {
       ToolCallInfo Function(ToolCallInfo) execute,
     ) async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -4482,7 +4611,7 @@ void main() {
                     const TextMessageEndEvent(messageId: 't'),
                     const RunFinishedEvent(threadId: 'thread-1', runId: _runId),
                   ]
-                : _resumeTextEvents(),
+                : _resumeTextEvents(runId: _secondRunId),
           ),
         );
       });
@@ -4516,6 +4645,99 @@ void main() {
           },
       ];
     }
+
+    test(
+        'a resume carries its own turn when another run was loaded while it '
+        'streamed', () async {
+      RunRecord stored(
+        String runId,
+        List<Message> input, {
+        required bool finished,
+      }) =>
+          RunRecord(
+            runId: runId,
+            parentRunId: null,
+            input: [for (final message in input) message.toJson()],
+            state: {'sentTo': runId},
+            events: [
+              if (finished)
+                for (final event in <BaseEvent>[
+                  RunStartedEvent(threadId: 'thread-1', runId: runId),
+                  TextMessageStartEvent(messageId: 'a-$runId'),
+                  TextMessageContentEvent(messageId: 'a-$runId', delta: 'Yes'),
+                  TextMessageEndEvent(messageId: 'a-$runId'),
+                  RunFinishedEvent(threadId: 'thread-1', runId: runId),
+                ])
+                  DecodedEvent(event, const {}),
+            ],
+            created: DateTime.utc(2026),
+            finished: finished,
+          );
+      final earlierQuestion = UserMessage(id: 'q-earlier', content: 'Before?');
+      final earlier = stored('run-0', [earlierQuestion], finished: true);
+      runs.merge(RunStore('thread-1', records: [earlier]));
+      orchestrator = RunOrchestrator(
+        runs: runs,
+        llmProvider: AgUiLlmProvider(
+          api: api,
+          agUiStreamClient: agUiStreamClient,
+        ),
+        toolRegistry: _registryWith(),
+        logger: logger,
+      );
+      stubCreateRun();
+      final first = StreamController<BaseEvent>();
+      final sent = <SimpleRunAgentInput>[];
+      when(
+        () => agUiStreamClient.runAgent(
+          any(),
+          any(),
+          cancelToken: any(named: 'cancelToken'),
+          resumePolicy: any(named: 'resumePolicy'),
+          onReconnectStatus: any(named: 'onReconnectStatus'),
+        ),
+      ).thenAnswer((call) {
+        sent.add(call.positionalArguments[1] as SimpleRunAgentInput);
+        return _wrap(
+          sent.length == 1
+              ? first.stream
+              : Stream.fromIterable(_resumeTextEvents(runId: _secondRunId)),
+        );
+      });
+
+      final ended = orchestrator.runToCompletion(
+        key: _key,
+        userMessage: [const TextPart('Weather?')],
+        toolExecutor: (_) async => _executedTools(),
+      );
+      final events = _toolCallEvents();
+      events.take(events.length - 1).forEach(first.add);
+      await pumpEventQueue();
+      runs.merge(
+        RunStore(
+          'thread-1',
+          records: [
+            earlier,
+            stored(_runId, const [], finished: false),
+            stored(
+              'run-elsewhere',
+              [UserMessage(id: 'q-elsewhere', content: 'Elsewhere?')],
+              finished: true,
+            ),
+          ],
+        ),
+      );
+      first.add(events.last);
+      unawaited(first.close());
+      expect(await ended, isA<CompletedState>());
+
+      final resumed = sent.last;
+      expect(
+        [for (final message in resumed.messages!) message.toJson()['content']],
+        ['Before?', 'Yes', 'Weather?', isNull, '72°F, sunny'],
+      );
+      expect(resumed.state, {'sentTo': 'run-0'});
+    });
 
     test('a resume sends the result after the text that followed its call',
         () async {
@@ -4611,12 +4833,15 @@ void main() {
           _ => fail('expected a run that did not finish, got $state'),
         };
 
-    // Cut off before the state snapshot that would record the search.
+    // Without a terminal event, what a run streamed is not sent again.
     test('keeps only what it was sent when stopped', () async {
       final (state, sent) = await endRun((_) => orchestrator.cancelRun());
 
       expect(state, isA<CancelledState>());
-      expect(transcriptOf(state), sent);
+      expect(
+        transcriptOf(state).map((m) => m.toJson()),
+        sent.map((m) => m.toJson()),
+      );
     });
 
     test('keeps only what it was sent when its stream broke off', () async {
@@ -4625,10 +4850,29 @@ void main() {
       );
 
       expect(state, isA<FailedState>());
-      expect(transcriptOf(state), sent);
+      expect(
+        transcriptOf(state).map((m) => m.toJson()),
+        sent.map((m) => m.toJson()),
+      );
     });
 
-    test('keeps what it streamed when stopped after its state snapshot',
+    test('lacks its reply when a lost connection broke its stream', () async {
+      await endRun(
+        (c) => c.addError(const NetworkException(message: 'connection reset')),
+      );
+
+      expect(runs.lacksLatestRun, isTrue);
+    });
+
+    test('lacks nothing a reload can bring when its stream just ended',
+        () async {
+      await endRun((c) => unawaited(c.close()));
+
+      expect(orchestrator.currentState, isA<FailedState>());
+      expect(runs.lacksLatestRun, isFalse);
+    });
+
+    test('keeps only what it was sent when stopped after its state snapshot',
         () async {
       final (state, sent) = await endRun((c) {
         c.add(finalState);
@@ -4641,7 +4885,7 @@ void main() {
       expect(state, isA<CancelledState>());
       expect(
         transcriptOf(state).map((m) => m.id),
-        [...sent.map((m) => m.id), 'p', 'r'],
+        sent.map((m) => m.id),
       );
     });
 

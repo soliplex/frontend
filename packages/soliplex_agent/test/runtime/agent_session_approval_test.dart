@@ -57,6 +57,7 @@ AgentSession _createSession({
   final api = _MockSoliplexApi();
   final agUi = _MockAgUiStreamClient();
   final orchestrator = RunOrchestrator(
+    runs: RunStore('thread-1'),
     llmProvider: AgUiLlmProvider(api: api, agUiStreamClient: agUi),
     toolRegistry: const ToolRegistry(),
     logger: logger,

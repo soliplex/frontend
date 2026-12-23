@@ -1,49 +1,46 @@
-import 'package:meta/meta.dart';
 import 'package:soliplex_client/soliplex_client.dart'
-    show StateBus, ThreadHistory;
+    show RunFoldObserver, RunStore, StateBus, ThreadHistory;
 
-/// Per-thread state owned by `AgentRuntime` and keyed by `ThreadKey`.
-///
-/// Replaces the old `_threadHistories: Map<String, ThreadHistory>`
-/// cache with a richer per-thread bundle that survives session
-/// boundaries.
-///
-/// Phase 1 step 3a introduces this type. Subsequent steps evolve its
-/// fields:
-///
-/// - 3a (this commit): introduces `bus` and keeps `history` so the
-///   existing resume-from-prior-session pathway keeps working.
-/// - 3c–3d: `bus` becomes the canonical writer/reader for AG-UI
-///   state events.
-/// - 3e–3f: `Conversation` (currently transient on the session) moves
-///   here, so `history` is replaced by a per-thread `Conversation`
-///   reference.
-///
-/// Plan reference: `docs/plans/reactive-bus-redesign.md` (Phase 1 step 3).
-@immutable
+/// Per-thread state owned by `AgentRuntime` and keyed by `ThreadKey`. It
+/// outlives the thread's sessions.
 class ThreadState {
-  /// Constructs a per-thread bundle with a fresh [bus] and no history.
+  /// Constructs the state of thread [threadId], with no runs.
   ///
   /// The [bus] is owned by the [ThreadState]; disposing the state
   /// disposes the bus.
-  ThreadState({StateBus? bus, this.history}) : bus = bus ?? StateBus();
+  ThreadState(String threadId) : runs = RunStore(threadId);
 
   /// Per-thread reactive document. AG-UI events feed in via
   /// [StateBus.setAgentState] and [StateBus.update]; surfaces read
   /// via [StateBus.project].
-  final StateBus bus;
+  final StateBus bus = StateBus();
 
-  /// Cached AG-UI state + messages from a prior session on this
-  /// thread, used to seed a new session's resume path. Step 3e
-  /// removes the `aguiState` field (the bus is canonical); step 3f
-  /// folds the remaining fields into a per-thread `Conversation`.
-  final ThreadHistory? history;
+  /// The thread's runs, read from the backend and streamed here: what the
+  /// thread shows, and what its next send carries.
+  final RunStore runs;
 
-  /// Returns a copy with a different [history]. The underlying [bus]
-  /// is preserved across mutations because it carries the live
-  /// signal subscriptions.
-  ThreadState withHistory(ThreadHistory? next) =>
-      ThreadState(bus: bus, history: next);
+  /// The thread's initial run while nothing has been sent on it, as far as the
+  /// backend and [runs] say: from the newest [load], or from the thread's
+  /// creation. A send takes it, so two sends do not share it, and gives it back
+  /// when it fails with nothing sent on it.
+  String? unusedInitialRunId;
+
+  /// Merges [read], the thread's runs as the backend has them now, into [runs]
+  /// and returns what they come to, with [observer] told each run. A run
+  /// stopped here stays stopped until the backend has finished it.
+  ThreadHistory load(RunStore read, {required RunFoldObserver? observer}) {
+    runs.merge(read);
+    final history = runs.read(observer: observer);
+    if (history.aguiState.isNotEmpty) bus.setAgentState(history.aguiState);
+    final unused = read.unusedInitialRunId;
+    unusedInitialRunId = unused == null || wasSentOn(unused) ? null : unused;
+    return history;
+  }
+
+  /// Whether [runs] holds something sent on run [runId]. A second send on it
+  /// would replace the record of the first.
+  bool wasSentOn(String runId) =>
+      runs.records.any((run) => run.runId == runId && run.wasSent);
 
   /// Tear down. Disposes the underlying [bus]. Idempotent — the bus's
   /// own [StateBus.dispose] guards against double-dispose internally.

@@ -100,12 +100,11 @@ class ContextUsageController {
 
   /// Takes the transcript and measurement of a freshly loaded [history].
   ///
-  /// The history is what the next send carries — it seeds the runtime — so
-  /// its transcript is taken unless the one held is longer, and its
-  /// measurement unless the one held covers more. Of every transcript the
-  /// reading receives, only this one can arrive out of order: it is fetched
-  /// when the thread opens and may land after a send, missing what the send
-  /// added.
+  /// The history is what the next send carries, runs that ended here
+  /// included, so its transcript is taken even when it is shorter: a run sent
+  /// from another device can leave a turn out. The measurement held goes with
+  /// the transcript it covered, unless it is the newest run's own, which the
+  /// history may have been read too early to carry.
   void historyLoaded(ThreadHistory history) {
     if (_disposed) return;
     final latest = history.latestMeasurement;
@@ -121,9 +120,9 @@ class ContextUsageController {
       );
     }
     batch(() {
-      if (history.transcript.messages.length >=
-          _transcript.value.messages.length) {
-        _transcript.value = history.transcript;
+      _transcript.value = history.transcript;
+      if (_measured.value?.usage.runId != history.transcript.lastRunId) {
+        _measured.value = null;
       }
       _adopt(latest);
     });
@@ -222,9 +221,19 @@ class ContextUsageController {
       return;
     }
 
+    // A load can have replaced the conversation the run counted.
+    if (!_goesOnFrom(transcript)) return;
     _adopt(
       MeasuredRun(usage: found, coveredMessages: transcript.messages.length),
     );
+  }
+
+  /// Whether the transcript held starts with [earlier].
+  bool _goesOnFrom(Transcript earlier) {
+    final last = earlier.messages.length - 1;
+    final held = _transcript.value.messages;
+    return last < 0 ||
+        last < held.length && held[last].id == earlier.messages[last].id;
   }
 
   /// Takes the [transcript] of a send that ended with no count to read.

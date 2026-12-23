@@ -14,6 +14,8 @@ import 'package:soliplex_client/soliplex_client.dart'
         SoliplexApi,
         UrlBuilder,
         WorkdirFile;
+import 'package:soliplex_client/src/application/run_store.dart'
+    show ThreadListing;
 import 'package:soliplex_logging/soliplex_logging.dart' show LoggerFactory;
 
 import 'package:flutter/material.dart';
@@ -33,8 +35,8 @@ ReadonlySignal<Map<String, ServerEntry>> emptyServers() =>
 /// `ThreadViewState.followRun` for a view whose history never reports a run
 /// in progress. It throws if called, but the view catches the throw, so a test
 /// that does meet a run in progress does not fail on it.
-Future<AgentSession> neverFollowed(RunInProgress run) =>
-    throw StateError('Unexpected run in progress: ${run.runId}');
+Future<AgentSession> neverFollowed(String runId) =>
+    throw StateError('Unexpected run in progress: $runId');
 
 /// Minimal app identity for widget tests: a trivial inline logo (no asset
 /// loading) plus a placeholder name.
@@ -440,8 +442,17 @@ class FakeSoliplexApi extends SoliplexApi {
 
   /// How many times [getRoomsStats] was invoked, for coalesce assertions.
   int getRoomsStatsCallCount = 0;
+
+  /// What the next loads read. Null reads [nextThreadHistory] instead.
+  RunStore? nextThreadRuns;
+
+  /// What the thread holds when it has no runs.
   ThreadHistory? nextThreadHistory;
   Exception? nextThreadHistoryError;
+
+  /// When set, [getThreadRuns] awaits this before returning, letting a test
+  /// hold a thread's load in flight.
+  Completer<void>? threadRunsGate;
   (ThreadInfo, Map<String, dynamic>)? nextCreateThread;
   Exception? nextCreateThreadError;
 
@@ -677,16 +688,19 @@ class FakeSoliplexApi extends SoliplexApi {
   }
 
   @override
-  Future<ThreadHistory> getThreadHistory(
+  Future<RunStore> getThreadRuns(
     String roomId,
     String threadId, {
     CancelToken? cancelToken,
-    RunFoldObserver? observer,
   }) async {
+    if (threadRunsGate case final gate?) await gate.future;
     if (nextThreadHistoryError != null) throw nextThreadHistoryError!;
-    if (nextThreadHistory != null) return nextThreadHistory!;
-    throw StateError(
-        'FakeSoliplexApi: set nextThreadHistory or nextThreadHistoryError');
+    if (nextThreadRuns case final runs?) return runs;
+    if (nextThreadHistory case final history?) {
+      return RunStore.holding(threadId, history);
+    }
+    throw StateError('FakeSoliplexApi: set nextThreadRuns, nextThreadHistory '
+        'or nextThreadHistoryError');
   }
 
   /// The profiles [getSseDeliveryProfiles] answers with.
@@ -1021,11 +1035,92 @@ class RecordingAgUiStreamClient extends FakeAgUiStreamClient {
   }
 }
 
+/// A thread whose only run is [runId], asked [question] and still going on the
+/// backend, as the API reads it.
+RunStore threadWithRunInProgress({
+  required String runId,
+  required UserMessage question,
+}) =>
+    RunStore(
+      'thread-1',
+      records: [
+        RunRecord(
+          runId: runId,
+          parentRunId: null,
+          input: [
+            question.toJson(),
+          ],
+          state: const {},
+          events: const [],
+          created: DateTime.utc(2026),
+          finished: false,
+        ),
+      ],
+    );
+
+/// Thread [threadId] as the backend lists it before anything is sent on its
+/// initial run, [runId].
+RunStore threadWithUnusedRun(String threadId, String runId) => RunStore(
+      threadId,
+      listing: ThreadListing(
+        documentFilter: null,
+        databaseSources: null,
+        scopeWarnings: const {},
+        latestUsage: null,
+        unusedInitialRunId: runId,
+      ),
+      records: [
+        RunRecord(
+          runId: runId,
+          parentRunId: null,
+          input: const [],
+          state: const {},
+          events: const [],
+          created: DateTime.utc(2026),
+          finished: false,
+        ),
+      ],
+    );
+
+/// A thread whose only run, [runId], is finished and was asked `Hello`, as the
+/// API reads it: whole, or [lacking] its events to a lost connection.
+RunStore threadWithFinishedRun({
+  required bool lacking,
+  String runId = 'run-1',
+}) =>
+    RunStore(
+      'thread-1',
+      records: [
+        RunRecord(
+          runId: runId,
+          parentRunId: null,
+          input: [UserMessage(id: 'u-1', content: 'Hello').toJson()],
+          state: const {},
+          events: [
+            if (!lacking)
+              for (final event in [
+                RunStartedEvent(threadId: 'thread-1', runId: runId),
+                TextMessageStartEvent(messageId: 'a-1'),
+                TextMessageContentEvent(messageId: 'a-1', delta: 'Hi there'),
+                TextMessageEndEvent(messageId: 'a-1'),
+                RunFinishedEvent(threadId: 'thread-1', runId: runId),
+              ])
+                DecodedEvent(event, const {}),
+          ],
+          created: DateTime.utc(2026),
+          finished: true,
+          fetchError: lacking
+              ? const NetworkException(message: 'Connection failed')
+              : null,
+        ),
+      ],
+    );
+
 /// Stream client for a thread with a run still going on the backend: the
 /// test feeds that run's events through [followed], and every send's input
 /// is kept, as [RecordingAgUiStreamClient] keeps it.
 class FollowableAgUiStreamClient extends RecordingAgUiStreamClient {
-  final followed = StreamController<DecodeOutcome>();
+  StreamController<DecodeOutcome> followed = StreamController<DecodeOutcome>();
 
   @override
   Stream<DecodeOutcome> followRun(

@@ -72,6 +72,7 @@ class IntegrationHarness {
     ToolRegistry toolRegistry = const ToolRegistry(),
   }) {
     return RunOrchestrator(
+      runs: RunStore('thread-1'),
       llmProvider: AgUiLlmProvider(
         api: api,
         agUiStreamClient: agUiStreamClient,

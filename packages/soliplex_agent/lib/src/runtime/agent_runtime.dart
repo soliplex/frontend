@@ -8,7 +8,6 @@ import 'package:soliplex_agent/src/orchestration/ag_ui_llm_provider.dart';
 import 'package:soliplex_agent/src/orchestration/agent_llm_provider.dart';
 import 'package:soliplex_agent/src/orchestration/forwarded_props_resolver.dart';
 import 'package:soliplex_agent/src/orchestration/run_orchestrator.dart';
-import 'package:soliplex_agent/src/orchestration/run_state.dart';
 import 'package:soliplex_agent/src/runtime/agent_session.dart';
 import 'package:soliplex_agent/src/runtime/agent_session_state.dart';
 import 'package:soliplex_agent/src/runtime/server_connection.dart';
@@ -17,7 +16,7 @@ import 'package:soliplex_agent/src/runtime/session_extension.dart';
 import 'package:soliplex_agent/src/runtime/thread_state.dart';
 import 'package:soliplex_agent/src/tools/tool_registry_resolver.dart';
 import 'package:soliplex_client/soliplex_client.dart'
-    show MessagePart, RunInProgress, ThreadHistory;
+    show MessagePart, RunStore, ThreadHistory;
 import 'package:soliplex_logging/soliplex_logging.dart';
 
 /// Facade for spawning and coordinating multiple [AgentSession]s.
@@ -98,17 +97,10 @@ class AgentRuntime {
 
   /// Per-thread state, keyed by full [ThreadKey].
   ///
-  /// Replaces the prior `_threadHistories: Map<String, ThreadHistory>`
-  /// cache (Phase 1 step 3a). Each entry owns a `StateBus` that survives
-  /// session boundaries within the thread's lifetime, plus the cached
-  /// `ThreadHistory` used to seed resume paths.
+  /// Each entry owns a `StateBus` and the thread's `RunStore`, which survive
+  /// session boundaries within the thread's lifetime.
   final Map<ThreadKey, ThreadState> _threadStates = {};
 
-  /// Each thread's initial run while nothing has been sent on it: from its
-  /// seeded history, or from the thread [spawn] created. A send takes it, so
-  /// two sends do not share it, and gives it back unless the send succeeds
-  /// (see [_returnInitialRunUnlessSucceeded]).
-  final Map<ThreadKey, String> _unusedInitialRunIds = {};
   final _spawnQueue = <Completer<void>>[];
   final StreamController<List<AgentSession>> _sessionController =
       StreamController<List<AgentSession>>.broadcast();
@@ -149,44 +141,15 @@ class AgentRuntime {
     Map<String, dynamic> aguiState,
   ) {
     if (aguiState.isEmpty) return;
-    final state = _threadStateFor(key);
+    final state = ensureThreadState(key);
     state.bus.setAgentState(aguiState);
-    _threadStates[key] = state.withHistory(
-      ThreadHistory(messages: const [], aguiState: aguiState),
+    state.runs.merge(
+      RunStore.holding(
+        key.threadId,
+        ThreadHistory(messages: const [], aguiState: aguiState),
+      ),
     );
   }
-
-  /// Stores full thread history loaded from the server.
-  ///
-  /// Call this when thread history is fetched (e.g. when selecting an
-  /// existing thread) so that the next [spawn] on that thread sends its
-  /// [ThreadHistory.transcript] as the thread's history, with its
-  /// [ThreadHistory.aguiState]. [ThreadHistory.messages] are for display
-  /// and are not sent, so a history built by hand from messages sends none.
-  /// When the history has a [ThreadHistory.unusedInitialRunId], the next
-  /// [spawn] on that thread runs on it instead of creating a run, and a
-  /// [spawn] that does not succeed leaves it to the one after.
-  ///
-  /// Phase 1 step 3a — keyed by full [ThreadKey] (was bare `threadId`).
-  void seedThreadHistory(ThreadKey key, ThreadHistory history) {
-    final state = _threadStateFor(key);
-    if (history.aguiState.isNotEmpty) {
-      state.bus.setAgentState(history.aguiState);
-    }
-    _threadStates[key] = state.withHistory(history);
-    final unusedInitialRunId = history.unusedInitialRunId;
-    if (unusedInitialRunId == null) {
-      _unusedInitialRunIds.remove(key);
-    } else {
-      _unusedInitialRunIds[key] = unusedInitialRunId;
-    }
-  }
-
-  /// Returns the per-thread state for [key], creating a fresh
-  /// [ThreadState] if none has been registered yet. Internal helper —
-  /// callers outside the runtime should use the seed APIs above.
-  ThreadState _threadStateFor(ThreadKey key) =>
-      _threadStates[key] ??= ThreadState();
 
   /// Returns the per-thread state for [key], or `null` if no state has
   /// been registered. Read-only public accessor for consumers that
@@ -197,7 +160,8 @@ class AgentRuntime {
   /// been registered yet. Used by [AgentSession.bus] to ensure a
   /// session always has a bus to write into, even when no prior
   /// `seedThreadState` call has happened.
-  ThreadState ensureThreadState(ThreadKey key) => _threadStateFor(key);
+  ThreadState ensureThreadState(ThreadKey key) =>
+      _threadStates[key] ??= ThreadState(key.threadId);
 
   /// Spawns a new agent session.
   ///
@@ -208,6 +172,9 @@ class AgentRuntime {
   /// When [parent] is provided, the new session is registered as a child
   /// of that parent. Cancelling or disposing the parent will cascade to
   /// all children.
+  ///
+  /// A thread takes one session at a time: one spawned while another runs in
+  /// [threadId] is sent the turn that one has so far.
   ///
   /// With [a2uiUserAction], the session answers what the user did on an A2UI
   /// surface in [threadId], and [prompt] must be empty: see
@@ -228,23 +195,23 @@ class AgentRuntime {
     _guardSpawnDepth(parent);
     final depth = parent == null ? 0 : parent.depth + 1;
     final key = await _resolveThread(roomId, threadId);
-    final history = _threadStates[key]?.history;
     final session = await _buildSession(
       key: key,
       roomId: roomId,
       ephemeral: ephemeral,
       depth: depth,
     );
-    final existingRunId = _unusedInitialRunIds.remove(key);
+    final thread = ensureThreadState(key);
+    final existingRunId = thread.unusedInitialRunId;
+    thread.unusedInitialRunId = null;
     if (existingRunId != null) {
-      _returnInitialRunUnlessSucceeded(session, existingRunId);
+      _returnInitialRunIfUnused(session, thread, existingRunId);
     }
     return _launch(
       session,
       () => session.start(
         userMessage: prompt,
         existingRunId: existingRunId,
-        cachedHistory: history,
         stateOverlay: stateOverlay,
         a2uiUserAction: a2uiUserAction,
       ),
@@ -282,17 +249,16 @@ class AgentRuntime {
     return session;
   }
 
-  /// Follows [run], already going on the backend in thread [threadId], in a
-  /// new session, as [spawn] starts one: it takes a concurrency slot, and once
-  /// it ends, the thread's history it ended with is what the next [spawn] on
-  /// the thread sends.
+  /// Follows run [runId], already going on the backend in thread [threadId], in
+  /// a new session, as [spawn] starts one: it takes a concurrency slot, and
+  /// once it ends, the next [spawn] on the thread sends the conversation it
+  /// left.
   ///
-  /// Creates no thread and no run; the session's conversation is the thread's
-  /// cached history with [run]'s user message.
+  /// Creates no thread and no run; the thread's loaded runs list [runId].
   Future<AgentSession> follow({
     required String roomId,
     required String threadId,
-    required RunInProgress run,
+    required String runId,
   }) async {
     _guardNotDisposed();
     await _waitForSlot();
@@ -303,10 +269,9 @@ class AgentRuntime {
       ephemeral: false,
       depth: 0,
     );
-    final history = _threadStates[key]?.history;
     return _launch(
       session,
-      () => session.follow(run: run, cachedHistory: history),
+      () => session.follow(runId: runId),
       parent: null,
       timeout: null,
       autoDispose: false,
@@ -361,7 +326,6 @@ class AgentRuntime {
       state.dispose();
     }
     _threadStates.clear();
-    _unusedInitialRunIds.clear();
     _sessionsSignal.dispose();
     unawaited(_sessionController.close());
   }
@@ -407,19 +371,23 @@ class AgentRuntime {
   // Thread resolution
   // ---------------------------------------------------------------------------
 
-  /// Gives [runId], the initial run [session] is sent on, back to the
-  /// thread's next send unless [session] succeeds or the thread holds an
-  /// unused initial run again (seeded meanwhile). A seed that reported none
-  /// does not stop it: the id is given back anyway, which costs the next
-  /// send at most a refusal and a re-read. A send that fails or is stopped
-  /// may have
-  /// started the run; the next send on it is then refused, and the provider
-  /// sends it on a run of its own (see `AgUiLlmProvider.startRun`).
-  void _returnInitialRunUnlessSucceeded(AgentSession session, String runId) {
+  /// Gives [runId], the initial run [session] is sent on, back to [thread]'s
+  /// next send when [session] fails without sending anything on it, unless the
+  /// thread holds an unused initial run again (loaded meanwhile). A load that
+  /// reported none does not stop it: the id is given back anyway, which costs
+  /// the next send at most a refusal and a re-read. A session that succeeds
+  /// used the run, or found it started and used one of its own. A send that
+  /// fails or is stopped may have started the run, and the next send on it
+  /// would replace the record that holds its message.
+  void _returnInitialRunIfUnused(
+    AgentSession session,
+    ThreadState thread,
+    String runId,
+  ) {
     unawaited(
       session.result.then((result) {
-        if (result is AgentSuccess) return;
-        _unusedInitialRunIds[session.threadKey] ??= runId;
+        if (result is AgentSuccess || thread.wasSentOn(runId)) return;
+        thread.unusedInitialRunId ??= runId;
       }),
     );
   }
@@ -435,7 +403,7 @@ class AgentRuntime {
       seedThreadState(key, initialAguiState);
     }
     if (threadInfo.hasInitialRun) {
-      _unusedInitialRunIds[key] = threadInfo.initialRunId;
+      ensureThreadState(key).unusedInitialRunId = threadInfo.initialRunId;
     }
     return key;
   }
@@ -460,6 +428,7 @@ class AgentRuntime {
       llmProvider: _llmProvider,
       toolRegistry: toolRegistry,
       logger: _logger,
+      runs: ephemeral ? _ephemeralRuns(key) : ensureThreadState(key).runs,
       forwardedProps: _forwardedProps,
     );
     return AgentSession(
@@ -472,6 +441,14 @@ class AgentRuntime {
       coordinator: coordinator,
       logger: _logger,
     );
+  }
+
+  /// A store of its own for an ephemeral session on [key], holding what the
+  /// thread holds now: nothing the session does reaches the thread's next send.
+  RunStore _ephemeralRuns(ThreadKey key) {
+    final runs = RunStore(key.threadId);
+    if (_threadStates[key] case final state?) runs.merge(state.runs);
+    return runs;
   }
 
   Future<List<SessionExtension>> _createExtensions() async {
@@ -518,12 +495,6 @@ class AgentRuntime {
     unawaited(
       future.then((_) async {
         if (_disposed) return;
-        if (!session.isDisposed) {
-          // Skip when the session's owner has already torn it down:
-          // _captureThreadHistory reads session.runState.value, and
-          // session.dispose() disposes that signal.
-          _captureThreadHistory(session);
-        }
         if (autoDispose) {
           await _handleSessionComplete(session);
         } else {
@@ -553,35 +524,6 @@ class AgentRuntime {
     }
     session.dispose();
     _removeSession(session);
-  }
-
-  /// Captures conversation state from a completed, cancelled or failed session
-  /// so subsequent spawns on the same thread automatically include prior
-  /// context.
-  void _captureThreadHistory(AgentSession session) {
-    if (session.ephemeral) return;
-    final state = session.runState.value;
-    final conversation = switch (state) {
-      CompletedState(:final conversation) => conversation,
-      CancelledState(:final conversation) => conversation,
-      FailedState(:final conversation) => conversation,
-      _ => null,
-    };
-    if (conversation == null) return;
-    final history = ThreadHistory(
-      messages: conversation.messages,
-      aguiState: conversation.aguiState,
-      aguiStateIncomplete: conversation.aguiStateIncomplete,
-      messageStates: conversation.messageStates,
-      // How each run ended lives only here: no message carries it, and the
-      // backend has nothing to replay it from. Dropping it loses the tile
-      // that a run with nothing else to show for itself renders its work on.
-      runOutcomes: conversation.runOutcomes,
-      transcript: conversation.transcript,
-    );
-    final key = session.threadKey;
-    final threadState = _threadStateFor(key);
-    _threadStates[key] = threadState.withHistory(history);
   }
 
   // ---------------------------------------------------------------------------

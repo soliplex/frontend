@@ -15,9 +15,9 @@ Set<ThreadStateWarning> citationStateWarnings(Map<String, dynamic> state) => {
 /// the cached state, which is what the next run is seeded from. The saved
 /// search scope keeps the verdict the loaded history's run-input readers
 /// reached ([ThreadHistory.storedStateWarnings]): the replayed state can be an
-/// older run's. A history captured from a finished run carries no scope
+/// older run's. Once a send clears the scope, `RunStore.open` drops that
 /// verdict. Whether the state is incomplete is the history's own
-/// [ThreadHistory.aguiStateIncomplete], which a captured history carries too.
+/// [ThreadHistory.aguiStateIncomplete].
 Set<ThreadStateWarning> outgoingStateWarnings(ThreadHistory history) => {
       if (RagSnapshot.carriesNonIdCitations(history.aguiState))
         ThreadStateWarning.legacyCitations,

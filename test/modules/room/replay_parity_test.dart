@@ -16,8 +16,8 @@ import '../../helpers/live_session.dart';
 import '../../helpers/test_logger.dart';
 
 // A run reaches the timeline by two paths: live, as `RunOrchestrator` folds the
-// stream, and on reload, as `SoliplexApi.getThreadHistory` replays what the
-// backend stored. Each case here feeds the same events to both and expects the
+// stream, and on reload, as `RunStore.read` folds what the backend
+// stored. Each case here feeds the same events to both and expects the
 // same messages, transcript, message states, run outcomes and execution bands.
 // Data only: how the room lays them out is `live_reload_parity_test.dart`.
 
@@ -247,6 +247,7 @@ void main() {
       return streams.removeAt(0);
     });
     final orchestrator = RunOrchestrator(
+      runs: RunStore('thread-1'),
       llmProvider: AgUiLlmProvider(api: api, agUiStreamClient: streamClient),
       toolRegistry: toolRegistry,
       logger: testLogger('orchestrator'),

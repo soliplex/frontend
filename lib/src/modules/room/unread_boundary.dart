@@ -16,7 +16,7 @@ final class BoundaryPending extends UnreadBoundary {
 
 /// The read state is known. [anchorId] is the last message the user had already
 /// seen (null when there is no prior anchor, so no line is drawn); the divider
-/// sits just after it.
+/// sits after it, below any outcome reported beside it.
 final class BoundaryResolved extends UnreadBoundary {
   const BoundaryResolved(this.anchorId);
 
@@ -25,18 +25,24 @@ final class BoundaryResolved extends UnreadBoundary {
 
 /// The id of the first unread message, given [boundaryAnchorId] — the id of the
 /// last message the user had already seen. Returns null when there is no line
-/// to draw: no anchor, the anchor is the last message, the anchor is absent
-/// from [displayMessages] (e.g. it belonged to a run that is no longer
-/// replayed), or the only message after the anchor is the loading placeholder.
+/// to draw: no anchor, nothing follows the anchor, the anchor is absent from
+/// [tiles] (e.g. it belonged to a run that is no longer replayed), or the only
+/// message after the anchor is the loading placeholder.
+///
+/// An outcome reported beside a reply is not a message to mark: it belongs to
+/// the reply above it, so the line is drawn below it.
 String? firstUnreadMessageId(
-  List<ChatMessage> displayMessages,
+  List<RenderedTile> tiles,
   String? boundaryAnchorId,
 ) {
   if (boundaryAnchorId == null) return null;
-  final index = displayMessages.indexWhere((m) => m.id == boundaryAnchorId);
-  if (index == -1 || index >= displayMessages.length - 1) return null;
-  final next = displayMessages[index + 1].id;
-  return next == loadingMessageId ? null : next;
+  final index = tiles.indexWhere((t) => t.message.id == boundaryAnchorId);
+  if (index == -1) return null;
+  for (final (:message, band: _, :besideReply) in tiles.skip(index + 1)) {
+    if (besideReply) continue;
+    return message.id == loadingMessageId ? null : message.id;
+  }
+  return null;
 }
 
 /// The scroll offset that reveals the "New messages" divider near the top of
@@ -44,7 +50,7 @@ String? firstUnreadMessageId(
 /// message as fits in [contextBudget].
 ///
 /// [dividerTop] is the offset that puts the divider at the viewport top;
-/// [anchorTop] puts the anchor (the read message just above the divider) at the
+/// [anchorTop] puts the anchor (the read message above the divider) at the
 /// top. The anchor sits above the divider, so `anchorTop <= dividerTop`.
 ///
 /// - When the anchor is short (`dividerTop - anchorTop <= contextBudget`) the
@@ -75,13 +81,17 @@ double unreadScrollOffset({
 /// anchor on either side of that gap is an id [firstUnreadMessageId] cannot
 /// find, and a divider it cannot find is a divider it does not draw.
 ///
-/// Laid out from the same inputs as the timeline, so it is the timeline's own
-/// last tile and follows every rule that decides what the timeline shows.
+/// Laid out from the same inputs as the timeline, so it is one of the
+/// timeline's own tiles and follows every rule that decides what the timeline
+/// shows.
 ///
 /// Except the live projection of [streaming]: the loading tile names no
 /// message, so persisting it would lose the line on reload, and a reply still
 /// streaming has been seen only in part, so anchoring on it would mark the rest
 /// read.
+///
+/// And except an outcome reported beside a reply: a load that reads the run
+/// finished takes it off the timeline, and the reply stays.
 String? lastShownMessageId({
   required List<ChatMessage> messages,
   required Map<String, NoResponseTile> outcomes,
@@ -102,7 +112,11 @@ String? lastShownMessageId({
   );
   for (final tile in shown.tiles.reversed) {
     final message = tile.message;
-    if (message is LoadingMessage || message.id == streamingId) continue;
+    if (tile.besideReply ||
+        message is LoadingMessage ||
+        message.id == streamingId) {
+      continue;
+    }
     return message.id;
   }
   return null;

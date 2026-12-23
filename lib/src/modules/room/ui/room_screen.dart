@@ -78,6 +78,7 @@ import 'document_picker.dart';
 import 'error_retry_panel.dart';
 import 'feedback_reason_dialog.dart';
 import 'inline_image_composer_controller.dart';
+import 'latest_run_missing_banner.dart';
 import 'message_timeline.dart';
 import 'async_action_dialog.dart';
 import 'room_rail.dart';
@@ -1549,7 +1550,7 @@ class _RoomScreenState extends State<RoomScreen> {
   /// Whether the composer would take pasted text right now, reading the same
   /// state the chat input renders itself from.
   bool get _composerAcceptsText => composerAcceptsText(
-        enabled: _composerEnabled(_state.activeThreadView?.messages.peek()),
+        enabled: _state.activeThreadView?.takesMessages.peek() ?? true,
         sessionState: _composerSessionState.peek(),
       );
 
@@ -1557,13 +1558,6 @@ class _RoomScreenState extends State<RoomScreen> {
   /// there is one, otherwise the room's own state for a first message.
   ReadonlySignal<AgentSessionState?> get _composerSessionState =>
       _state.activeThreadView?.sessionState ?? _state.sessionState;
-
-  /// Whether the thread is far enough along to compose into. A thread holds the
-  /// composer shut until its messages load, and keeps it shut if they failed. A
-  /// null [status] is no thread at all — every thread has a messages signal — and
-  /// composes into a first message.
-  bool _composerEnabled(ThreadViewStatus? status) =>
-      status == null || status is MessagesLoaded;
 
   /// The draft's owner. A room or thread switch replaces one of these and
   /// clears the composer, so a change across an await means the draft a paste
@@ -3501,6 +3495,9 @@ class _RoomScreenState extends State<RoomScreen> {
     final reconnectStatus = threadView.reconnectStatus.watch(context);
     final stateWarnings = threadView.stateWarnings.watch(context);
     final urlNotOpened = threadView.a2uiUrlNotOpened.watch(context);
+    final missingLatest = threadView.missingLatest.watch(context);
+    final takesMessages = threadView.takesMessages.watch(context);
+    final canSend = threadView.canSend.watch(context);
     _restoreUnsentText(sendError?.unsentText);
 
     return Stack(
@@ -3530,11 +3527,8 @@ class _RoomScreenState extends State<RoomScreen> {
                             ? "Couldn't display thread history"
                             : 'Failed to load messages',
                         error: error,
-                        // Shape-drift is a backend bug — retry won't help, so
-                        // hide the button rather than misleading the user.
-                        onRetry: error is MalformedResponseException
-                            ? null
-                            : threadView.refresh,
+                        onRetry:
+                            retryCanLoad(error) ? threadView.refresh : null,
                         onReauthenticate: _onReauthenticate,
                       ),
                     MessagesLoaded(
@@ -3555,18 +3549,19 @@ class _RoomScreenState extends State<RoomScreen> {
                       ).tiles.isEmpty
                           ? RoomWelcome(
                               room: room,
-                              onSuggestionTapped: (suggestion) =>
-                                  threadView.sendMessage(
-                                [TextPart(suggestion)],
-                                _state.runtime,
-                                stateOverlay: _buildStateOverlay(),
-                              ),
+                              onSuggestionTapped: canSend
+                                  ? (suggestion) => threadView.sendMessage(
+                                        [TextPart(suggestion)],
+                                        _state.runtime,
+                                        stateOverlay: _buildStateOverlay(),
+                                      )
+                                  : null,
                               onQuizTapped: _onQuizTapped,
                               fallback: _threadEmptyFallback(context),
                             )
                           : A2uiScope(
                               store: threadView.a2uiSurfaces,
-                              enabled: threadView.acceptsA2uiActions,
+                              enabled: threadView.canSend,
                               bands: threadView.executionTrackers,
                               onAction: (action) => threadView.sendA2uiAction(
                                 action.userAction,
@@ -3581,7 +3576,11 @@ class _RoomScreenState extends State<RoomScreen> {
                                 messages: messages,
                                 messageStates: messageStates,
                                 streamingState: streaming,
-                                unreadBoundary: _anchorTracker.boundary,
+                                unreadBoundary: threadView.hasSent
+                                    ? const BoundaryResolved(null)
+                                    : _anchorTracker.boundary,
+                                mayLackLatest: !takesMessages ||
+                                    (missingLatest?.canRetry ?? false),
                                 executionTrackers: threadView.executionTrackers,
                                 runOutcomes: runOutcomes,
                                 activeRunId: activeRunId,
@@ -3621,6 +3620,18 @@ class _RoomScreenState extends State<RoomScreen> {
                 ],
               ),
             ),
+            if (missingLatest
+                case MissingLatest(
+                  :final reason,
+                  :final canRetry,
+                  :final connectionLost,
+                ))
+              LatestRunMissingBanner(
+                key: ObjectKey(threadView),
+                reason: reason,
+                shutsThread: connectionLost,
+                onRetry: canRetry ? threadView.refresh : null,
+              ),
             if (sendError != null)
               SendErrorBanner(
                 error: sendError,
@@ -3757,7 +3768,8 @@ class _RoomScreenState extends State<RoomScreen> {
       cancelEnabled: threadView?.isCancellable,
       controller: _chatController,
       focusNode: _chatFocusNode,
-      enabled: _composerEnabled(status),
+      // Without a thread the composer writes a first message.
+      enabled: threadView?.takesMessages.watch(context) ?? true,
       selectedDocuments: _selectedDocuments,
       onFilterTap: _showDocumentFilter ? _openDocumentPicker : null,
       databaseNames: databaseScope.names,

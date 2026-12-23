@@ -13,7 +13,97 @@ import 'package:test/test.dart';
 
 class MockHttpTransport extends Mock implements HttpTransport {}
 
+/// [_stubs], with the thread listing also serving the input stubbed on each
+/// run's own route, as the backend does. A listed run that names its input, or
+/// whose route is not stubbed, is served as stubbed.
+///
+/// The read of a run's route that finds its input also answers the client's
+/// first read of that route, so a test counts only the client's reads.
+class _BackendTransport implements HttpTransport {
+  _BackendTransport(this._stubs);
+
+  final MockHttpTransport _stubs;
+  final Map<Uri, Future<Object?>> _runs = {};
+  final Set<Uri> _unread = {};
+
+  @override
+  Future<T> request<T>(
+    String method,
+    Uri uri, {
+    Object? body,
+    Map<String, String>? headers,
+    Duration? timeout,
+    CancelToken? cancelToken,
+    T Function(Map<String, dynamic>)? fromJson,
+  }) async {
+    if (_unread.remove(uri)) return await _runs[uri]! as T;
+    final served = await _stubs.request<T>(
+      method,
+      uri,
+      body: body,
+      headers: headers,
+      timeout: timeout,
+      cancelToken: cancelToken,
+      fromJson: fromJson,
+    );
+    final path = uri.pathSegments;
+    if (method != 'GET' || path.length < 2 || path[path.length - 2] != 'agui') {
+      return served;
+    }
+    if (served case {'runs': final Map<String, dynamic> runs}) {
+      return <String, dynamic>{
+        ...served as Map<String, dynamic>,
+        'runs': <String, dynamic>{
+          for (final MapEntry(:key, :value) in runs.entries)
+            key: switch (value) {
+              {'run_id': final String runId, 'finished': String()}
+                  when !value.containsKey('run_input') =>
+                <String, dynamic>{
+                  ...value as Map<String, dynamic>,
+                  'run_input': await _inputOf(Uri.parse('$uri/$runId')),
+                },
+              _ => value,
+            },
+        },
+      } as T;
+    }
+    return served;
+  }
+
+  Future<Object?> _inputOf(Uri run) async {
+    final read = _runs.putIfAbsent(run, () {
+      _unread.add(run);
+      return Future.sync(
+        () => _stubs.request<Map<String, dynamic>>('GET', run),
+      );
+    });
+    try {
+      return (await read as Map<String, dynamic>?)?['run_input'];
+    } on Object {
+      return null;
+    }
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      _stubs.noSuchMethod(invocation);
+}
+
 class MockSoliplexHttpClient extends Mock implements SoliplexHttpClient {}
+
+extension on SoliplexApi {
+  /// What the runs of a thread come to, as a load reads and folds them.
+  Future<ThreadHistory> loadThread(
+    String roomId,
+    String threadId, {
+    CancelToken? cancelToken,
+    RunFoldObserver? observer,
+  }) async {
+    final runs =
+        await getThreadRuns(roomId, threadId, cancelToken: cancelToken);
+    return runs.read(observer: observer);
+  }
+}
 
 void main() {
   late MockHttpTransport mockTransport;
@@ -28,7 +118,10 @@ void main() {
   setUp(() {
     mockTransport = MockHttpTransport();
     urlBuilder = UrlBuilder('https://api.example.com/api/v1');
-    api = SoliplexApi(transport: mockTransport, urlBuilder: urlBuilder);
+    api = SoliplexApi(
+      transport: _BackendTransport(mockTransport),
+      urlBuilder: urlBuilder,
+    );
 
     when(() => mockTransport.close()).thenReturn(null);
   });
@@ -89,6 +182,10 @@ void main() {
         ),
       ).thenAnswer((_) async => {'runs': runs});
     }
+
+    /// An assistant's reply as a stored run's input holds it.
+    Map<String, dynamic> storedReply(String id, String text) =>
+        {'id': id, 'role': 'assistant', 'content': text};
 
     group('constructor', () {
       test('creates with required dependencies', () {
@@ -164,7 +261,7 @@ void main() {
         );
 
         // First call populates cache
-        await api.getThreadHistory('room-123', 'thread-456');
+        await api.loadThread('room-123', 'thread-456');
 
         // Close clears the cache
         api.close();
@@ -176,7 +273,7 @@ void main() {
         );
 
         // Second call should fetch from network (cache was cleared)
-        await api2.getThreadHistory('room-123', 'thread-456');
+        await api2.loadThread('room-123', 'thread-456');
 
         // Run endpoint should be called twice (once per API instance)
         verify(
@@ -197,7 +294,7 @@ void main() {
       });
     });
 
-    group('getThreadHistory', () {
+    group('getThreadRuns', () {
       test(
         'replays a run whose run_input is null without throwing '
         '(unfinished run on GET)',
@@ -233,7 +330,7 @@ void main() {
             },
           );
 
-          final history = await api.getThreadHistory('room-123', 'thread-456');
+          final history = await api.loadThread('room-123', 'thread-456');
 
           expect(history.documentFilter, isNull);
           expect(history.messages, isEmpty);
@@ -241,7 +338,7 @@ void main() {
       );
     });
 
-    group('getThreadHistory a user message name', () {
+    group('getThreadRuns a user message name', () {
       test('is read back onto the message and its wire form', () async {
         stubThread({
           'run-1': {
@@ -272,7 +369,7 @@ void main() {
           ],
         );
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         final message = history.messages.single as TextMessage;
         expect(message.name, 'a2ui_action_context_x');
@@ -282,7 +379,7 @@ void main() {
       });
     });
 
-    group('getThreadHistory the run its transcript ends with', () {
+    group('getThreadRuns the run its transcript ends with', () {
       Map<String, dynamic> listed(String runId, {required int minute}) => {
             'run_id': runId,
             'created': '2026-01-07T01:0$minute:00.000Z',
@@ -318,7 +415,7 @@ void main() {
         stubAnsweredRun('run-1');
         stubAnsweredRun('run-2');
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(history.transcript.lastRunId, 'run-2');
       });
@@ -344,9 +441,13 @@ void main() {
           ),
         ).thenThrow(const NetworkException(message: 'Connection failed'));
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final runs = await api.getThreadRuns('room-123', 'thread-456');
 
-        expect(history.transcript.lastRunId, 'run-1');
+        expect(runs.history.transcript.lastRunId, 'run-1');
+        // The records are folded again on every reopen and follow.
+        runs
+          ..read(observer: null)
+          ..read(observer: null);
         expect(fetchFailures().single.message, contains('run-2'));
       });
     });
@@ -2329,7 +2430,7 @@ void main() {
     // Thread Messages
     // ============================================================
 
-    group('getThreadHistory', () {
+    group('getThreadRuns', () {
       test('fetches events from individual run endpoints', () async {
         // Thread endpoint returns run metadata (no events)
         when(
@@ -2395,7 +2496,7 @@ void main() {
           },
         );
 
-        final messages = await api.getThreadHistory('room-123', 'thread-456');
+        final messages = await api.loadThread('room-123', 'thread-456');
 
         expect(messages.messages.length, equals(1));
         expect(messages.messages[0].id, equals('msg-1'));
@@ -2477,19 +2578,32 @@ void main() {
         });
         stubGet('rooms/room-123/agui/thread-456/run-2', {
           'run_id': 'run-2',
+          'run_input': {
+            'messages': [storedReply('msg-1', 'x')],
+          },
           'events':
               textEvents('msg-2', timestamp: eventTime.millisecondsSinceEpoch),
         });
         stubGet('rooms/room-123/agui/thread-456/run-3', {
           'run_id': 'run-3',
+          'run_input': {
+            'messages': [storedReply('msg-1', 'x'), storedReply('msg-2', 'x')],
+          },
           'events': textEvents('msg-3'),
         });
         stubGet('rooms/room-123/agui/thread-456/run-4', {
           'run_id': 'run-4',
+          'run_input': {
+            'messages': [
+              storedReply('msg-1', 'x'),
+              storedReply('msg-2', 'x'),
+              storedReply('msg-3', 'x'),
+            ],
+          },
           'events': textEvents('msg-4'),
         });
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
         final byId = {for (final m in history.messages) m.id: m};
 
         // No event timestamp → falls back to the run's created.
@@ -2562,7 +2676,7 @@ void main() {
           ],
         });
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
         final userMessage =
             history.messages.firstWhere((m) => m.id == 'user-1');
 
@@ -2621,7 +2735,7 @@ void main() {
           ],
         });
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
         final userMessage =
             history.messages.firstWhere((m) => m.id == 'user-1');
 
@@ -2682,7 +2796,7 @@ void main() {
           ],
         });
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
         final userMessage =
             history.messages.firstWhere((m) => m.id == 'user-1');
 
@@ -2735,7 +2849,7 @@ void main() {
           ],
         });
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
         final userMessage =
             history.messages.firstWhere((m) => m.id == 'user-1');
 
@@ -2796,6 +2910,9 @@ void main() {
         ).thenAnswer(
           (_) async => {
             'run_id': 'run-1',
+            'run_input': {
+              'messages': [storedReply('msg-2', 'Second')],
+            },
             'events': [
               {
                 'type': 'TEXT_MESSAGE_START',
@@ -2844,7 +2961,7 @@ void main() {
           },
         );
 
-        final messages = await api.getThreadHistory('room-123', 'thread-456');
+        final messages = await api.loadThread('room-123', 'thread-456');
 
         expect(messages.messages.length, equals(2));
         expect((messages.messages[0] as TextMessage).text, equals('Second'));
@@ -2912,10 +3029,10 @@ void main() {
         );
 
         // First call
-        await api.getThreadHistory('room-123', 'thread-456');
+        await api.loadThread('room-123', 'thread-456');
 
         // Second call - should use cache for run events
-        final messages = await api.getThreadHistory('room-123', 'thread-456');
+        final messages = await api.loadThread('room-123', 'thread-456');
 
         expect(messages.messages.length, equals(1));
         expect((messages.messages[0] as TextMessage).text, equals('Cached'));
@@ -2976,7 +3093,7 @@ void main() {
           },
         );
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(history.messages, isEmpty);
 
@@ -3076,7 +3193,7 @@ void main() {
           ),
         ).thenThrow(const NetworkException(message: 'Connection failed'));
 
-        final messages = await api.getThreadHistory('room-123', 'thread-456');
+        final messages = await api.loadThread('room-123', 'thread-456');
 
         // Successful run renders normally; failed run mints a drop tile
         // so it's visibly missing rather than silently absent.
@@ -3104,7 +3221,7 @@ void main() {
           },
         );
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(history.messages, isEmpty);
       });
@@ -3128,7 +3245,7 @@ void main() {
           },
         );
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(history.messages, isEmpty);
       });
@@ -3159,7 +3276,7 @@ void main() {
           );
 
           await expectLater(
-            api.getThreadHistory('room-123', 'thread-456'),
+            api.loadThread('room-123', 'thread-456'),
             throwsA(isA<MalformedResponseException>()),
           );
         },
@@ -3167,14 +3284,14 @@ void main() {
 
       test('validates non-empty roomId', () {
         expect(
-          () => api.getThreadHistory('', 'thread-123'),
+          () => api.loadThread('', 'thread-123'),
           throwsA(isA<ArgumentError>()),
         );
       });
 
       test('validates non-empty threadId', () {
         expect(
-          () => api.getThreadHistory('room-123', ''),
+          () => api.loadThread('room-123', ''),
           throwsA(isA<ArgumentError>()),
         );
       });
@@ -3200,7 +3317,7 @@ void main() {
           };
         });
 
-        await api.getThreadHistory('room-123', 'thread-456');
+        await api.loadThread('room-123', 'thread-456');
 
         expect(
           capturedUri?.path,
@@ -3229,7 +3346,7 @@ void main() {
           },
         );
 
-        await api.getThreadHistory(
+        await api.loadThread(
           'room-123',
           'thread-456',
           cancelToken: cancelToken,
@@ -3317,7 +3434,7 @@ void main() {
           },
         );
 
-        final messages = await api.getThreadHistory('room-123', 'thread-456');
+        final messages = await api.loadThread('room-123', 'thread-456');
 
         // Should have both user and assistant messages
         expect(messages.messages.length, equals(2));
@@ -3412,7 +3529,8 @@ void main() {
           },
         );
 
-        // Run 2: run_input has user-msg-A (prior) AND user-msg-B (new)
+        // Run 2: run_input has user-msg-A and its reply (prior) AND user-msg-B
+        // (new)
         when(
           () => mockTransport.request<Map<String, dynamic>>(
             'GET',
@@ -3431,6 +3549,7 @@ void main() {
             'run_input': {
               'messages': [
                 {'id': 'user-msg-A', 'role': 'user', 'content': 'msg A'},
+                storedReply('asst-1', 'response 1'),
                 {'id': 'user-msg-B', 'role': 'user', 'content': 'msg B'},
               ],
             },
@@ -3450,7 +3569,7 @@ void main() {
           },
         );
 
-        // Run 3: run_input has all 3 prior user messages
+        // Run 3: run_input has both prior turns and user-msg-C
         when(
           () => mockTransport.request<Map<String, dynamic>>(
             'GET',
@@ -3469,7 +3588,9 @@ void main() {
             'run_input': {
               'messages': [
                 {'id': 'user-msg-A', 'role': 'user', 'content': 'msg A'},
+                storedReply('asst-1', 'response 1'),
                 {'id': 'user-msg-B', 'role': 'user', 'content': 'msg B'},
+                storedReply('asst-2', 'response 2'),
                 {'id': 'user-msg-C', 'role': 'user', 'content': 'msg C'},
               ],
             },
@@ -3489,7 +3610,7 @@ void main() {
           },
         );
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         // Should be exactly 6 messages: A, resp1, B, resp2, C, resp3
         // NOT 10 (with A appearing 3 times and B appearing 2 times)
@@ -3576,7 +3697,7 @@ void main() {
           },
         );
 
-        final messages = await api.getThreadHistory('room-123', 'thread-456');
+        final messages = await api.loadThread('room-123', 'thread-456');
 
         // Only user message from run_input + assistant from events
         expect(messages.messages.length, equals(2));
@@ -3629,10 +3750,6 @@ void main() {
             (_) async => {
               'run_id': 'run-1',
               'run_input': {
-                // Only the last user message is extracted.
-                // The first is a prior user message (would be from an
-                // earlier run), the assistant is skipped, and the last
-                // user message has no id — should use run-based fallback.
                 'messages': [
                   {'id': 'has-id', 'content': 'Prior user message'},
                   {
@@ -3658,17 +3775,18 @@ void main() {
             },
           );
 
-          final messages = await api.getThreadHistory('room-123', 'thread-456');
+          final messages = await api.loadThread('room-123', 'thread-456');
 
-          // Only the last user message is extracted (the one that initiated
-          // this run). The assistant message is skipped, so the last user
-          // message is the one without id/role. Plus one assistant from events.
-          expect(messages.messages.length, equals(2));
-          // Last user message uses run-based fallback id, fallback role
-          expect(messages.messages[0].id, equals('user-run-1'));
-          expect(messages.messages[0].user, equals(ChatUser.user));
-          // Assistant from events
-          expect(messages.messages[1].id, equals('m1'));
+          // The first question is in no other run, so this run shows it. The
+          // last has no id or role, so it is keyed to the run.
+          expect(
+            [for (final m in messages.messages) (m.id, m.user)],
+            [
+              ('has-id', ChatUser.user),
+              ('user-run-1', ChatUser.user),
+              ('m1', ChatUser.assistant),
+            ],
+          );
         },
       );
 
@@ -3732,7 +3850,7 @@ void main() {
           },
         );
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         // A drop tile sits at the unknown event's position; the
         // surrounding text message still renders.
@@ -3806,14 +3924,14 @@ void main() {
           ),
         ).thenAnswer((_) async => eventsResponse);
 
-        final first = await api.getThreadHistory('room-123', 'thread-456');
+        final first = await api.loadThread('room-123', 'thread-456');
         // Build a second SoliplexApi so the run-events cache doesn't
         // shortcut the second replay.
         final api2 = SoliplexApi(
           transport: mockTransport,
           urlBuilder: urlBuilder,
         );
-        final second = await api2.getThreadHistory('room-123', 'thread-456');
+        final second = await api2.loadThread('room-123', 'thread-456');
         api2.close();
 
         final firstId =
@@ -3900,7 +4018,7 @@ void main() {
           },
         );
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         // The two text messages bracket a drop tile at the bad
         // STATE_SNAPSHOT's position.
@@ -3979,7 +4097,7 @@ void main() {
           },
         );
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         final drops = history.messages.whereType<DroppedEventMessage>();
         expect(drops, hasLength(2));
@@ -4038,7 +4156,7 @@ void main() {
             ),
           ).thenThrow(const NetworkException(message: 'Connection failed'));
 
-          final history = await api.getThreadHistory('room-123', 'thread-456');
+          final history = await api.loadThread('room-123', 'thread-456');
 
           final drop = history.messages.whereType<DroppedEventMessage>().single;
           expect(drop.runId, 'run-1');
@@ -4092,7 +4210,7 @@ void main() {
             ),
           ).thenThrow(const NetworkException(message: 'Connection failed'));
 
-          final history = await api.getThreadHistory('room-123', 'thread-456');
+          final history = await api.loadThread('room-123', 'thread-456');
 
           expect(history.runOutcomes, isEmpty);
           expect(
@@ -4128,7 +4246,7 @@ void main() {
             },
           );
 
-          final history = await api.getThreadHistory('room-123', 'thread-456');
+          final history = await api.loadThread('room-123', 'thread-456');
 
           final drop = history.messages.whereType<DroppedEventMessage>().single;
           expect(drop.runId, 'run-1');
@@ -4198,7 +4316,7 @@ void main() {
             },
           );
 
-          final history = await api.getThreadHistory('room-123', 'thread-456');
+          final history = await api.loadThread('room-123', 'thread-456');
 
           final drop = history.messages.whereType<DroppedEventMessage>().single;
           expect(
@@ -4261,7 +4379,7 @@ void main() {
           ),
         ).thenThrow(const NetworkException(message: 'Connection failed'));
 
-        await apiWithWarning.getThreadHistory('room-123', 'thread-456');
+        await apiWithWarning.loadThread('room-123', 'thread-456');
 
         expect(warnings, hasLength(1));
         expect(warnings[0], contains('run-1'));
@@ -4323,7 +4441,7 @@ void main() {
         // Should not throw - the deleted run becomes a drop tile so the
         // gap is visible, and onWarning still fires so callers tracking
         // partial-load signals continue to receive them.
-        final history = await apiWithWarning.getThreadHistory(
+        final history = await apiWithWarning.loadThread(
           'room-123',
           'thread-456',
         );
@@ -4381,7 +4499,7 @@ void main() {
         );
 
         expect(
-          () => api.getThreadHistory('room-123', 'thread-456'),
+          () => api.loadThread('room-123', 'thread-456'),
           throwsA(isA<ApiException>()),
         );
       });
@@ -4428,7 +4546,7 @@ void main() {
         ).thenThrow(const CancelledException());
 
         expect(
-          () => api.getThreadHistory('room-123', 'thread-456'),
+          () => api.loadThread('room-123', 'thread-456'),
           throwsA(isA<CancelledException>()),
         );
       });
@@ -4475,7 +4593,7 @@ void main() {
         ).thenThrow(const AuthException(message: 'Token expired'));
 
         expect(
-          () => api.getThreadHistory('room-123', 'thread-456'),
+          () => api.loadThread('room-123', 'thread-456'),
           throwsA(isA<AuthException>()),
         );
       });
@@ -4533,6 +4651,12 @@ void main() {
           ).thenAnswer(
             (_) async => {
               'run_id': 'run-$i',
+              'run_input': {
+                'messages': [
+                  for (var earlier = 0; earlier < i; earlier++)
+                    storedReply('msg-$earlier', 'Message $earlier'),
+                ],
+              },
               'events': [
                 {
                   'type': 'TEXT_MESSAGE_START',
@@ -4551,7 +4675,7 @@ void main() {
         }
 
         // First call loads all 5 runs
-        final messages = await api.getThreadHistory('room-123', 'thread-456');
+        final messages = await api.loadThread('room-123', 'thread-456');
         expect(messages.messages.length, equals(5));
 
         // Verify all 5 run endpoints were called
@@ -4572,7 +4696,7 @@ void main() {
         }
 
         // Second call should use cache (no additional run endpoint calls)
-        await api.getThreadHistory('room-123', 'thread-456');
+        await api.loadThread('room-123', 'thread-456');
 
         // Run endpoints should still have been called only once each
         for (var i = 0; i < 5; i++) {
@@ -4761,7 +4885,7 @@ void main() {
             },
           );
 
-          final history = await api.getThreadHistory('room-123', 'thread-456');
+          final history = await api.loadThread('room-123', 'thread-456');
 
           // Verify messageStates is populated correctly
           expect(history.messageStates, hasLength(2));
@@ -4944,7 +5068,7 @@ void main() {
             },
           );
 
-          final history = await api.getThreadHistory('room-123', 'thread-456');
+          final history = await api.loadThread('room-123', 'thread-456');
 
           expect(history.messageStates, hasLength(2));
 
@@ -5078,7 +5202,7 @@ void main() {
           },
         );
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(history.messageStates, hasLength(1));
         final state = history.messageStates['user-1']!;
@@ -5159,7 +5283,7 @@ void main() {
           },
         );
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         // messageStates has entry for user-1 with empty sourceReferences and
         // runId populated
@@ -5247,7 +5371,7 @@ void main() {
             ],
           });
 
-          final history = await api.getThreadHistory('room-123', 'thread-456');
+          final history = await api.loadThread('room-123', 'thread-456');
 
           expect(
             history.storedStateWarnings,
@@ -5299,7 +5423,7 @@ void main() {
             ],
           });
 
-          final history = await api.getThreadHistory('room-123', 'thread-456');
+          final history = await api.loadThread('room-123', 'thread-456');
 
           expect(history.aguiStateIncomplete, isTrue);
         });
@@ -5367,7 +5491,7 @@ void main() {
             ],
           });
 
-          final history = await api.getThreadHistory('room-123', 'thread-456');
+          final history = await api.loadThread('room-123', 'thread-456');
 
           expect(
             history.storedStateWarnings,
@@ -5431,7 +5555,7 @@ void main() {
             ],
           });
 
-          final history = await api.getThreadHistory('room-123', 'thread-456');
+          final history = await api.loadThread('room-123', 'thread-456');
 
           expect(history.storedStateWarnings, isEmpty);
         });
@@ -5485,7 +5609,7 @@ void main() {
             ],
           });
 
-          final history = await api.getThreadHistory('room-123', 'thread-456');
+          final history = await api.loadThread('room-123', 'thread-456');
 
           expect(history.storedStateWarnings, isEmpty);
         });
@@ -5542,7 +5666,7 @@ void main() {
             ],
           });
 
-          final history = await api.getThreadHistory('room-123', 'thread-456');
+          final history = await api.loadThread('room-123', 'thread-456');
 
           expect(
             history.storedStateWarnings,
@@ -5609,7 +5733,7 @@ void main() {
             ],
           });
 
-          final history = await api.getThreadHistory('room-123', 'thread-456');
+          final history = await api.loadThread('room-123', 'thread-456');
 
           expect(
             history.messageStates['user-1']!.sourceReferences
@@ -5728,7 +5852,7 @@ void main() {
             ],
           });
 
-          final history = await api.getThreadHistory('room-123', 'thread-456');
+          final history = await api.loadThread('room-123', 'thread-456');
 
           expect(
             history.messageStates['user-1']!.sourceReferences
@@ -5841,7 +5965,7 @@ void main() {
             ],
           });
 
-          final history = await api.getThreadHistory('room-123', 'thread-456');
+          final history = await api.loadThread('room-123', 'thread-456');
 
           expect(
             history.messageStates['user-1']!.sourceReferences
@@ -5961,7 +6085,7 @@ void main() {
             ],
           });
 
-          final history = await api.getThreadHistory('room-123', 'thread-456');
+          final history = await api.loadThread('room-123', 'thread-456');
 
           final ref = history.messageStates['user-1']!.sourceReferences.single;
           expect(ref.chunkId, 'chunk-1');
@@ -6067,7 +6191,7 @@ void main() {
             ],
           });
 
-          final history = await api.getThreadHistory('room-123', 'thread-456');
+          final history = await api.loadThread('room-123', 'thread-456');
 
           final refs = history.messageStates['user-1']!.sourceReferences;
           final chunk1 = refs.firstWhere((r) => r.chunkId == 'chunk-1');
@@ -6147,7 +6271,7 @@ void main() {
         );
 
         final observer = _RecordingObserver();
-        await api.getThreadHistory(
+        await api.loadThread(
           'room-123',
           'thread-456',
           observer: observer,
@@ -6220,7 +6344,7 @@ void main() {
         );
 
         final observer = _RecordingObserver();
-        await api.getThreadHistory(
+        await api.loadThread(
           'room-123',
           'thread-456',
           observer: observer,
@@ -6235,7 +6359,7 @@ void main() {
         ]);
       });
 
-      test('runs is empty when no completed runs exist', () async {
+      test('a thread with no runs holds no record', () async {
         when(
           () => mockTransport.request<Map<String, dynamic>>(
             'GET',
@@ -6256,13 +6380,13 @@ void main() {
           },
         );
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final runs = await api.getThreadRuns('room-123', 'thread-456');
 
-        expect(history.runs, isEmpty);
+        expect(runs.records, isEmpty);
       });
     });
 
-    group('getThreadHistory reports how each run ended', () {
+    group('getThreadRuns reports how each run ended', () {
       Map<String, dynamic> sent(List<Map<String, dynamic>> messages) =>
           {'messages': messages};
       const asked = {'id': 'user-1', 'role': 'user', 'content': 'weather?'};
@@ -6278,7 +6402,7 @@ void main() {
 
       Future<List<String>> replayed() async {
         final observer = _RecordingObserver();
-        await api.getThreadHistory(
+        await api.loadThread(
           'room-123',
           'thread-456',
           observer: observer,
@@ -6480,7 +6604,7 @@ void main() {
             runFinished('run-1'),
           ],
         );
-        final unobserved = await api.getThreadHistory('room-123', 'thread-456');
+        final unobserved = await api.loadThread('room-123', 'thread-456');
         ThreadHistory? history;
         Object? loadFailure;
 
@@ -6488,7 +6612,7 @@ void main() {
         await runZonedGuarded(
           () async {
             try {
-              history = await api.getThreadHistory(
+              history = await api.loadThread(
                 'room-123',
                 'thread-456',
                 observer: _ThrowingObserver(),
@@ -6508,7 +6632,7 @@ void main() {
       });
     });
 
-    group('getThreadHistory run in progress', () {
+    group('getThreadRuns run in progress', () {
       Map<String, dynamic> sentHello(String messageId) => {
             'messages': [
               {'id': messageId, 'role': 'user', 'content': 'hello'},
@@ -6533,31 +6657,37 @@ void main() {
       ];
 
       test(
-          'reports the newest run the backend has not finished, with its '
-          'user message, and leaves it out of everything replayed', () async {
+          'reports the newest run the backend has not finished, and shows only '
+          'its question', () async {
         stubThread({
           'run-1': {...finishedRunOne, 'run_input': sentHello('user-1')},
           'run-2': {
             'run_id': 'run-2',
             'created': '2026-01-07T02:00:00.000Z',
-            'run_input': sentHello('user-2'),
+            'run_input': {
+              'messages': [
+                {'id': 'user-1', 'role': 'user', 'content': 'hello'},
+                storedReply('msg-1', 'Hi'),
+                {'id': 'user-2', 'role': 'user', 'content': 'hello'},
+              ],
+            },
           },
         });
         stubRun('run-1', events: runOneEvents, runInput: sentHello('user-1'));
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
-        final inProgress = history.runInProgress!;
-        expect(inProgress.runId, 'run-2');
-        expect(inProgress.userMessage.id, 'user-2');
-        expect(inProgress.userMessage.text, 'hello');
+        expect(history.runInProgressId, 'run-2');
         expect(
           [for (final m in history.messages) m.id],
-          ['user-1', 'msg-1'],
+          ['user-1', 'msg-1', 'user-2'],
         );
-        expect([for (final r in history.runs) r.runId], ['run-1']);
         expect(history.runOutcomes.keys, ['run-1']);
-        expect(history.transcript.messages, hasLength(2));
+        expect(
+          [for (final m in history.transcript.messages) m.id],
+          ['user-1', 'msg-1', 'user-2'],
+          reason: 'the model was given its question',
+        );
       });
 
       test(
@@ -6575,15 +6705,15 @@ void main() {
           events: runOneEvents.take(2).toList(),
           runInput: sentHello('user-1'),
         );
-        await api.getThreadHistory('room-123', 'thread-456');
+        await api.loadThread('room-123', 'thread-456');
 
         stubThread({
           'run-1': {...finishedRunOne, 'run_input': sentHello('user-1')},
         });
         stubRun('run-1', events: runOneEvents, runInput: sentHello('user-1'));
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
-        expect(history.runInProgress, isNull);
+        expect(history.runInProgressId, isNull);
         final reply = history.messages.whereType<TextMessage>().last;
         expect(reply.id, 'msg-1');
         expect(reply.text, 'Hi');
@@ -6597,9 +6727,9 @@ void main() {
           'run-1': {'run_id': 'run-1', 'created': '2026-01-07T01:00:00.000Z'},
         });
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
-        expect(history.runInProgress, isNull);
+        expect(history.runInProgressId, isNull);
       });
 
       test(
@@ -6614,20 +6744,18 @@ void main() {
           },
         });
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
-        expect(history.runInProgress, isNull);
+        expect(history.runInProgressId, isNull);
         expect(unreadable(), hasLength(1));
         expect(unreadable().single.level, LogLevel.warning);
         expect(unreadable().single.attributes['runId'], 'run-1');
       });
 
       test(
-          'does not report a run that continues the turn of the run before '
-          'it, as a run resumed after a client tool does, and says so in the '
-          'log', () async {
-        final notFollowed =
-            captureRecords('repeats a message the thread already holds');
+          'reports a run that continues the turn of the run before it, as a '
+          'run resumed after a client tool does, and shows its question once',
+          () async {
         stubThread({
           'run-1': {...finishedRunOne, 'run_input': sentHello('user-1')},
           'run-2': {
@@ -6659,11 +6787,16 @@ void main() {
         });
         stubRun('run-1', events: runOneEvents, runInput: sentHello('user-1'));
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
-        expect(history.runInProgress, isNull);
-        expect(notFollowed(), hasLength(1));
-        expect(notFollowed().single.attributes['runId'], 'run-2');
+        expect(history.runInProgressId, 'run-2');
+        expect(
+          [
+            for (final m in history.messages)
+              if (m.user == ChatUser.user) m.id,
+          ],
+          ['user-1'],
+        );
       });
 
       test(
@@ -6684,9 +6817,9 @@ void main() {
         });
         stubRun('run-1', events: runOneEvents, runInput: sentHello('user-1'));
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
-        expect(history.runInProgress?.runId, 'run-2');
+        expect(history.runInProgressId, 'run-2');
         expect(notFollowed(), isEmpty);
       });
 
@@ -6709,16 +6842,16 @@ void main() {
         });
         stubRun('run-2', runInput: sentHello('user-2'));
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
-        expect(history.runInProgress, isNull);
+        expect(history.runInProgressId, isNull);
         expect(warnings(), hasLength(1));
         expect(warnings().single.level, LogLevel.warning);
         expect(warnings().single.attributes['runId'], 'run-1');
       });
     });
 
-    group('getThreadHistory unused initial run', () {
+    group('getThreadRuns unused initial run', () {
       test('reports the initial run of a thread nobody has written in',
           () async {
         stubThread({
@@ -6730,9 +6863,9 @@ void main() {
           },
         });
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final runs = await api.getThreadRuns('room-123', 'thread-456');
 
-        expect(history.unusedInitialRunId, 'run-1');
+        expect(runs.unusedInitialRunId, 'run-1');
       });
 
       test(
@@ -6747,9 +6880,9 @@ void main() {
           },
         });
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final runs = await api.getThreadRuns('room-123', 'thread-456');
 
-        expect(history.unusedInitialRunId, isNull);
+        expect(runs.unusedInitialRunId, isNull);
         expect(warnings().single.level, LogLevel.warning);
         expect(warnings().single.attributes['runId'], 'run-1');
       });
@@ -6765,9 +6898,9 @@ void main() {
         });
         stubRun('run-1');
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final runs = await api.getThreadRuns('room-123', 'thread-456');
 
-        expect(history.unusedInitialRunId, isNull);
+        expect(runs.unusedInitialRunId, isNull);
       });
 
       test('does not report a sole run that was sent a message', () async {
@@ -6783,9 +6916,9 @@ void main() {
           },
         });
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final runs = await api.getThreadRuns('room-123', 'thread-456');
 
-        expect(history.unusedInitialRunId, isNull);
+        expect(runs.unusedInitialRunId, isNull);
       });
 
       test('does not report an unused run in a thread with more than one run',
@@ -6812,13 +6945,13 @@ void main() {
           },
         });
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final runs = await api.getThreadRuns('room-123', 'thread-456');
 
-        expect(history.unusedInitialRunId, isNull);
+        expect(runs.unusedInitialRunId, isNull);
       });
     });
 
-    group('getThreadHistory document filter', () {
+    group('getThreadRuns document filter', () {
       test('surfaces the filter from a run input state', () async {
         stubThread({
           'run-1': {
@@ -6834,7 +6967,7 @@ void main() {
         });
         stubRun('run-1');
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(history.documentFilter, equals("id IN ('a', 'b')"));
       });
@@ -6856,7 +6989,7 @@ void main() {
         });
         stubRun('run-1');
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(history.databaseSources, equals(['papers', 'wiki']));
       });
@@ -6891,7 +7024,7 @@ void main() {
         stubRun('run-1');
         stubRun('run-2');
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(history.databaseSources, isNull);
       });
@@ -6924,7 +7057,7 @@ void main() {
         stubRun('run-1');
         stubRun('run-2');
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(history.databaseSources, equals(['papers']));
         expect(history.documentFilter, isNull);
@@ -6948,7 +7081,7 @@ void main() {
         });
         stubRun('run-1');
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(history.databaseSources, equals(['notes']));
       });
@@ -6971,7 +7104,7 @@ void main() {
         });
         stubRun('run-1');
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(history.databaseSources, isNull);
       });
@@ -6993,7 +7126,7 @@ void main() {
         });
         stubRun('run-1');
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(history.databaseSources, isNull);
       });
@@ -7024,7 +7157,7 @@ void main() {
         stubRun('run-1');
         stubRun('run-2');
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(history.documentFilter, equals("id = 'new'"));
       });
@@ -7054,7 +7187,7 @@ void main() {
         stubRun('run-1');
         stubRun('run-2');
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(history.documentFilter, equals("id = 'new'"));
       });
@@ -7084,7 +7217,7 @@ void main() {
         stubRun('run-1');
         stubRun('run-2');
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(history.documentFilter, equals("id = 'new'"));
       });
@@ -7115,7 +7248,7 @@ void main() {
         stubRun('run-1');
         stubRun('run-2');
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(history.documentFilter, isNull);
       });
@@ -7131,7 +7264,7 @@ void main() {
         });
         stubRun('run-1');
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(history.documentFilter, isNull);
       });
@@ -7180,7 +7313,7 @@ void main() {
         stubThread({'run-1': finishedRun('run-1', 1, state)});
         stubRunEchoing('run-1', state, invalid: true);
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(
           history.storedStateWarnings,
@@ -7197,7 +7330,7 @@ void main() {
         stubThread({'run-1': finishedRun('run-1', 1, state)});
         stubRunEchoing('run-1', state, invalid: true);
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(
           history.storedStateWarnings,
@@ -7212,7 +7345,7 @@ void main() {
         stubThread({'run-1': finishedRun('run-1', 1, state)});
         stubRunEchoing('run-1', state, invalid: true);
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(
           history.storedStateWarnings,
@@ -7227,7 +7360,7 @@ void main() {
         stubThread({'run-1': finishedRun('run-1', 1, state)});
         stubRunEchoing('run-1', state);
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(threadStateWarnings(history), isEmpty);
       });
@@ -7239,7 +7372,7 @@ void main() {
         stubThread({'run-1': finishedRun('run-1', 1, state)});
         stubRunEchoing('run-1', state);
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(threadStateWarnings(history), isEmpty);
       });
@@ -7264,7 +7397,7 @@ void main() {
         // none and the replayed state is still the older run's.
         stubRun('run-2');
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(threadStateWarnings(history), isEmpty);
       });
@@ -7285,7 +7418,7 @@ void main() {
           },
         });
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(
           history.storedStateWarnings,
@@ -7294,7 +7427,7 @@ void main() {
       });
     });
 
-    group('getThreadHistory latest usage', () {
+    group('getThreadRuns latest usage', () {
       void stubRun(String runId) {
         when(
           () => mockTransport.request<Map<String, dynamic>>(
@@ -7365,7 +7498,7 @@ void main() {
         stubRun('run-2');
         stubRun('run-3');
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(history.latestMeasurement?.usage.runId, 'run-1');
       });
@@ -7390,7 +7523,7 @@ void main() {
         stubRun('run-1');
         stubRun('run-2');
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(history.latestMeasurement?.usage.runId, 'run-1');
       });
@@ -7412,7 +7545,7 @@ void main() {
         stubRun('run-1');
         stubRun('run-2');
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(history.latestMeasurement?.usage.runId, 'run-2');
       });
@@ -7439,7 +7572,7 @@ void main() {
         stubRun('run-1');
         stubRun('run-2');
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(history.latestMeasurement?.usage.runId, 'run-2');
         expect(history.latestMeasurement?.usage.finalInputTokens, 5);
@@ -7463,7 +7596,7 @@ void main() {
         stubRun('run-1');
         stubRun('run-2');
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(history.latestMeasurement, isNull);
       });
@@ -7486,7 +7619,7 @@ void main() {
         stubRun('run-1');
         stubRun('run-2');
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(history.latestMeasurement, isNull);
       });
@@ -7508,13 +7641,13 @@ void main() {
         });
         stubRun('run-1');
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(history.latestMeasurement, isNull);
       });
     });
 
-    group('getThreadHistory latest measurement covers', () {
+    group('getThreadRuns latest measurement covers', () {
       Map<String, dynamic> listed(
         String runId,
         String created, {
@@ -7589,7 +7722,13 @@ void main() {
         );
         stubRun(
           'run-2',
-          runInput: input('u2', 'second'),
+          runInput: {
+            'messages': [
+              {'id': 'u1', 'role': 'user', 'content': 'first'},
+              storedReply('a1', 'an answer'),
+              {'id': 'u2', 'role': 'user', 'content': 'second'},
+            ],
+          },
           events: replied(
             'run-2',
             'a2',
@@ -7597,13 +7736,58 @@ void main() {
           ),
         );
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(history.transcript.messages, hasLength(4));
         expect(history.latestMeasurement?.usage.runId, 'run-1');
         expect(history.latestMeasurement?.coveredMessages, 2);
         expect(notReplayed(), isEmpty);
         expect(withoutEvents(), isEmpty);
+      });
+
+      test('covers all an older measured run was sent and replied', () async {
+        final inputs = [
+          [...input('u1', 'first')['messages'] as List],
+          [
+            ...input('u1', 'first')['messages'] as List,
+            storedReply('a1', 'an answer'),
+            ...input('u2', 'second')['messages'] as List,
+          ],
+          [
+            ...input('u1', 'first')['messages'] as List,
+            storedReply('a1', 'an answer'),
+            ...input('u2', 'second')['messages'] as List,
+            storedReply('a2', 'an answer'),
+            ...input('u3', 'third')['messages'] as List,
+          ],
+        ];
+        stubThread({
+          for (var n = 1; n <= 3; n++)
+            'run-$n': listed(
+              'run-$n',
+              '2026-01-07T0$n:00:00.000Z',
+              finalInputTokens: n == 2 ? 1000 : null,
+            ),
+        });
+        for (var n = 1; n <= 3; n++) {
+          stubRun(
+            'run-$n',
+            runInput: {'messages': inputs[n - 1]},
+            events: replied(
+              'run-$n',
+              'a$n',
+              event('RUN_FINISHED', {
+                'threadId': 'thread-456',
+                'runId': 'run-$n',
+              }),
+            ),
+          );
+        }
+
+        final history = await api.loadThread('room-123', 'thread-456');
+
+        expect(history.transcript.messages, hasLength(6));
+        expect(history.latestMeasurement?.coveredMessages, 4);
       });
 
       test('covers nothing when no run was replayed', () async {
@@ -7617,7 +7801,7 @@ void main() {
           ),
         });
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(history.latestMeasurement?.usage.runId, 'run-1');
         expect(history.latestMeasurement?.coveredMessages, 0);
@@ -7650,7 +7834,7 @@ void main() {
           ),
         );
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(history.transcript.messages, hasLength(2));
         expect(history.latestMeasurement?.usage.runId, 'run-2');
@@ -7688,7 +7872,7 @@ void main() {
           ),
         ).thenThrow(const NetworkException(message: 'Connection failed'));
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(history.latestMeasurement?.usage.runId, 'run-1');
         final record = withoutEvents().single;
@@ -7700,7 +7884,7 @@ void main() {
       });
     });
 
-    group('getThreadHistory user message content', () {
+    group('getThreadRuns user message content', () {
       // Bytes stay a List<int> so `equals` compares them elementwise against
       // the Uint8List an ImagePart carries.
       const imageBytes = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -7764,7 +7948,7 @@ void main() {
           },
         );
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
         return history.messages
             .whereType<TextMessage>()
             .firstWhere((m) => m.user == ChatUser.user);
@@ -7984,7 +8168,7 @@ void main() {
           dataImage('image/png'),
         ]);
 
-        final again = await api.getThreadHistory('room-123', 'thread-456');
+        final again = await api.loadThread('room-123', 'thread-456');
         final message = again.messages
             .whereType<TextMessage>()
             .firstWhere((m) => m.user == ChatUser.user);
@@ -8010,7 +8194,7 @@ void main() {
       });
     });
 
-    group('getThreadHistory run isolation', () {
+    group('getThreadRuns run isolation', () {
       /// Stubs a thread of [runs] keyed by run id, in the order given, each
       /// already finished, then hydrates it.
       Future<ThreadHistory> hydrate(
@@ -8056,7 +8240,7 @@ void main() {
             ),
           ).thenAnswer((_) async => {'run_id': entry.key, ...entry.value});
         }
-        return api.getThreadHistory('room-123', 'thread-456');
+        return api.loadThread('room-123', 'thread-456');
       }
 
       Map<String, dynamic> userInput(String id, String text) => {
@@ -8235,7 +8419,13 @@ void main() {
           // text replaces the dangling stream before any terminal event can
           // commit it, so only this shape discriminates.
           'run-2': {
-            ...userInput('user-2', 'second'),
+            'run_input': {
+              'messages': [
+                {'id': 'user-1', 'role': 'user', 'content': 'first'},
+                storedReply('a-1', 'half a rep'),
+                {'id': 'user-2', 'role': 'user', 'content': 'second'},
+              ],
+            },
             'events': [
               {'type': 'RUN_STARTED', 'threadId': 't', 'runId': 'run-2'},
               {'type': 'RUN_FINISHED', 'threadId': 't', 'runId': 'run-2'},
@@ -8254,7 +8444,7 @@ void main() {
       });
     });
 
-    group('getThreadHistory establishes the run it is replaying', () {
+    group('getThreadRuns establishes the run it is replaying', () {
       Future<ThreadHistory> hydrate(Map<String, dynamic> run) async {
         when(
           () => mockTransport.request<Map<String, dynamic>>(
@@ -8292,7 +8482,7 @@ void main() {
             timeout: any(named: 'timeout'),
           ),
         ).thenAnswer((_) async => {'run_id': 'run-1', ...run});
-        return api.getThreadHistory('room-123', 'thread-456');
+        return api.loadThread('room-123', 'thread-456');
       }
 
       // A stored run whose events do not begin with RUN_STARTED is a shape the
@@ -8419,7 +8609,7 @@ void main() {
       });
     });
 
-    group('getThreadHistory run attribution', () {
+    group('getThreadRuns run attribution', () {
       /// Stubs a thread of [runs] keyed by run id, in the order given, each
       /// already finished, then hydrates it.
       Future<ThreadHistory> hydrate(
@@ -8465,13 +8655,19 @@ void main() {
             ),
           ).thenAnswer((_) async => {'run_id': entry.key, ...entry.value});
         }
-        return api.getThreadHistory('room-123', 'thread-456');
+        return api.loadThread('room-123', 'thread-456');
       }
 
-      Map<String, dynamic> reply(String runId, String messageId, String text) =>
+      Map<String, dynamic> reply(
+        String runId,
+        String messageId,
+        String text, {
+        List<Map<String, dynamic>> before = const [],
+      }) =>
           {
             'run_input': {
               'messages': [
+                ...before,
                 {'id': 'user-$runId', 'role': 'user', 'content': 'ask'},
               ],
             },
@@ -8495,7 +8691,15 @@ void main() {
       test('every replayed message names the run it came from', () async {
         final history = await hydrate({
           'run-1': reply('run-1', 'msg-1', 'first answer'),
-          'run-2': reply('run-2', 'msg-2', 'second answer'),
+          'run-2': reply(
+            'run-2',
+            'msg-2',
+            'second answer',
+            before: [
+              {'id': 'user-run-1', 'role': 'user', 'content': 'ask'},
+              storedReply('msg-1', 'first answer'),
+            ],
+          ),
         });
 
         final byId = {for (final m in history.messages) m.id: m.runId};
@@ -9587,7 +9791,282 @@ void main() {
       );
     });
 
-    group('getThreadHistory transcript', () {
+    group('getThreadRuns reads the conversation the newest run was sent', () {
+      Map<String, dynamic> question(String id, String text) =>
+          {'id': id, 'role': 'user', 'content': text};
+
+      List<Map<String, dynamic>> replied(
+        String runId,
+        String messageId, {
+        Map<String, dynamic>? state,
+      }) =>
+          [
+            {'type': 'RUN_STARTED', 'threadId': 'thread-456', 'runId': runId},
+            {
+              'type': 'TEXT_MESSAGE_START',
+              'messageId': messageId,
+              'role': 'assistant',
+            },
+            {
+              'type': 'TEXT_MESSAGE_CONTENT',
+              'messageId': messageId,
+              'delta': 'answer $messageId',
+            },
+            {'type': 'TEXT_MESSAGE_END', 'messageId': messageId},
+            if (state != null) {'type': 'STATE_SNAPSHOT', 'snapshot': state},
+            {'type': 'RUN_FINISHED', 'threadId': 'thread-456', 'runId': runId},
+          ];
+
+      // Lists [runs] and serves the events of each, every run with its input,
+      // as the backend does.
+      void stubStored(
+        Map<
+                String,
+                ({
+                  Map<String, dynamic> input,
+                  List<Map<String, dynamic>> events
+                })>
+            runs,
+      ) {
+        stubThread({
+          for (final (index, MapEntry(key: id, value: run))
+              in runs.entries.indexed)
+            id: {
+              'run_id': id,
+              'created': '2026-01-07T0${index + 1}:00:00.000Z',
+              'finished': '2026-01-07T0${index + 1}:01:00.000Z',
+              'run_input': run.input,
+            },
+        });
+        for (final MapEntry(key: id, value: run) in runs.entries) {
+          stubRun(id, events: run.events, runInput: run.input);
+        }
+      }
+
+      test(
+          'an older run whose reply the newest was not sent shows it with '
+          'a note, and its reply is not sent', () async {
+        stubStored({
+          'run-1': (
+            input: {
+              'messages': [question('u1', 'first')],
+            },
+            events: replied('run-1', 'a1'),
+          ),
+          'run-2': (
+            input: {
+              'messages': [question('u1', 'first'), question('u2', 'second')],
+            },
+            events: replied('run-2', 'a2'),
+          ),
+        });
+
+        final history = await api.loadThread('room-123', 'thread-456');
+
+        expect(
+          [for (final m in history.messages) m.id],
+          ['u1', 'a1', 'u2', 'a2'],
+        );
+        expect(
+          history.runOutcomes['run-1']?.reason,
+          TerminalReason.leftOut,
+        );
+        expect(
+          [for (final m in history.transcript.messages) m.id],
+          ['u1', 'u2', 'a2'],
+        );
+      });
+
+      test('a run in progress says what the model has of the runs before it',
+          () async {
+        final first = {
+          'messages': [question('u1', 'first')],
+        };
+        stubThread({
+          'run-1': {
+            'run_id': 'run-1',
+            'created': '2026-01-07T01:00:00.000Z',
+            'finished': '2026-01-07T01:01:00.000Z',
+            'run_input': first,
+          },
+          'run-2': {
+            'run_id': 'run-2',
+            'created': '2026-01-07T02:00:00.000Z',
+            'run_input': {
+              'messages': [question('u1', 'first'), question('u2', 'second')],
+              'state': {'from': 'what run-2 was sent'},
+            },
+          },
+        });
+        stubRun('run-1', events: replied('run-1', 'a1'), runInput: first);
+
+        final history = await api.loadThread('room-123', 'thread-456');
+
+        expect(history.runInProgressId, 'run-2');
+        expect([for (final m in history.messages) m.id], ['u1', 'a1', 'u2']);
+        expect(
+          history.runOutcomes['run-1']?.reason,
+          TerminalReason.leftOut,
+        );
+        expect(
+          [for (final m in history.transcript.messages) m.id],
+          ['u1', 'u2'],
+        );
+        expect(history.aguiState, {'from': 'what run-2 was sent'});
+      });
+
+      group('when a run cannot be fetched', () {
+        final inputs = {
+          'run-1': [question('u1', 'first')],
+          'run-2': [
+            question('u1', 'first'),
+            storedReply('a1', 'answer a1'),
+            question('u2', 'second'),
+          ],
+        };
+
+        Future<ThreadHistory> readWithout(String missing) {
+          stubStored({
+            for (final MapEntry(key: id, value: messages) in inputs.entries)
+              id: (
+                input: {
+                  'messages': messages,
+                  'state': {'sent to': id},
+                },
+                events: replied(id, id == 'run-1' ? 'a1' : 'a2'),
+              ),
+          });
+          when(
+            () => mockTransport.request<Map<String, dynamic>>(
+              'GET',
+              Uri.parse(
+                'https://api.example.com/api/v1/rooms/room-123/agui/thread-456/$missing',
+              ),
+              cancelToken: any(named: 'cancelToken'),
+              fromJson: any(named: 'fromJson'),
+              body: any(named: 'body'),
+              headers: any(named: 'headers'),
+              timeout: any(named: 'timeout'),
+            ),
+          ).thenThrow(const NetworkException(message: 'Connection failed'));
+          return api.loadThread('room-123', 'thread-456');
+        }
+
+        test('the newest leaves what it was sent to send', () async {
+          final history = await readWithout('run-2');
+
+          expect(
+            [for (final m in history.transcript.messages) m.id],
+            ['u1', 'a1', 'u2'],
+          );
+          expect(history.aguiState, {'sent to': 'run-2'});
+          expect(
+            [for (final m in history.messages) m.id],
+            ['u1', 'a1', 'u2', 'dropped-run-2-fetch'],
+          );
+        });
+
+        test('its question is not shown as asked by the run after it',
+            () async {
+          final history = await readWithout('run-1');
+
+          expect(
+            [for (final m in history.messages) (m.id, m.runId)],
+            [
+              ('u1', 'run-1'),
+              ('dropped-run-1-fetch', 'run-1'),
+              ('u2', 'run-2'),
+              ('a2', 'run-2'),
+            ],
+          );
+          expect(
+            [for (final m in history.transcript.messages) m.id],
+            ['u1', 'a1', 'u2', 'a2'],
+          );
+        });
+      });
+
+      test('an older run holds no reply from the runs before it', () async {
+        final inputs = [
+          [question('u1', 'first')],
+          [
+            question('u1', 'first'),
+            storedReply('a1', 'answer a1'),
+            question('u2', 'second'),
+          ],
+          [
+            question('u1', 'first'),
+            storedReply('a1', 'answer a1'),
+            question('u2', 'second'),
+            storedReply('a2', 'answer a2'),
+            question('u3', 'third'),
+          ],
+        ];
+        stubStored({
+          for (final (index, input) in inputs.indexed)
+            'run-${index + 1}': (
+              input: {'messages': input},
+              events: replied('run-${index + 1}', 'a${index + 1}'),
+            ),
+        });
+
+        final runs = await api.getThreadRuns('room-123', 'thread-456');
+
+        List<Object?> idsHeldBy(RunRecord run) =>
+            [for (final m in run.input) (m! as Map<String, dynamic>)['id']];
+        expect(idsHeldBy(runs.records[1]), ['u1', 'u2']);
+        expect(
+          idsHeldBy(runs.records[2]),
+          ['u1', 'a1', 'u2', 'a2', 'u3'],
+          reason: 'the next send carries the newest input whole',
+        );
+      });
+
+      test('a run and the cache hold the same list of events', () async {
+        stubStored({
+          'run-1': (
+            input: {
+              'messages': [question('u1', 'first')],
+            },
+            events: replied('run-1', 'a1'),
+          ),
+        });
+
+        final first = await api.getThreadRuns('room-123', 'thread-456');
+        final again = await api.getThreadRuns('room-123', 'thread-456');
+
+        expect(first.records.single.events, isNotEmpty);
+        expect(
+          again.records.single.events,
+          same(first.records.single.events),
+        );
+      });
+
+      test('the state to send is that of the newest run', () async {
+        stubStored({
+          'run-1': (
+            input: {
+              'messages': [question('u1', 'first')],
+              'state': <String, dynamic>{},
+            },
+            events: replied('run-1', 'a1', state: {'from': 'run-1'}),
+          ),
+          'run-2': (
+            input: {
+              'messages': [question('u1', 'first'), question('u2', 'second')],
+              'state': {'from': 'what run-2 was sent'},
+            },
+            events: replied('run-2', 'a2'),
+          ),
+        });
+
+        final history = await api.loadThread('room-123', 'thread-456');
+
+        expect(history.aguiState, {'from': 'what run-2 was sent'});
+      });
+    });
+
+    group('getThreadRuns transcript', () {
       Map<String, dynamic> listed(
         String runId,
         String created, {
@@ -9655,8 +10134,8 @@ void main() {
       });
 
       test(
-          'keeps what a run stored with its state snapshot but no ending '
-          'streamed', () async {
+          'keeps only what a run stored with its state snapshot but no ending '
+          'was sent', () async {
         stubThread({'run-1': listed('run-1', '2026-01-07T01:00:00.000Z')});
         stubRun(
           'run-1',
@@ -9666,13 +10145,9 @@ void main() {
           events: searchedThen([finalState]),
         );
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
-        expect(describe(history), [
-          'user u1',
-          'assistant p1 [call_0]',
-          'tool call_0 evidence',
-        ]);
+        expect(describe(history), ['user u1']);
       });
 
       // The backend stores the run's state snapshot before its error, so the
@@ -9691,7 +10166,7 @@ void main() {
           ]),
         );
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(describe(history), [
           'user u1',
@@ -9715,7 +10190,7 @@ void main() {
           ]),
         );
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(describe(history), [
           'user u1',
@@ -9735,7 +10210,7 @@ void main() {
           events: searchedThen(const []),
         );
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(describe(history), ['user u1']);
       });
@@ -9788,7 +10263,7 @@ void main() {
             ],
           );
 
-          final history = await api.getThreadHistory('room-123', 'thread-456');
+          final history = await api.loadThread('room-123', 'thread-456');
 
           expect(toolContents(history), [parts]);
         });
@@ -9861,7 +10336,7 @@ void main() {
             ],
           );
 
-          final history = await api.getThreadHistory('room-123', 'thread-456');
+          final history = await api.loadThread('room-123', 'thread-456');
 
           expect(toolContents(history), [parts]);
         });
@@ -9894,7 +10369,7 @@ void main() {
           ],
         );
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(history.messages.whereType<DroppedEventMessage>(), isEmpty);
         expect(
@@ -10017,7 +10492,7 @@ void main() {
           ],
         );
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(describe(history), [
           'user u1',
@@ -10093,7 +10568,7 @@ void main() {
             event('RUN_FINISHED', {'threadId': 'thread-456', 'runId': 'run-c'}),
           ],
         );
-        return api.getThreadHistory(
+        return api.loadThread(
           'room-123',
           'thread-456',
           observer: observer,
@@ -10247,7 +10722,7 @@ void main() {
             events: answer,
           );
           final observer = _RecordingObserver();
-          final history = await api.getThreadHistory(
+          final history = await api.loadThread(
             'room-123',
             'thread-456',
             observer: observer,
@@ -10397,7 +10872,7 @@ void main() {
           );
           final observer = _RecordingObserver();
 
-          await api.getThreadHistory(
+          await api.loadThread(
             'room-123',
             'thread-456',
             observer: observer,
@@ -10460,6 +10935,21 @@ void main() {
             'messages': [
               userMessage('u1', 'Weather and time?'),
               {
+                ...storedReply('p1', ''),
+                'toolCalls': [
+                  {
+                    'id': 'tc1',
+                    'type': 'function',
+                    'function': {'name': 'weather', 'arguments': ''},
+                  },
+                  {
+                    'id': 'tc2',
+                    'type': 'function',
+                    'function': {'name': 'time', 'arguments': ''},
+                  },
+                ],
+              },
+              {
                 'id': 'tool_result_tc1',
                 'role': 'tool',
                 'toolCallId': 'tc1',
@@ -10474,7 +10964,7 @@ void main() {
           ],
         );
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(describe(history), [
           'user u1',
@@ -10579,7 +11069,7 @@ void main() {
           ],
         );
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(describe(history), [
           'user u1',
@@ -10606,7 +11096,7 @@ void main() {
           ],
         );
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(describe(history), ['assistant a1 []']);
       });
@@ -10658,7 +11148,7 @@ void main() {
           ],
         );
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
         expect(
           history.transcript.messages.whereType<ToolMessage>().single.error,
@@ -10700,6 +11190,16 @@ void main() {
             'messages': [
               userMessage('u1', 'Weather?'),
               {
+                ...storedReply('p1', ''),
+                'toolCalls': [
+                  {
+                    'id': 'tc1',
+                    'type': 'function',
+                    'function': {'name': 'weather', 'arguments': ''},
+                  },
+                ],
+              },
+              {
                 'id': 'tool_result_tc1',
                 'role': 'tool',
                 'toolCallId': 'tc1',
@@ -10714,9 +11214,12 @@ void main() {
           ],
         );
 
-        final history = await api.getThreadHistory('room-123', 'thread-456');
+        final history = await api.loadThread('room-123', 'thread-456');
 
-        expect(describe(history), ['user u1', 'assistant p1 [tc1]']);
+        expect(
+          describe(history),
+          ['user u1', 'assistant p1 [tc1]', 'tool tc1 Sunny'],
+        );
         expect(logs(), hasLength(1));
       });
     });

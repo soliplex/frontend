@@ -97,23 +97,6 @@ void main() {
       expect(history.messageStates.containsKey('user-2'), isFalse);
     });
 
-    test('runs defaults to empty list', () {
-      final history = ThreadHistory(messages: const []);
-
-      expect(history.runs, isEmpty);
-    });
-
-    test('is immutable - runs list cannot be modified externally', () {
-      final runs = <RunEventBundle>[
-        const RunEventBundle(runId: 'run-1'),
-      ];
-      final history = ThreadHistory(messages: const [], runs: runs);
-
-      runs.add(const RunEventBundle(runId: 'run-2'));
-
-      expect(history.runs, hasLength(1));
-    });
-
     test('is immutable - databaseSources cannot be modified externally', () {
       final sources = ['wiki'];
       final history =

@@ -97,14 +97,49 @@ void main() {
       expect(controller.usage.value.estimatedTokens, _after(texts, 1));
     });
 
-    test('does not replace a longer transcript it is older than', () {
-      final controller = build()
-        ..historyLoaded(
-            _history(['a', 'b'], measured: _usage('run-1', 1800), covered: 1))
-        ..historyLoaded(
-            _history(['a'], measured: _usage('run-1', 1800), covered: 1));
+    test('replaces a longer conversation, and the count that covered it',
+        () async {
+      // Another device sent from a copy without this device's last turn.
+      answers('run-2', () async => _usage('run-2', 5000));
+      final controller = build();
+      await controller.runCompleted('run-2', _transcript(['a', 'b', 'c']));
+      controller.historyLoaded(
+          _history(['a', 'd'], measured: _usage('run-3', 1800), covered: 1));
 
-      expect(controller.usage.value.estimatedTokens, _after(['a', 'b'], 1));
+      expect(controller.usage.value.measuredTokens, 1800);
+      expect(controller.usage.value.estimatedTokens, _after(['a', 'd'], 1));
+    });
+
+    test('is not undone by a late count of the conversation it replaced',
+        () async {
+      final late = Completer<RunUsage?>();
+      answers('run-2', () => late.future);
+      final controller = build();
+      final pending =
+          controller.runCompleted('run-2', _transcript(['a', 'b', 'c']));
+      controller.historyLoaded(
+          _history(['a', 'd'], measured: _usage('run-3', 1800), covered: 2));
+      late.complete(_usage('run-2', 5000));
+      await pending;
+
+      expect(controller.usage.value.tokens, 1800);
+    });
+
+    test('keeps the count of the newest run, which its listing lacks',
+        () async {
+      answers('run-2', () async => _usage('run-2', 5000));
+      final transcript =
+          Transcript.sent(_transcript(['a', 'b']).messages, 'run-2');
+      final controller = build();
+      await controller.runCompleted('run-2', transcript);
+      controller.historyLoaded(ThreadHistory(
+        messages: const [],
+        transcript: transcript,
+        latestMeasurement:
+            MeasuredRun(usage: _usage('run-1', 1800), coveredMessages: 1),
+      ));
+
+      expect(controller.usage.value.tokens, 5000);
     });
   });
 

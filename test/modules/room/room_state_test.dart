@@ -192,17 +192,9 @@ void main() {
     );
     api.nextRoom = Room(id: 'room-1', name: 'Test');
     api.nextThreads = [];
-    api.nextThreadHistory = ThreadHistory(
-      messages: const [],
-      runInProgress: RunInProgress(
-        runId: 'run-1',
-        userMessage: TextMessage.create(
-          id: 'u-1',
-          user: ChatUser.user,
-          text: 'Still going?',
-          runId: 'run-1',
-        ),
-      ),
+    api.nextThreadRuns = threadWithRunInProgress(
+      runId: 'run-1',
+      question: UserMessage(id: 'u-1', content: 'Still going?'),
     );
     final state = RoomState(
       serverEntry: following,
@@ -385,7 +377,7 @@ void main() {
 
   test(
       'a first message the backend refuses on the new thread goes back to '
-      'the composer', () async {
+      'the composer, which takes another', () async {
     final refusing = _fakeServerEntry(
       ServerConnection(
         serverId: 'test-server',
@@ -419,6 +411,7 @@ void main() {
     await pumpEventQueue();
 
     expect(state.activeThreadView!.lastSendError.value?.unsentText, 'Hello');
+    expect(state.activeThreadView!.canSend.value, isTrue);
   });
 
   test('sendToNewThread adds thread to list locally', () async {
@@ -606,10 +599,7 @@ void main() {
       ),
       <String, dynamic>{},
     );
-    api.nextThreadHistory = ThreadHistory(
-      messages: const [],
-      unusedInitialRunId: 'run-initial',
-    );
+    api.nextThreadRuns = threadWithUnusedRun('new-thread', 'run-initial');
     final state = RoomState(
       serverEntry: recording,
       roomId: 'room-1',

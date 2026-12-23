@@ -5,6 +5,8 @@ import 'package:soliplex_agent/soliplex_agent.dart';
 import 'package:soliplex_agent/src/tools/tool_registry_resolver.dart';
 import 'package:soliplex_client/soliplex_client.dart'
     show AgUiStreamClient, SoliplexApi;
+import 'package:soliplex_client/src/application/run_store.dart'
+    show ThreadListing;
 import 'package:soliplex_logging/soliplex_logging.dart'
     show LogLevel, MemorySink;
 import 'package:test/test.dart';
@@ -20,6 +22,30 @@ import '../helpers/create_run_bodies.dart';
 /// `const {}`.
 Stream<DecodeOutcome> _wrap(Stream<BaseEvent> s) =>
     s.map<DecodeOutcome>((e) => DecodedEvent(e, const {}));
+
+/// Thread [threadId] as the backend lists it before anything is sent on its
+/// initial run, [runId].
+RunStore _unusedThread(String threadId, String runId) => RunStore(
+      threadId,
+      listing: ThreadListing(
+        documentFilter: null,
+        databaseSources: null,
+        scopeWarnings: const {},
+        latestUsage: null,
+        unusedInitialRunId: runId,
+      ),
+      records: [
+        RunRecord(
+          runId: runId,
+          parentRunId: null,
+          input: const [],
+          state: const {},
+          events: const [],
+          created: DateTime.utc(2026),
+          finished: false,
+        ),
+      ],
+    );
 
 class MockSoliplexApi extends Mock implements SoliplexApi {}
 
@@ -72,6 +98,9 @@ const _roomId = 'room-1';
 const _threadId = 'thread-1';
 const _runId = 'run-abc';
 
+/// The id of the second run a test creates.
+const _secondRunId = '$_runId-2';
+
 ThreadInfo _threadInfo() =>
     ThreadInfo(id: _threadId, roomId: _roomId, createdAt: DateTime(2026));
 
@@ -82,31 +111,35 @@ ThreadInfo _threadInfoWithRun() => ThreadInfo(
       createdAt: DateTime(2026),
     );
 
-RunInfo _runInfo() =>
-    RunInfo(id: _runId, threadId: _threadId, createdAt: DateTime(2026));
+/// The id of the run [runAgent] was called to start.
+String _runIdOf(Invocation runAgent) =>
+    (runAgent.positionalArguments[1] as SimpleRunAgentInput).runId!;
 
-List<BaseEvent> _happyPathEvents() => [
-      RunStartedEvent(threadId: _threadId, runId: _runId),
+RunInfo _runInfo({String runId = _runId}) =>
+    RunInfo(id: runId, threadId: _threadId, createdAt: DateTime(2026));
+
+List<BaseEvent> _happyPathEvents({String runId = _runId}) => [
+      RunStartedEvent(threadId: _threadId, runId: runId),
       const TextMessageStartEvent(messageId: 'msg-1'),
       const TextMessageContentEvent(messageId: 'msg-1', delta: 'Hello'),
       const TextMessageEndEvent(messageId: 'msg-1'),
-      const RunFinishedEvent(threadId: _threadId, runId: _runId),
+      RunFinishedEvent(threadId: _threadId, runId: runId),
     ];
 
-List<BaseEvent> _toolCallEvents() => [
-      RunStartedEvent(threadId: _threadId, runId: _runId),
+List<BaseEvent> _toolCallEvents({String runId = _runId}) => [
+      RunStartedEvent(threadId: _threadId, runId: runId),
       const ToolCallStartEvent(toolCallId: 'tc-1', toolCallName: 'weather'),
       const ToolCallArgsEvent(toolCallId: 'tc-1', delta: '{"city":"NYC"}'),
       const ToolCallEndEvent(toolCallId: 'tc-1'),
-      const RunFinishedEvent(threadId: _threadId, runId: _runId),
+      RunFinishedEvent(threadId: _threadId, runId: runId),
     ];
 
-List<BaseEvent> _resumeTextEvents() => [
-      RunStartedEvent(threadId: _threadId, runId: _runId),
+List<BaseEvent> _resumeTextEvents({String runId = _runId}) => [
+      RunStartedEvent(threadId: _threadId, runId: runId),
       const TextMessageStartEvent(messageId: 'msg-2'),
       const TextMessageContentEvent(messageId: 'msg-2', delta: 'Sunny'),
       const TextMessageEndEvent(messageId: 'msg-2'),
-      const RunFinishedEvent(threadId: _threadId, runId: _runId),
+      RunFinishedEvent(threadId: _threadId, runId: runId),
     ];
 
 ToolRegistry _weatherRegistry() {
@@ -118,6 +151,12 @@ ToolRegistry _weatherRegistry() {
   );
 }
 
+extension on AgentRuntime {
+  /// Loads [read] into thread [key], as opening the thread does.
+  void loadRuns(ThreadKey key, RunStore read) =>
+      ensureThreadState(key).load(read, observer: null);
+}
+
 void main() {
   setUpAll(() {
     registerFallbackValue(_FakeSimpleRunAgentInput());
@@ -125,6 +164,7 @@ void main() {
     registerFallbackValue(Uri());
   });
 
+  late int runsCreated;
   late MockSoliplexApi api;
   late MockAgUiStreamClient agUiStreamClient;
   late MockLogger logger;
@@ -156,6 +196,7 @@ void main() {
   }
 
   setUp(() {
+    runsCreated = 0;
     api = MockSoliplexApi();
     agUiStreamClient = MockAgUiStreamClient();
     logger = MockLogger();
@@ -172,10 +213,17 @@ void main() {
     ).thenAnswer((_) async => (info ?? _threadInfo(), <String, dynamic>{}));
   }
 
+  /// Gives each run a test creates an id of its own: [_runId], then
+  /// [_secondRunId], and so on.
   void stubCreateRun() {
     when(
       () => api.createRun(any(), any(), parentRunId: any(named: 'parentRunId')),
-    ).thenAnswer((_) async => _runInfo());
+    ).thenAnswer((_) async {
+      runsCreated++;
+      return _runInfo(
+        runId: runsCreated == 1 ? _runId : '$_runId-$runsCreated',
+      );
+    });
   }
 
   void stubDeleteThread() {
@@ -196,6 +244,24 @@ void main() {
     );
   }
 
+  /// Answers each run with [events], given the id of the run.
+  void stubEachRunAgent(
+    List<BaseEvent> Function({String runId}) events,
+  ) {
+    when(
+      () => agUiStreamClient.runAgent(
+        any(),
+        any(),
+        cancelToken: any(named: 'cancelToken'),
+        resumePolicy: any(named: 'resumePolicy'),
+        onReconnectStatus: any(named: 'onReconnectStatus'),
+      ),
+    ).thenAnswer(
+      (invocation) =>
+          _wrap(Stream.fromIterable(events(runId: _runIdOf(invocation)))),
+    );
+  }
+
   group('thread history carried between sends', () {
     test('a second send keeps how the runs before it ended', () async {
       // Every send rebuilds the conversation from the cached history, and the
@@ -203,7 +269,14 @@ void main() {
       // there — no message carries it, and the backend cannot replay it. Lose
       // it here and the first turn's work has no tile to render on from the
       // moment the user sends again.
-      stubCreateThread();
+      stubCreateThread(
+        info: ThreadInfo(
+          id: _threadId,
+          roomId: _roomId,
+          initialRunId: 'run-first',
+          createdAt: DateTime(2026),
+        ),
+      );
       stubCreateRun();
       stubDeleteThread();
       var call = 0;
@@ -256,12 +329,158 @@ void main() {
       expect(outcomes['run-first']!.thinkingText, equals('weighing it'));
     });
 
+    test(
+        'the next send carries the full answer a reload read of a run stopped '
+        'here', () async {
+      const key = (serverId: 'default', roomId: _roomId, threadId: _threadId);
+      stubCreateRun();
+      final sent = <SimpleRunAgentInput>[];
+      final stopped = StreamController<BaseEvent>();
+      addTearDown(stopped.close);
+      when(
+        () => agUiStreamClient.runAgent(
+          any(),
+          any(),
+          cancelToken: any(named: 'cancelToken'),
+          resumePolicy: any(named: 'resumePolicy'),
+          onReconnectStatus: any(named: 'onReconnectStatus'),
+        ),
+      ).thenAnswer((invocation) {
+        sent.add(invocation.positionalArguments[1] as SimpleRunAgentInput);
+        return _wrap(
+          sent.length == 1
+              ? stopped.stream
+              : Stream.fromIterable(_happyPathEvents(runId: _secondRunId)),
+        );
+      });
+
+      final first = await runtime.spawn(
+        roomId: _roomId,
+        threadId: _threadId,
+        prompt: [const TextPart('First')],
+      );
+      stopped
+        ..add(RunStartedEvent(threadId: _threadId, runId: _runId))
+        ..add(const TextMessageStartEvent(messageId: 'reply-1'))
+        ..add(const TextMessageContentEvent(messageId: 'reply-1', delta: 'Pa'));
+      await pumpEventQueue();
+      first.cancel();
+      await first.result;
+
+      final question = sent.single.messages!.single;
+      const answered = {'from': 'the full answer'};
+      runtime.loadRuns(
+        key,
+        RunStore(
+          _threadId,
+          records: [
+            RunRecord(
+              runId: _runId,
+              parentRunId: null,
+              input: [question.toJson()],
+              state: const {},
+              events: [
+                for (final event in <BaseEvent>[
+                  RunStartedEvent(threadId: _threadId, runId: _runId),
+                  const TextMessageStartEvent(messageId: 'reply-1'),
+                  const TextMessageContentEvent(
+                    messageId: 'reply-1',
+                    delta: 'Paris',
+                  ),
+                  const TextMessageEndEvent(messageId: 'reply-1'),
+                  const StateSnapshotEvent(snapshot: answered),
+                  const RunFinishedEvent(threadId: _threadId, runId: _runId),
+                ])
+                  DecodedEvent(event, const {}),
+              ],
+              created: DateTime.utc(2026),
+              finished: true,
+            ),
+          ],
+        ),
+      );
+      final second = await runtime.spawn(
+        roomId: _roomId,
+        threadId: _threadId,
+        prompt: [const TextPart('Second')],
+      );
+      await second.result;
+
+      expect(
+        [for (final m in sent.last.messages!) m.role],
+        [MessageRole.user, MessageRole.assistant, MessageRole.user],
+      );
+      expect(sent.last.messages!.first.id, question.id);
+      expect(
+        (sent.last.messages![1] as AssistantMessage).content,
+        'Paris',
+      );
+      expect(sent.last.state, answered);
+    });
+
+    test('an ephemeral session leaves nothing in the next send', () async {
+      stubCreateRun();
+      stubDeleteThread();
+      final sent = <SimpleRunAgentInput>[];
+      when(
+        () => agUiStreamClient.runAgent(
+          any(),
+          any(),
+          cancelToken: any(named: 'cancelToken'),
+          resumePolicy: any(named: 'resumePolicy'),
+          onReconnectStatus: any(named: 'onReconnectStatus'),
+        ),
+      ).thenAnswer((invocation) {
+        sent.add(invocation.positionalArguments[1] as SimpleRunAgentInput);
+        return _wrap(
+          Stream.fromIterable(_happyPathEvents(runId: _runIdOf(invocation))),
+        );
+      });
+
+      for (final (prompt, ephemeral) in [('Aside', true), ('Hi', false)]) {
+        final session = await runtime.spawn(
+          roomId: _roomId,
+          threadId: _threadId,
+          prompt: [TextPart(prompt)],
+          ephemeral: ephemeral,
+        );
+        await session.result;
+      }
+
+      expect(
+        [for (final m in sent.last.messages!) m.toJson()['content']],
+        ['Hi'],
+      );
+    });
+
+    test('a session disposed mid-run leaves the run for a reload to read',
+        () async {
+      stubCreateRun();
+      final events = StreamController<BaseEvent>();
+      addTearDown(() => unawaited(events.close()));
+      stubRunAgent(stream: events.stream);
+      final session = await runtime.spawn(
+        roomId: _roomId,
+        threadId: _threadId,
+        prompt: [const TextPart('Hi')],
+      );
+      _happyPathEvents().take(3).forEach(events.add);
+      await pumpEventQueue();
+
+      session.dispose();
+      await pumpEventQueue();
+
+      final run = runtime.threadStateOf(session.threadKey)!.runs.records.single;
+      expect(run.localStatus, isNull);
+      expect(run.events, isEmpty);
+    });
+
     test('a send after a run whose state was left incomplete carries the mark',
         () async {
-      // Each stream breaks off without the closing snapshot that would replace
-      // the state: the first after a delta that did not apply, the second
-      // before any state event. What the second send starts from, and what the
-      // next send reads, is the incomplete state.
+      // The first run ends in an error, without the closing snapshot that would
+      // replace the state, after a delta that did not apply. The second breaks
+      // off before any state event. What the second send starts from, and what
+      // the next send reads, is the incomplete state.
       stubCreateThread();
       stubCreateRun();
       stubDeleteThread();
@@ -274,9 +493,9 @@ void main() {
           resumePolicy: any(named: 'resumePolicy'),
           onReconnectStatus: any(named: 'onReconnectStatus'),
         ),
-      ).thenAnswer((_) {
+      ).thenAnswer((invocation) {
         call++;
-        final runId = 'run-$call';
+        final runId = _runIdOf(invocation);
         return () async* {
           yield DecodedEvent(
             RunStartedEvent(threadId: _threadId, runId: runId),
@@ -291,6 +510,8 @@ void main() {
               ),
               {},
             );
+            yield const DecodedEvent(RunErrorEvent(message: 'failed'), {});
+            return;
           }
           throw const NetworkException(message: 'connection reset');
         }();
@@ -307,7 +528,11 @@ void main() {
       await second.result;
 
       expect(
-        runtime.threadStateOf(second.threadKey)?.history?.aguiStateIncomplete,
+        runtime
+            .threadStateOf(second.threadKey)
+            ?.runs
+            .history
+            .aguiStateIncomplete,
         isTrue,
       );
     });
@@ -350,9 +575,9 @@ void main() {
 
       test('after a turn a client tool continued, its last run', () async {
         stubStreams([
-          _wrap(Stream.fromIterable(_toolCallEvents())),
-          _wrap(Stream.fromIterable(_resumeTextEvents())),
-          _wrap(Stream.fromIterable(_happyPathEvents())),
+          _wrap(Stream.fromIterable(_toolCallEvents(runId: 'run-1'))),
+          _wrap(Stream.fromIterable(_resumeTextEvents(runId: 'run-2'))),
+          _wrap(Stream.fromIterable(_happyPathEvents(runId: 'run-3'))),
         ]);
 
         await send('Weather?');
@@ -371,7 +596,7 @@ void main() {
         stubStreams([
           () async* {
             yield DecodedEvent(
-              RunStartedEvent(threadId: _threadId, runId: _runId),
+              RunStartedEvent(threadId: _threadId, runId: 'run-1'),
               const {},
             );
             yield const DecodedEvent(
@@ -384,7 +609,7 @@ void main() {
             );
             throw const NetworkException(message: 'connection reset');
           }(),
-          _wrap(Stream.fromIterable(_happyPathEvents())),
+          _wrap(Stream.fromIterable(_happyPathEvents(runId: 'run-2'))),
         ]);
 
         await send('Hi');
@@ -398,30 +623,58 @@ void main() {
     });
   });
 
+  test("a load puts the state its runs left on the thread's bus", () {
+    const key = (serverId: 'default', roomId: _roomId, threadId: _threadId);
+
+    runtime.loadRuns(
+      key,
+      RunStore.holding(
+        _threadId,
+        ThreadHistory(messages: const [], aguiState: const {'k': 'v'}),
+      ),
+    );
+
+    expect(runtime.ensureThreadState(key).bus.agentState.value, {'k': 'v'});
+  });
+
   group('follow', () {
     test(
         'a run followed to its end is in the history the next send on the '
         'thread carries', () async {
       when(
         () => agUiStreamClient.followRun(
-          'rooms/$_roomId/agui/$_threadId/$_runId',
-          _runId,
+          'rooms/$_roomId/agui/$_threadId/run-followed',
+          'run-followed',
           cancelToken: any(named: 'cancelToken'),
           onReconnectStatus: any(named: 'onReconnectStatus'),
         ),
-      ).thenAnswer((_) => _wrap(Stream.fromIterable(_happyPathEvents())));
+      ).thenAnswer(
+        (_) =>
+            _wrap(Stream.fromIterable(_happyPathEvents(runId: 'run-followed'))),
+      );
+      runtime.loadRuns(
+        (serverId: 'default', roomId: _roomId, threadId: _threadId),
+        RunStore(
+          _threadId,
+          records: [
+            RunRecord(
+              runId: 'run-followed',
+              parentRunId: null,
+              input: [
+                UserMessage(id: 'user-stored', content: 'Hi there').toJson(),
+              ],
+              state: const {},
+              events: const [],
+              created: DateTime.utc(2026),
+              finished: false,
+            ),
+          ],
+        ),
+      );
       final followed = await runtime.follow(
         roomId: _roomId,
         threadId: _threadId,
-        run: RunInProgress(
-          runId: _runId,
-          userMessage: TextMessage.create(
-            id: 'user-stored',
-            user: ChatUser.user,
-            text: 'Hi there',
-            runId: _runId,
-          ),
-        ),
+        runId: 'run-followed',
       );
       expect(await followed.result, isA<AgentSuccess>());
       await pumpEventQueue();
@@ -510,9 +763,9 @@ void main() {
       const key = (serverId: 'default', roomId: _roomId, threadId: _threadId);
 
       setUp(() {
-        runtime.seedThreadHistory(
+        runtime.loadRuns(
           key,
-          ThreadHistory(messages: const [], unusedInitialRunId: 'run-initial'),
+          _unusedThread(_threadId, 'run-initial'),
         );
         stubCreateRun();
         stubDeleteThread();
@@ -560,15 +813,14 @@ void main() {
           ];
 
       /// The thread as the backend reports it when the run is re-read.
-      void threadReadsAs(ThreadHistory history) {
+      void threadReadsAs(RunStore runs) {
         when(
-          () => api.getThreadHistory(
+          () => api.getThreadRuns(
             _roomId,
             _threadId,
             cancelToken: any(named: 'cancelToken'),
-            observer: any(named: 'observer'),
           ),
-        ).thenAnswer((_) async => history);
+        ).thenAnswer((_) async => runs);
       }
 
       Future<AgentResult> send(String text) async {
@@ -580,8 +832,21 @@ void main() {
         return session.result;
       }
 
-      Stream<BaseEvent> answered(String? _, int __, CancelToken ___) =>
-          Stream.fromIterable(_happyPathEvents());
+      Stream<BaseEvent> answered(String? runId, int _, CancelToken __) =>
+          Stream.fromIterable(_happyPathEvents(runId: runId!));
+
+      /// The stream of a run the backend never answers. It ends as the real
+      /// client's does when [token] is cancelled.
+      Stream<BaseEvent> unanswered(CancelToken token) {
+        final controller = StreamController<BaseEvent>();
+        unawaited(
+          token.whenCancelled.then((_) {
+            controller.addError(const CancelledException());
+            unawaited(controller.close());
+          }),
+        );
+        return controller.stream;
+      }
 
       ApiException alreadyStarted() => const ApiException(
             message: 'HTTP 400: Bad Request',
@@ -602,7 +867,7 @@ void main() {
       test('a later history without it leaves the next send a run of its own',
           () async {
         final sent = answerRuns(answered);
-        runtime.seedThreadHistory(key, ThreadHistory(messages: const []));
+        runtime.loadRuns(key, RunStore(_threadId));
 
         await send('First');
 
@@ -643,12 +908,9 @@ void main() {
             if (resolves++ == 0) throw StateError('tools unavailable');
             return const ToolRegistry();
           },
-        )..seedThreadHistory(
+        )..loadRuns(
             key,
-            ThreadHistory(
-              messages: const [],
-              unusedInitialRunId: 'run-initial',
-            ),
+            _unusedThread(_threadId, 'run-initial'),
           );
         final sent = answerRuns(answered);
 
@@ -659,8 +921,8 @@ void main() {
       });
 
       test(
-          'keeps it for the next send, which carries the message, when the '
-          'connection drops before the backend answers', () async {
+          'gives the next send, which carries the message, a run of its own '
+          'when the connection drops before the backend answers', () async {
         final sent = answerRuns(
           (runId, index, token) => index == 0
               ? Stream.error(const NetworkException(message: 'Connection lost'))
@@ -670,27 +932,35 @@ void main() {
         expect(await send('First'), isA<AgentFailure>());
         await send('Again');
 
-        expect(runIds(sent), ['run-initial', 'run-initial']);
+        expect(runIds(sent), ['run-initial', _runId]);
         expect(userTexts(sent.last), ['First', 'Again']);
       });
 
       test(
-          'keeps it for the next send, which carries the message, when a send '
-          'is stopped before the backend answers', () async {
+          'gives the next send a run of its own when a load does not list the '
+          'message of a send that lost its connection', () async {
+        final sent = answerRuns(
+          (runId, index, token) => index == 0
+              ? Stream.error(const NetworkException(message: 'Connection lost'))
+              : answered(runId, index, token),
+        );
+
+        await send('First');
+        runtime.loadRuns(key, _unusedThread(_threadId, 'run-initial'));
+        await send('Again');
+
+        expect(runIds(sent), ['run-initial', _runId]);
+        expect(userTexts(sent.last), ['First', 'Again']);
+      });
+
+      test(
+          'gives the next send, which carries the message, a run of its own '
+          'when a send is stopped before the backend answers', () async {
         final waiting = Completer<void>();
         final sent = answerRuns((runId, index, token) {
           if (index > 0) return answered(runId, index, token);
-          // The backend never answers; the stream ends as the real client's
-          // does when its token is cancelled.
-          final controller = StreamController<BaseEvent>();
-          unawaited(
-            token.whenCancelled.then((_) {
-              controller.addError(const CancelledException());
-              unawaited(controller.close());
-            }),
-          );
           waiting.complete();
-          return controller.stream;
+          return unanswered(token);
         });
 
         final session = await runtime.spawn(
@@ -705,36 +975,92 @@ void main() {
         await send('Again');
 
         expect((result as AgentFailure).reason, FailureReason.cancelled);
-        expect(runIds(sent), ['run-initial', 'run-initial']);
+        expect(runIds(sent), ['run-initial', _runId]);
         expect(userTexts(sent.last), ['First', 'Again']);
       });
 
       test(
-          'sends the next send on a run of its own, once the backend refuses '
-          'the run, when a send fails after the backend answered', () async {
-        threadReadsAs(ThreadHistory(messages: const []));
+          'gives the next send a run of its own when a send fails after the '
+          'backend answered', () async {
         final sent = answerRuns(
-          (runId, index, token) => switch ((runId, index)) {
-            ('run-initial', 0) => () async* {
-                yield* Stream.fromIterable(_happyPathEvents().take(2));
-                throw const NetworkException(message: 'Connection lost');
-              }(),
-            ('run-initial', _) => Stream.error(alreadyStarted()),
-            _ => answered(runId, index, token),
-          },
+          (runId, index, token) => index == 0
+              ? () async* {
+                  yield* Stream.fromIterable(
+                    _happyPathEvents(runId: runId!).take(2),
+                  );
+                  throw const NetworkException(message: 'Connection lost');
+                }()
+              : answered(runId, index, token),
         );
 
         expect(await send('First'), isA<AgentFailure>());
         final again = await send('Again');
 
         expect(again, isA<AgentSuccess>());
-        expect(runIds(sent), ['run-initial', 'run-initial', _runId]);
+        expect(runIds(sent), ['run-initial', _runId]);
+      });
+
+      test(
+          'keeps the question of a send that never arrived when a load reads '
+          'the answer to the one stopped before it', () async {
+        final waiting = Completer<void>();
+        final sent = answerRuns((runId, index, token) {
+          if (index > 0) {
+            return Stream.error(
+              const NetworkException(message: 'Connection lost'),
+            );
+          }
+          waiting.complete();
+          return unanswered(token);
+        });
+        final session = await runtime.spawn(
+          roomId: _roomId,
+          prompt: [const TextPart('First')],
+          threadId: _threadId,
+        );
+        await waiting.future;
+        await pumpEventQueue();
+        session.cancel();
+        await session.result;
+        await send('Again');
+
+        runtime.loadRuns(
+          key,
+          RunStore(
+            _threadId,
+            records: [
+              RunRecord(
+                runId: 'run-initial',
+                parentRunId: null,
+                input: [
+                  for (final message in sent.first.messages!) message.toJson(),
+                ],
+                state: const {},
+                events: [
+                  for (final event in _happyPathEvents(runId: 'run-initial'))
+                    DecodedEvent(event, const {}),
+                ],
+                created: DateTime.utc(2026),
+                finished: true,
+              ),
+            ],
+          ),
+        );
+
+        final shown = runtime.threadStateOf(key)!.runs.history.messages;
+        expect(
+          [
+            for (final message in shown.whereType<TextMessage>())
+              if (message.user == ChatUser.user) message.text,
+          ],
+          ['First', 'Again'],
+        );
       });
 
       test(
           'sends again on a run of its own when the backend refuses the run '
           'because another client started it', () async {
-        threadReadsAs(ThreadHistory(messages: const []));
+        threadReadsAs(RunStore(_threadId));
         final sent = answerRuns(
           (runId, index, token) => runId == 'run-initial'
               ? Stream.error(alreadyStarted())
@@ -744,7 +1070,8 @@ void main() {
         final result = await send('First');
 
         expect(result, isA<AgentSuccess>());
-        expect(runIds(sent), ['run-initial', _runId]);
+        await send('Again');
+        expect(runIds(sent), ['run-initial', _runId, _secondRunId]);
       });
 
       test(
@@ -753,7 +1080,7 @@ void main() {
         final sink = MemorySink();
         LogManager.instance.addSink(sink);
         addTearDown(() => LogManager.instance.removeSink(sink));
-        threadReadsAs(ThreadHistory(messages: const []));
+        threadReadsAs(RunStore(_threadId));
         when(
           () => api.createRun(
             any(),
@@ -783,11 +1110,10 @@ void main() {
           'reports the refusal, and keeps it for the next send, when the '
           'thread cannot be re-read', () async {
         when(
-          () => api.getThreadHistory(
+          () => api.getThreadRuns(
             _roomId,
             _threadId,
             cancelToken: any(named: 'cancelToken'),
-            observer: any(named: 'observer'),
           ),
         ).thenThrow(const NetworkException(message: 'Connection lost'));
         final sent = answerRuns(
@@ -818,11 +1144,10 @@ void main() {
           'records a re-read failure that may echo what users wrote by its '
           'shape alone', () async {
         when(
-          () => api.getThreadHistory(
+          () => api.getThreadRuns(
             _roomId,
             _threadId,
             cancelToken: any(named: 'cancelToken'),
-            observer: any(named: 'observer'),
           ),
         ).thenThrow(const FormatException('bad', 'secret user text'));
         answerRuns((_, __, ___) => Stream.error(alreadyStarted()));
@@ -848,11 +1173,10 @@ void main() {
       test('reports a Stop during the re-read as a stop', () async {
         final rereading = Completer<void>();
         when(
-          () => api.getThreadHistory(
+          () => api.getThreadRuns(
             _roomId,
             _threadId,
             cancelToken: any(named: 'cancelToken'),
-            observer: any(named: 'observer'),
           ),
         ).thenAnswer((invocation) async {
           final token = invocation.namedArguments[#cancelToken] as CancelToken;
@@ -877,9 +1201,7 @@ void main() {
       test(
           'does not send again, and keeps the run, when a 400 leaves the run '
           'unused', () async {
-        threadReadsAs(
-          ThreadHistory(messages: const [], unusedInitialRunId: 'run-initial'),
-        );
+        threadReadsAs(_unusedThread(_threadId, 'run-initial'));
         final sent = answerRuns((_, __, ___) => Stream.error(alreadyStarted()));
 
         expect(await send('First'), isA<AgentFailure>());
@@ -892,7 +1214,7 @@ void main() {
       test(
           'does not send again, and keeps the run, on a refusal other than a '
           '400', () async {
-        threadReadsAs(ThreadHistory(messages: const []));
+        threadReadsAs(RunStore(_threadId));
         final sent = answerRuns(
           (_, __, ___) => Stream.error(
             const ApiException(
@@ -910,9 +1232,8 @@ void main() {
       });
 
       test(
-          'keeps it for the next send when the backend fails the send with a '
-          'server error', () async {
-        threadReadsAs(ThreadHistory(messages: const []));
+          'gives the next send a run of its own when the backend fails the '
+          'send with a server error', () async {
         final sent = answerRuns(
           (runId, index, token) => index == 0
               ? Stream.error(
@@ -927,19 +1248,22 @@ void main() {
         expect(await send('First'), isA<AgentFailure>());
         await send('Again');
 
-        expect(runIds(sent), ['run-initial', 'run-initial']);
+        expect(runIds(sent), ['run-initial', _runId]);
         expect(userTexts(sent.last), ['First', 'Again']);
       });
 
       test('sends again at most once per send', () async {
-        threadReadsAs(ThreadHistory(messages: const []));
+        threadReadsAs(RunStore(_threadId));
         final sent = answerRuns((_, __, ___) => Stream.error(alreadyStarted()));
 
         final result = await send('First');
         await send('Again');
 
         expect(result, isA<AgentFailure>());
-        expect(runIds(sent), ['run-initial', _runId, 'run-initial', _runId]);
+        expect(
+          runIds(sent),
+          ['run-initial', _runId, 'run-initial', _secondRunId],
+        );
       });
 
       test(
@@ -953,7 +1277,7 @@ void main() {
             createdAt: DateTime(2026),
           ),
         );
-        runtime.seedThreadHistory(key, ThreadHistory(messages: const []));
+        runtime.loadRuns(key, RunStore(_threadId));
         final sent = answerRuns(
           (runId, index, token) => index == 0
               ? Stream.error(
@@ -988,10 +1312,11 @@ void main() {
           prompt: [const TextPart('First')],
           threadId: _threadId,
         );
-        firstRunning.add(RunStartedEvent(threadId: _threadId, runId: _runId));
+        firstRunning
+            .add(RunStartedEvent(threadId: _threadId, runId: 'run-initial'));
         await send('Second');
         await firstRunning.addStream(
-          Stream.fromIterable(_happyPathEvents().skip(1)),
+          Stream.fromIterable(_happyPathEvents(runId: 'run-initial').skip(1)),
         );
         await firstRunning.close();
         await first.result;
@@ -1004,19 +1329,16 @@ void main() {
           'own, and gives the next send a run of its own', () async {
         await runtime.dispose();
         runtime = createRuntime(resolver: (_) async => _weatherRegistry())
-          ..seedThreadHistory(
+          ..loadRuns(
             key,
-            ThreadHistory(
-              messages: const [],
-              unusedInitialRunId: 'run-initial',
-            ),
+            _unusedThread(_threadId, 'run-initial'),
           );
         final sent = answerRuns(
           (runId, index, token) => Stream.fromIterable(
             switch (index) {
-              0 => _toolCallEvents(),
-              1 => _resumeTextEvents(),
-              _ => _happyPathEvents(),
+              0 => _toolCallEvents(runId: runId!),
+              1 => _resumeTextEvents(runId: runId!),
+              _ => _happyPathEvents(runId: runId!),
             },
           ),
         );
@@ -1025,7 +1347,7 @@ void main() {
         await send('And tomorrow?');
 
         expect((first as AgentSuccess).output, 'Sunny');
-        expect(runIds(sent), ['run-initial', _runId, _runId]);
+        expect(runIds(sent), ['run-initial', _runId, _secondRunId]);
       });
     });
 
@@ -1261,7 +1583,7 @@ void main() {
       stubCreateThread();
       stubCreateRun();
       stubDeleteThread();
-      stubRunAgent(stream: Stream.fromIterable(_happyPathEvents()));
+      stubEachRunAgent(_happyPathEvents);
 
       final s1 =
           await runtime.spawn(roomId: _roomId, prompt: [const TextPart('A')]);
@@ -1280,7 +1602,7 @@ void main() {
       stubCreateThread();
       stubCreateRun();
       stubDeleteThread();
-      stubRunAgent(stream: Stream.fromIterable(_happyPathEvents()));
+      stubEachRunAgent(_happyPathEvents);
 
       final s1 =
           await runtime.spawn(roomId: _roomId, prompt: [const TextPart('A')]);
@@ -1327,7 +1649,7 @@ void main() {
       expect(runtime.activeSessions, hasLength(2));
 
       _happyPathEvents().forEach(controllerA.add);
-      _happyPathEvents().forEach(controllerB.add);
+      _happyPathEvents(runId: _secondRunId).forEach(controllerB.add);
       await controllerA.close();
       await controllerB.close();
 
@@ -1825,7 +2147,7 @@ void main() {
         ..addError(Exception('network lost'));
       await s1.result;
 
-      // Wait for _captureThreadHistory to run
+      // Let what follows the session end run
       await Future<void>.delayed(const Duration(milliseconds: 50));
 
       // Second spawn on same thread: should include prior messages
@@ -1845,11 +2167,11 @@ void main() {
           Stream<BaseEvent>.fromIterable([
             RunStartedEvent(
               threadId: 'thread-fail',
-              runId: 'run-2',
+              runId: _secondRunId,
             ),
             const RunFinishedEvent(
               threadId: 'thread-fail',
-              runId: 'run-2',
+              runId: _secondRunId,
             ),
           ]),
         );
@@ -1968,7 +2290,9 @@ void main() {
         callCount++;
         return callCount == 1
             ? _wrap(Stream.fromIterable(_toolCallEvents()))
-            : _wrap(Stream.fromIterable(_resumeTextEvents()));
+            : _wrap(
+                Stream.fromIterable(_resumeTextEvents(runId: _secondRunId)),
+              );
       });
 
       final session = await runtime
@@ -2038,7 +2362,9 @@ void main() {
                   const RunFinishedEvent(threadId: _threadId, runId: _runId),
                 ]),
               )
-            : _wrap(Stream.fromIterable(_resumeTextEvents()));
+            : _wrap(
+                Stream.fromIterable(_resumeTextEvents(runId: _secondRunId)),
+              );
       });
 
       final session = await runtime
@@ -2203,8 +2529,9 @@ void main() {
       await s1.result;
 
       // Stub a second run on the same thread.
-      stubRunAgent(stream: Stream.fromIterable(_happyPathEvents()));
-      stubCreateRun();
+      stubRunAgent(
+        stream: Stream.fromIterable(_happyPathEvents(runId: _secondRunId)),
+      );
 
       // Turn 2 — same thread, runtime should auto-inject history.
       final s2 = await runtime.spawn(
@@ -2280,8 +2607,9 @@ void main() {
       await s1.result;
 
       // Stub second run.
-      stubRunAgent(stream: Stream.fromIterable(_happyPathEvents()));
-      stubCreateRun();
+      stubRunAgent(
+        stream: Stream.fromIterable(_happyPathEvents(runId: _secondRunId)),
+      );
 
       final s2 = await runtime.spawn(
         roomId: _roomId,

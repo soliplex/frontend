@@ -153,10 +153,8 @@ class AgentSession implements ToolExecutionContext {
   /// lifetime.
   ///
   /// Resolves through `runtime.ensureThreadState(threadKey).bus`,
-  /// creating a fresh `ThreadState` if no prior `seedThreadState` /
-  /// `seedThreadHistory` call registered one. Late-evaluated, so a
-  /// session that never reads `bus` never causes a `StateBus` to be
-  /// constructed.
+  /// creating a fresh `ThreadState` if the runtime holds none for
+  /// the thread.
   StateBus get bus => _runtime.ensureThreadState(threadKey).bus;
 
   /// Reactive signal tracking the [AgentSessionState] lifecycle.
@@ -403,7 +401,6 @@ class AgentSession implements ToolExecutionContext {
   Future<void> start({
     required List<MessagePart> userMessage,
     String? existingRunId,
-    ThreadHistory? cachedHistory,
     Map<String, dynamic>? stateOverlay,
     Map<String, dynamic>? a2uiUserAction,
   }) =>
@@ -413,7 +410,6 @@ class AgentSession implements ToolExecutionContext {
           userMessage: userMessage,
           toolExecutor: _executeAll,
           existingRunId: existingRunId,
-          cachedHistory: cachedHistory,
           stateOverlay: stateOverlay,
           a2uiUserAction: a2uiUserAction,
           onReconnectStatus: _onReconnectStatus,
@@ -421,20 +417,15 @@ class AgentSession implements ToolExecutionContext {
         ),
       );
 
-  /// Follows [run], already going on the backend, as [start] runs a new one:
-  /// the session ends when the run's turn does.
+  /// Follows run [runId], already going on the backend, as [start] runs a new
+  /// one: the session ends when the run's turn does.
   ///
   /// Called internally by `AgentRuntime`.
-  Future<void> follow({
-    required RunInProgress run,
-    required ThreadHistory? cachedHistory,
-  }) =>
-      _begin(
+  Future<void> follow({required String runId}) => _begin(
         () => _orchestrator.followToCompletion(
           key: threadKey,
-          run: run,
+          runId: runId,
           toolExecutor: _executeAll,
-          cachedHistory: cachedHistory,
           onReconnectStatus: _onReconnectStatus,
           observer: _runFold,
         ),
@@ -655,7 +646,7 @@ class AgentSession implements ToolExecutionContext {
   // ---------------------------------------------------------------------------
 
   AgentResult _mapCompleted(CompletedState state) {
-    final output = _extractLastAssistantText(state.conversation);
+    final output = _lastAssistantTextOf(state);
     return AgentSuccess(
       threadKey: threadKey,
       output: output,
@@ -679,10 +670,12 @@ class AgentSession implements ToolExecutionContext {
     );
   }
 
-  String _extractLastAssistantText(Conversation conversation) {
-    final assistantMessages = conversation.messages
+  /// The last text of the run that completed. The conversation is the whole
+  /// thread's, which can hold a newer run from elsewhere.
+  String _lastAssistantTextOf(CompletedState state) {
+    final assistantMessages = state.conversation.messages
         .whereType<TextMessage>()
-        .where((m) => m.user == ChatUser.assistant);
+        .where((m) => m.user == ChatUser.assistant && m.runId == state.runId);
     return assistantMessages.lastOrNull?.text ?? '';
   }
 

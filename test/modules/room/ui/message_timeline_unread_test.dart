@@ -14,6 +14,7 @@ void main() {
     required List<ChatMessage> messages,
     String? boundary,
     bool resolved = true,
+    bool mayLackLatest = false,
   }) =>
       MaterialApp(
         home: Scaffold(
@@ -23,6 +24,7 @@ void main() {
             messageStates: const {},
             unreadBoundary:
                 resolved ? BoundaryResolved(boundary) : const BoundaryPending(),
+            mayLackLatest: mayLackLatest,
           ),
         ),
       );
@@ -77,6 +79,43 @@ void main() {
       boundary: 'c',
     ));
     await tester.pump();
+    expect(find.text('New messages'), findsNothing);
+  });
+
+  testWidgets(
+      'draws the divider above what a load adds to the messages held before it',
+      (tester) async {
+    await tester.pumpWidget(harnessWith(
+      messages: [_msg('a'), _msg('b')],
+      boundary: 'b',
+      mayLackLatest: true,
+    ));
+    await tester.pump();
+    expect(find.text('New messages'), findsNothing);
+
+    await tester.pumpWidget(harnessWith(
+      messages: [_msg('a'), _msg('b'), _msg('c')],
+      boundary: 'b',
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('New messages'), findsOneWidget);
+  });
+
+  testWidgets(
+      'a load that adds nothing leaves later live messages without a divider',
+      (tester) async {
+    final held = [_msg('a'), _msg('b')];
+    await tester.pumpWidget(harnessWith(
+      messages: held,
+      boundary: 'b',
+      mayLackLatest: true,
+    ));
+    await tester.pumpWidget(harnessWith(messages: held, boundary: 'b'));
+    await tester.pumpWidget(harnessWith(
+      messages: [...held, _msg('c')],
+      boundary: 'b',
+    ));
+    await tester.pumpAndSettle();
     expect(find.text('New messages'), findsNothing);
   });
 

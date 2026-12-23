@@ -83,6 +83,7 @@ void main() {
     );
 
     orchestrator = RunOrchestrator(
+      runs: RunStore('thread-1'),
       llmProvider: AgUiLlmProvider(api: api, agUiStreamClient: streamClient),
       toolRegistry: const ToolRegistry(),
       logger: testLogger('orchestrator'),
@@ -91,7 +92,8 @@ void main() {
 
     ext = ExecutionTrackerExtension(logger: testLogger('ext'));
     final runtime = _MockRuntime();
-    when(() => runtime.ensureThreadState(any())).thenReturn(ThreadState());
+    when(() => runtime.ensureThreadState(any()))
+        .thenReturn(ThreadState('thread-1'));
     // Built directly rather than through `AgentRuntime.spawn`: spawning would
     // need the thread-resolution and runtime plumbing stubbed too, and every
     // mock added between the events and the tiles is fidelity this test

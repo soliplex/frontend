@@ -136,6 +136,7 @@ void main() {
       );
 
       final orchestrator = RunOrchestrator(
+        runs: RunStore(_key.threadId),
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: AgUiStreamClient(
@@ -216,6 +217,7 @@ void main() {
       final inner = StreamController<DecodeOutcome>();
       addTearDown(inner.close);
       final orchestrator = RunOrchestrator(
+        runs: RunStore(_key.threadId),
         llmProvider: _ParkedProvider(inner),
         toolRegistry: const ToolRegistry(),
         logger: logger,
@@ -286,6 +288,7 @@ void main() {
       final inner = StreamController<DecodeOutcome>();
       addTearDown(inner.close);
       final orchestrator = RunOrchestrator(
+        runs: RunStore(_key.threadId),
         llmProvider: _ParkedProvider(inner),
         toolRegistry: const ToolRegistry(),
         logger: logger,
@@ -352,6 +355,7 @@ void main() {
       final inner = StreamController<DecodeOutcome>();
       addTearDown(inner.close);
       final orchestrator = RunOrchestrator(
+        runs: RunStore(_key.threadId),
         llmProvider: _ParkedProvider(inner, startGate: gate.future),
         toolRegistry: const ToolRegistry(),
         logger: logger,
@@ -414,6 +418,7 @@ void main() {
       final inner = StreamController<DecodeOutcome>();
       addTearDown(inner.close);
       final orchestrator = RunOrchestrator(
+        runs: RunStore(_key.threadId),
         llmProvider: _ParkedProvider(inner, startGate: gate.future),
         toolRegistry: const ToolRegistry(),
         logger: logger,
