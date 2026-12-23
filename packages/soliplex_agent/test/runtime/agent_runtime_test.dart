@@ -835,6 +835,19 @@ void main() {
       Stream<BaseEvent> answered(String? runId, int _, CancelToken __) =>
           Stream.fromIterable(_happyPathEvents(runId: runId!));
 
+      /// The stream of a run the backend never answers. It ends as the real
+      /// client's does when [token] is cancelled.
+      Stream<BaseEvent> unanswered(CancelToken token) {
+        final controller = StreamController<BaseEvent>();
+        unawaited(
+          token.whenCancelled.then((_) {
+            controller.addError(const CancelledException());
+            unawaited(controller.close());
+          }),
+        );
+        return controller.stream;
+      }
+
       ApiException alreadyStarted() => const ApiException(
             message: 'HTTP 400: Bad Request',
             statusCode: 400,
@@ -908,8 +921,8 @@ void main() {
       });
 
       test(
-          'keeps it for the next send, which carries the message, when the '
-          'connection drops before the backend answers', () async {
+          'gives the next send, which carries the message, a run of its own '
+          'when the connection drops before the backend answers', () async {
         final sent = answerRuns(
           (runId, index, token) => index == 0
               ? Stream.error(const NetworkException(message: 'Connection lost'))
@@ -919,27 +932,35 @@ void main() {
         expect(await send('First'), isA<AgentFailure>());
         await send('Again');
 
-        expect(runIds(sent), ['run-initial', 'run-initial']);
+        expect(runIds(sent), ['run-initial', _runId]);
         expect(userTexts(sent.last), ['First', 'Again']);
       });
 
       test(
-          'keeps it for the next send, which carries the message, when a send '
-          'is stopped before the backend answers', () async {
+          'gives the next send a run of its own when a load does not list the '
+          'message of a send that lost its connection', () async {
+        final sent = answerRuns(
+          (runId, index, token) => index == 0
+              ? Stream.error(const NetworkException(message: 'Connection lost'))
+              : answered(runId, index, token),
+        );
+
+        await send('First');
+        runtime.loadRuns(key, _unusedThread(_threadId, 'run-initial'));
+        await send('Again');
+
+        expect(runIds(sent), ['run-initial', _runId]);
+        expect(userTexts(sent.last), ['First', 'Again']);
+      });
+
+      test(
+          'gives the next send, which carries the message, a run of its own '
+          'when a send is stopped before the backend answers', () async {
         final waiting = Completer<void>();
         final sent = answerRuns((runId, index, token) {
           if (index > 0) return answered(runId, index, token);
-          // The backend never answers; the stream ends as the real client's
-          // does when its token is cancelled.
-          final controller = StreamController<BaseEvent>();
-          unawaited(
-            token.whenCancelled.then((_) {
-              controller.addError(const CancelledException());
-              unawaited(controller.close());
-            }),
-          );
           waiting.complete();
-          return controller.stream;
+          return unanswered(token);
         });
 
         final session = await runtime.spawn(
@@ -954,32 +975,86 @@ void main() {
         await send('Again');
 
         expect((result as AgentFailure).reason, FailureReason.cancelled);
-        expect(runIds(sent), ['run-initial', 'run-initial']);
+        expect(runIds(sent), ['run-initial', _runId]);
         expect(userTexts(sent.last), ['First', 'Again']);
       });
 
       test(
-          'sends the next send on a run of its own, once the backend refuses '
-          'the run, when a send fails after the backend answered', () async {
-        threadReadsAs(RunStore(_threadId));
+          'gives the next send a run of its own when a send fails after the '
+          'backend answered', () async {
         final sent = answerRuns(
-          (runId, index, token) => switch ((runId, index)) {
-            ('run-initial', 0) => () async* {
-                yield* Stream.fromIterable(
-                  _happyPathEvents(runId: runId!).take(2),
-                );
-                throw const NetworkException(message: 'Connection lost');
-              }(),
-            ('run-initial', _) => Stream.error(alreadyStarted()),
-            _ => answered(runId, index, token),
-          },
+          (runId, index, token) => index == 0
+              ? () async* {
+                  yield* Stream.fromIterable(
+                    _happyPathEvents(runId: runId!).take(2),
+                  );
+                  throw const NetworkException(message: 'Connection lost');
+                }()
+              : answered(runId, index, token),
         );
 
         expect(await send('First'), isA<AgentFailure>());
         final again = await send('Again');
 
         expect(again, isA<AgentSuccess>());
-        expect(runIds(sent), ['run-initial', 'run-initial', _runId]);
+        expect(runIds(sent), ['run-initial', _runId]);
+      });
+
+      test(
+          'keeps the question of a send that never arrived when a load reads '
+          'the answer to the one stopped before it', () async {
+        final waiting = Completer<void>();
+        final sent = answerRuns((runId, index, token) {
+          if (index > 0) {
+            return Stream.error(
+              const NetworkException(message: 'Connection lost'),
+            );
+          }
+          waiting.complete();
+          return unanswered(token);
+        });
+        final session = await runtime.spawn(
+          roomId: _roomId,
+          prompt: [const TextPart('First')],
+          threadId: _threadId,
+        );
+        await waiting.future;
+        await pumpEventQueue();
+        session.cancel();
+        await session.result;
+        await send('Again');
+
+        runtime.loadRuns(
+          key,
+          RunStore(
+            _threadId,
+            records: [
+              RunRecord(
+                runId: 'run-initial',
+                parentRunId: null,
+                input: [
+                  for (final message in sent.first.messages!) message.toJson(),
+                ],
+                state: const {},
+                events: [
+                  for (final event in _happyPathEvents(runId: 'run-initial'))
+                    DecodedEvent(event, const {}),
+                ],
+                created: DateTime.utc(2026),
+                finished: true,
+              ),
+            ],
+          ),
+        );
+
+        final shown = runtime.threadStateOf(key)!.runs.history.messages;
+        expect(
+          [
+            for (final message in shown.whereType<TextMessage>())
+              if (message.user == ChatUser.user) message.text,
+          ],
+          ['First', 'Again'],
+        );
       });
 
       test(
@@ -995,7 +1070,8 @@ void main() {
         final result = await send('First');
 
         expect(result, isA<AgentSuccess>());
-        expect(runIds(sent), ['run-initial', _runId]);
+        await send('Again');
+        expect(runIds(sent), ['run-initial', _runId, _secondRunId]);
       });
 
       test(
@@ -1156,9 +1232,8 @@ void main() {
       });
 
       test(
-          'keeps it for the next send when the backend fails the send with a '
-          'server error', () async {
-        threadReadsAs(RunStore(_threadId));
+          'gives the next send a run of its own when the backend fails the '
+          'send with a server error', () async {
         final sent = answerRuns(
           (runId, index, token) => index == 0
               ? Stream.error(
@@ -1173,7 +1248,7 @@ void main() {
         expect(await send('First'), isA<AgentFailure>());
         await send('Again');
 
-        expect(runIds(sent), ['run-initial', 'run-initial']);
+        expect(runIds(sent), ['run-initial', _runId]);
         expect(userTexts(sent.last), ['First', 'Again']);
       });
 

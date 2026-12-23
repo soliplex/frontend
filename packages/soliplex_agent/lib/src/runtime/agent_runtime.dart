@@ -205,7 +205,7 @@ class AgentRuntime {
     final existingRunId = thread.unusedInitialRunId;
     thread.unusedInitialRunId = null;
     if (existingRunId != null) {
-      _returnInitialRunUnlessSucceeded(session, thread, existingRunId);
+      _returnInitialRunIfUnused(session, thread, existingRunId);
     }
     return _launch(
       session,
@@ -372,20 +372,21 @@ class AgentRuntime {
   // ---------------------------------------------------------------------------
 
   /// Gives [runId], the initial run [session] is sent on, back to [thread]'s
-  /// next send unless [session] succeeds or the thread holds an unused initial
-  /// run again (loaded meanwhile). A load that reported none does not stop it:
-  /// the id is given back anyway, which costs the next send at most a refusal
-  /// and a re-read. A send that fails or is stopped may have started the run;
-  /// the next send on it is then refused, and the provider sends it on a run of
-  /// its own (see `AgUiLlmProvider.startRun`).
-  void _returnInitialRunUnlessSucceeded(
+  /// next send when [session] fails without sending anything on it, unless the
+  /// thread holds an unused initial run again (loaded meanwhile). A load that
+  /// reported none does not stop it: the id is given back anyway, which costs
+  /// the next send at most a refusal and a re-read. A session that succeeds
+  /// used the run, or found it started and used one of its own. A send that
+  /// fails or is stopped may have started the run, and the next send on it
+  /// would replace the record that holds its message.
+  void _returnInitialRunIfUnused(
     AgentSession session,
     ThreadState thread,
     String runId,
   ) {
     unawaited(
       session.result.then((result) {
-        if (result is AgentSuccess) return;
+        if (result is AgentSuccess || thread.wasSentOn(runId)) return;
         thread.unusedInitialRunId ??= runId;
       }),
     );

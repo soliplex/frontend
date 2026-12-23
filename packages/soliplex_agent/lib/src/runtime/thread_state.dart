@@ -19,9 +19,10 @@ class ThreadState {
   /// thread shows, and what its next send carries.
   final RunStore runs;
 
-  /// The thread's initial run while nothing has been sent on it: from the
-  /// newest [load], or from the thread's creation. A send takes it, so two
-  /// sends do not share it, and gives it back unless the send succeeds.
+  /// The thread's initial run while nothing has been sent on it, as far as the
+  /// backend and [runs] say: from the newest [load], or from the thread's
+  /// creation. A send takes it, so two sends do not share it, and gives it back
+  /// when it fails with nothing sent on it.
   String? unusedInitialRunId;
 
   /// Merges [read], the thread's runs as the backend has them now, into [runs]
@@ -31,9 +32,15 @@ class ThreadState {
     runs.merge(read);
     final history = runs.read(observer: observer);
     if (history.aguiState.isNotEmpty) bus.setAgentState(history.aguiState);
-    unusedInitialRunId = read.unusedInitialRunId;
+    final unused = read.unusedInitialRunId;
+    unusedInitialRunId = unused == null || wasSentOn(unused) ? null : unused;
     return history;
   }
+
+  /// Whether [runs] holds something sent on run [runId]. A second send on it
+  /// would replace the record of the first.
+  bool wasSentOn(String runId) =>
+      runs.records.any((run) => run.runId == runId && run.wasSent);
 
   /// Tear down. Disposes the underlying [bus]. Idempotent — the bus's
   /// own [StateBus.dispose] guards against double-dispose internally.
