@@ -716,6 +716,29 @@ void main() {
     state.dispose();
   });
 
+  test(
+      'a thread that lacks its latest run takes no A2UI action until a refresh '
+      'reads it', () async {
+    api.nextThreadRuns = threadWithFinishedRun(lacking: true);
+    final state = ThreadViewState(
+      connection: connection,
+      auth: auth,
+      roomId: 'room-1',
+      threadId: 'thread-1',
+      thread: ThreadState('thread-1'),
+      registry: registry,
+      followRun: neverFollowed,
+      contextWindow: Signal<int?>(null),
+    );
+    addTearDown(state.dispose);
+    await Future<void>.delayed(Duration.zero);
+    expect(state.acceptsA2uiActions.value, isFalse);
+
+    api.nextThreadRuns = threadWithFinishedRun(lacking: false);
+    await state.refresh();
+    expect(state.acceptsA2uiActions.value, isTrue);
+  });
+
   test('streamingState and sessionState are null when idle', () async {
     api.nextThreadHistory = ThreadHistory(messages: const []);
 

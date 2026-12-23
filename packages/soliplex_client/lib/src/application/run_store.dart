@@ -16,6 +16,7 @@ import 'package:soliplex_client/src/domain/run_usage.dart';
 import 'package:soliplex_client/src/domain/thread_history.dart';
 import 'package:soliplex_client/src/domain/thread_state_warning.dart';
 import 'package:soliplex_client/src/domain/transcript.dart';
+import 'package:soliplex_client/src/errors/exceptions.dart';
 import 'package:soliplex_logging/soliplex_logging.dart';
 
 final Logger _logger = LogManager.instance.getLogger('soliplex_client.replay');
@@ -349,6 +350,7 @@ class RunStore {
       latestMeasurement: _measurement(walk, loading: loading),
       runInProgressId: _runInProgressId,
       unusedInitialRunId: _listing.unusedInitialRunId,
+      lacksLatestRun: _lacksLatestRun,
     );
   }
 
@@ -387,6 +389,13 @@ class RunStore {
           run.runId,
         _ => null,
       };
+
+  /// Whether a lost connection hid the run the next send builds on. A run that
+  /// is gone stays gone on a retry, so it does not count.
+  bool get _lacksLatestRun {
+    final tip = _tipIndexOf(_records);
+    return tip >= 0 && _records[tip].fetchError is NetworkException;
+  }
 
   _LiveRun _begin(_Walk walk, RunRecord run) =>
       _LiveRun(run.runId, walk, walk.begin(run));

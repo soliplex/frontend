@@ -1051,6 +1051,36 @@ RunStore threadWithRunInProgress({
       ],
     );
 
+/// A thread whose only run, `run-1`, is finished and was asked `Hello`, as the
+/// API reads it: whole, or [lacking] its events to a lost connection.
+RunStore threadWithFinishedRun({required bool lacking}) => RunStore(
+      'thread-1',
+      records: [
+        RunRecord(
+          runId: 'run-1',
+          parentRunId: null,
+          input: [UserMessage(id: 'u-1', content: 'Hello').toJson()],
+          state: const {},
+          events: [
+            if (!lacking)
+              for (final event in [
+                RunStartedEvent(threadId: 'thread-1', runId: 'run-1'),
+                TextMessageStartEvent(messageId: 'a-1'),
+                TextMessageContentEvent(messageId: 'a-1', delta: 'Hi there'),
+                TextMessageEndEvent(messageId: 'a-1'),
+                RunFinishedEvent(threadId: 'thread-1', runId: 'run-1'),
+              ])
+                DecodedEvent(event, const {}),
+          ],
+          created: DateTime.utc(2026),
+          finished: true,
+          fetchError: lacking
+              ? const NetworkException(message: 'Connection failed')
+              : null,
+        ),
+      ],
+    );
+
 /// Stream client for a thread with a run still going on the backend: the
 /// test feeds that run's events through [followed], and every send's input
 /// is kept, as [RecordingAgUiStreamClient] keeps it.

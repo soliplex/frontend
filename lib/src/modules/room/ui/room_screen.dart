@@ -78,6 +78,7 @@ import 'document_picker.dart';
 import 'error_retry_panel.dart';
 import 'feedback_reason_dialog.dart';
 import 'inline_image_composer_controller.dart';
+import 'latest_run_missing_banner.dart';
 import 'message_timeline.dart';
 import 'async_action_dialog.dart';
 import 'room_rail.dart';
@@ -1559,11 +1560,11 @@ class _RoomScreenState extends State<RoomScreen> {
       _state.activeThreadView?.sessionState ?? _state.sessionState;
 
   /// Whether the thread is far enough along to compose into. A thread holds the
-  /// composer shut until its messages load, and keeps it shut if they failed. A
-  /// null [status] is no thread at all — every thread has a messages signal — and
-  /// composes into a first message.
+  /// composer shut until its messages load, and keeps it shut if they failed or
+  /// lack the latest run. A null [status] is no thread at all — every thread has
+  /// a messages signal — and composes into a first message.
   bool _composerEnabled(ThreadViewStatus? status) =>
-      status == null || status is MessagesLoaded;
+      status == null || (status is MessagesLoaded && !status.lacksLatestRun);
 
   /// The draft's owner. A room or thread switch replaces one of these and
   /// clears the composer, so a change across an await means the draft a paste
@@ -3621,6 +3622,11 @@ class _RoomScreenState extends State<RoomScreen> {
                 ],
               ),
             ),
+            if (status case MessagesLoaded(lacksLatestRun: true))
+              LatestRunMissingBanner(
+                key: ObjectKey(threadView),
+                onRetry: threadView.refresh,
+              ),
             if (sendError != null)
               SendErrorBanner(
                 error: sendError,

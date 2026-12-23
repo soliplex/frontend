@@ -684,6 +684,48 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  group('a thread that lacks its latest run', () {
+    const notice =
+        "Couldn't load the latest messages. Retry to continue this thread.";
+    bool composerEnabled(WidgetTester tester) =>
+        tester.widget<ChatInput>(find.byType(ChatInput)).enabled;
+
+    setUp(() => api.nextThreadRuns = threadWithFinishedRun(lacking: true));
+
+    testWidgets('shuts the composer until a retry reads the run',
+        (tester) async {
+      await openThread(tester);
+      expect(find.text('Hello'), findsOneWidget);
+      expect(find.text(notice), findsOneWidget);
+      expect(composerEnabled(tester), isFalse);
+
+      api.nextThreadRuns = threadWithFinishedRun(lacking: false);
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(find.text(notice), findsNothing);
+      expect(composerEnabled(tester), isTrue);
+    });
+
+    testWidgets('offers the retry again when one fails', (tester) async {
+      await openThread(tester);
+
+      api.nextThreadHistoryError =
+          const NetworkException(message: 'Connection failed');
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(find.text(notice), findsOneWidget);
+      expect(composerEnabled(tester), isFalse);
+
+      api
+        ..nextThreadHistoryError = null
+        ..nextThreadRuns = threadWithFinishedRun(lacking: false);
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(composerEnabled(tester), isTrue);
+    });
+  });
+
   group('thread sidebar toggle', () {
     setUp(() {
       SharedPreferences.setMockInitialValues(const {});

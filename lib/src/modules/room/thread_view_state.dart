@@ -32,6 +32,7 @@ class MessagesLoaded extends ThreadViewStatus {
     required this.messages,
     required this.messageStates,
     this.runOutcomes = const {},
+    this.lacksLatestRun = false,
   });
   final List<ChatMessage> messages;
   final Map<String, MessageState> messageStates;
@@ -46,16 +47,22 @@ class MessagesLoaded extends ThreadViewStatus {
   /// recorded is the order they ended.
   final Map<String, NoResponseTile> runOutcomes;
 
+  /// Whether a lost connection hid the run the next send builds on. The
+  /// composer and the A2UI surfaces stay shut until a refresh reads it.
+  final bool lacksLatestRun;
+
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is MessagesLoaded &&
           identical(messages, other.messages) &&
           identical(messageStates, other.messageStates) &&
-          identical(runOutcomes, other.runOutcomes);
+          identical(runOutcomes, other.runOutcomes) &&
+          lacksLatestRun == other.lacksLatestRun;
 
   @override
-  int get hashCode => Object.hash(messages, messageStates, runOutcomes);
+  int get hashCode =>
+      Object.hash(messages, messageStates, runOutcomes, lacksLatestRun);
 }
 
 class MessagesFailed extends ThreadViewStatus {
@@ -229,9 +236,16 @@ class ThreadViewState {
   void dismissA2uiUrlNotOpened() => _a2uiUrlNotOpened.value = false;
 
   /// Whether a user action on an A2UI surface can start a turn now: when
-  /// [sendA2uiAction] would not turn it away.
-  late final ReadonlySignal<bool> acceptsA2uiActions =
-      computed(() => _sessionState.value == null);
+  /// [sendA2uiAction] would not turn it away and the thread does not lack its
+  /// latest run ([MessagesLoaded.lacksLatestRun]).
+  late final ReadonlySignal<bool> acceptsA2uiActions = computed(
+    () =>
+        _sessionState.value == null &&
+        switch (_messages.value) {
+          MessagesLoaded(:final lacksLatestRun) => !lacksLatestRun,
+          MessagesLoading() || MessagesFailed() => true,
+        },
+  );
 
   /// Mirror of the active session's reconnect lifecycle. `null` means
   /// no reconnect activity. UI surfaces this for [Reconnecting] and
@@ -691,6 +705,7 @@ class ThreadViewState {
         messages: history.messages,
         messageStates: history.messageStates,
         runOutcomes: history.runOutcomes,
+        lacksLatestRun: history.lacksLatestRun,
       );
 
   void _detachSession() {

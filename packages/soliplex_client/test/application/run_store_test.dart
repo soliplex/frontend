@@ -267,6 +267,50 @@ void main() {
     expect(store.history.runInProgressId, isNull);
   });
 
+  group('a newest run that could not be fetched', () {
+    const lost = NetworkException(message: 'Connection failed');
+
+    test('is lacking, until a reload reads it', () {
+      store
+          .merge(_read([_stored('run-1'), _stored('run-2', fetchError: lost)]));
+      expect(store.history.lacksLatestRun, isTrue);
+
+      store.merge(_read([_stored('run-1'), _stored('run-2')]));
+      expect(store.history.lacksLatestRun, isFalse);
+    });
+
+    test('is not lacking when it is gone, since a reload cannot read it', () {
+      store.merge(
+        _read([
+          _stored(
+            'run-1',
+            fetchError: const NotFoundException(message: 'Run not found'),
+          ),
+        ]),
+      );
+
+      expect(store.history.lacksLatestRun, isFalse);
+    });
+
+    test('is not lacking when it streamed here', () {
+      _open(store, 'run-1', _reply('run-1'));
+      store.merge(_read([_stored('run-1', fetchError: lost)]));
+
+      expect(store.history.lacksLatestRun, isFalse);
+    });
+
+    test('is not lacking once a newer run was sent the conversation', () {
+      store.merge(
+        _read([
+          _stored('run-1', fetchError: lost),
+          _stored('run-2', finished: false),
+        ]),
+      );
+
+      expect(store.history.lacksLatestRun, isFalse);
+    });
+  });
+
   group('RunStore.follow', () {
     /// A turn of three runs, the last still going, after a turn of its own.
     RunStore chained() {
