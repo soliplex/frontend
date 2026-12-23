@@ -707,6 +707,24 @@ void main() {
       expect(composerEnabled(tester), isTrue);
     });
 
+    testWidgets('is one opened again whose load failed', (tester) async {
+      runtimeManager.getRuntime(entry.connection).ensureThreadState(
+        (
+          serverId: entry.connection.serverId,
+          roomId: 'room-1',
+          threadId: 'thread-1',
+        ),
+      ).load(threadWithFinishedRun(lacking: false), observer: null);
+      api.nextThreadHistoryError =
+          const NetworkException(message: 'Connection failed');
+
+      await openThread(tester);
+
+      expect(find.text('Hi there'), findsOneWidget);
+      expect(find.text(notice), findsOneWidget);
+      expect(composerEnabled(tester), isFalse);
+    });
+
     testWidgets('offers the retry again when one fails', (tester) async {
       await openThread(tester);
 

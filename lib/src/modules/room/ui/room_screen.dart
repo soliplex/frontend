@@ -1550,7 +1550,7 @@ class _RoomScreenState extends State<RoomScreen> {
   /// Whether the composer would take pasted text right now, reading the same
   /// state the chat input renders itself from.
   bool get _composerAcceptsText => composerAcceptsText(
-        enabled: _composerEnabled(_state.activeThreadView?.messages.peek()),
+        enabled: _state.activeThreadView?.takesMessages.peek() ?? true,
         sessionState: _composerSessionState.peek(),
       );
 
@@ -1558,13 +1558,6 @@ class _RoomScreenState extends State<RoomScreen> {
   /// there is one, otherwise the room's own state for a first message.
   ReadonlySignal<AgentSessionState?> get _composerSessionState =>
       _state.activeThreadView?.sessionState ?? _state.sessionState;
-
-  /// Whether the thread is far enough along to compose into. A thread holds the
-  /// composer shut until its messages load, and keeps it shut if they failed or
-  /// lack the latest run. A null [status] is no thread at all — every thread has
-  /// a messages signal — and composes into a first message.
-  bool _composerEnabled(ThreadViewStatus? status) =>
-      status == null || (status is MessagesLoaded && !status.lacksLatestRun);
 
   /// The draft's owner. A room or thread switch replaces one of these and
   /// clears the composer, so a change across an await means the draft a paste
@@ -3502,6 +3495,7 @@ class _RoomScreenState extends State<RoomScreen> {
     final reconnectStatus = threadView.reconnectStatus.watch(context);
     final stateWarnings = threadView.stateWarnings.watch(context);
     final urlNotOpened = threadView.a2uiUrlNotOpened.watch(context);
+    final lacksLatestMessages = threadView.lacksLatestMessages.watch(context);
     _restoreUnsentText(sendError?.unsentText);
 
     return Stack(
@@ -3622,7 +3616,7 @@ class _RoomScreenState extends State<RoomScreen> {
                 ],
               ),
             ),
-            if (status case MessagesLoaded(lacksLatestRun: true))
+            if (lacksLatestMessages)
               LatestRunMissingBanner(
                 key: ObjectKey(threadView),
                 onRetry: threadView.refresh,
@@ -3763,7 +3757,8 @@ class _RoomScreenState extends State<RoomScreen> {
       cancelEnabled: threadView?.isCancellable,
       controller: _chatController,
       focusNode: _chatFocusNode,
-      enabled: _composerEnabled(status),
+      // Without a thread the composer writes a first message.
+      enabled: threadView?.takesMessages.watch(context) ?? true,
       selectedDocuments: _selectedDocuments,
       onFilterTap: _showDocumentFilter ? _openDocumentPicker : null,
       databaseNames: databaseScope.names,

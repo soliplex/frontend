@@ -32,7 +32,6 @@ class MessagesLoaded extends ThreadViewStatus {
     required this.messages,
     required this.messageStates,
     this.runOutcomes = const {},
-    this.lacksLatestRun = false,
   });
   final List<ChatMessage> messages;
   final Map<String, MessageState> messageStates;
@@ -47,22 +46,16 @@ class MessagesLoaded extends ThreadViewStatus {
   /// recorded is the order they ended.
   final Map<String, NoResponseTile> runOutcomes;
 
-  /// Whether a lost connection hid the run the next send builds on. The
-  /// composer and the A2UI surfaces stay shut until a refresh reads it.
-  final bool lacksLatestRun;
-
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is MessagesLoaded &&
           identical(messages, other.messages) &&
           identical(messageStates, other.messageStates) &&
-          identical(runOutcomes, other.runOutcomes) &&
-          lacksLatestRun == other.lacksLatestRun;
+          identical(runOutcomes, other.runOutcomes);
 
   @override
-  int get hashCode =>
-      Object.hash(messages, messageStates, runOutcomes, lacksLatestRun);
+  int get hashCode => Object.hash(messages, messageStates, runOutcomes);
 }
 
 class MessagesFailed extends ThreadViewStatus {
@@ -86,6 +79,19 @@ typedef HistoryLoadedCallback = void Function(
   String threadId,
   ThreadHistory history,
 );
+
+/// What is known of whether a view holds its thread's newest run, which the
+/// next send builds on.
+enum _Freshness {
+  /// The view's first load has not ended.
+  checking,
+
+  /// The view holds the newest run.
+  current,
+
+  /// The last load failed, or could not read the newest run.
+  stale,
+}
 
 class ThreadViewState {
   ThreadViewState({
@@ -171,6 +177,25 @@ class ThreadViewState {
       Signal<ThreadViewStatus>(MessagesLoading());
   ReadonlySignal<ThreadViewStatus> get messages => _messages;
 
+  final Signal<_Freshness> _freshness = Signal<_Freshness>(_Freshness.checking);
+
+  /// Whether the thread is loaded and holds the run a send builds on. The
+  /// composer and the A2UI surfaces are shut while it does not: a send would
+  /// leave what is missing out of the conversation for good.
+  late final ReadonlySignal<bool> takesMessages = computed(
+    () =>
+        _messages.value is MessagesLoaded &&
+        _freshness.value == _Freshness.current,
+  );
+
+  /// Whether the messages shown may lack the thread's latest, until a
+  /// [refresh] loads them.
+  late final ReadonlySignal<bool> lacksLatestMessages = computed(
+    () =>
+        _messages.value is MessagesLoaded &&
+        _freshness.value == _Freshness.stale,
+  );
+
   final Signal<StreamingState?> _streamingState = Signal<StreamingState?>(null);
   ReadonlySignal<StreamingState?> get streamingState => _streamingState;
 
@@ -236,16 +261,9 @@ class ThreadViewState {
   void dismissA2uiUrlNotOpened() => _a2uiUrlNotOpened.value = false;
 
   /// Whether a user action on an A2UI surface can start a turn now: when
-  /// [sendA2uiAction] would not turn it away and the thread does not lack its
-  /// latest run ([MessagesLoaded.lacksLatestRun]).
-  late final ReadonlySignal<bool> acceptsA2uiActions = computed(
-    () =>
-        _sessionState.value == null &&
-        switch (_messages.value) {
-          MessagesLoaded(:final lacksLatestRun) => !lacksLatestRun,
-          MessagesLoading() || MessagesFailed() => true,
-        },
-  );
+  /// [sendA2uiAction] would not turn it away and the thread [takesMessages].
+  late final ReadonlySignal<bool> acceptsA2uiActions =
+      computed(() => _sessionState.value == null && takesMessages.value);
 
   /// Mirror of the active session's reconnect lifecycle. `null` means
   /// no reconnect activity. UI surfaces this for [Reconnecting] and
@@ -545,6 +563,8 @@ class ThreadViewState {
   }) {
     if (_isDisposed) return;
     _cancelToken?.cancel('session attached');
+    // The run this session drives is the thread's newest.
+    _freshness.value = _Freshness.current;
     // A spawn into a new thread attaches the session the view already
     // restored from the registry. Detaching it would absorb its live bands
     // as historical while the session still moves them to other keys.
@@ -705,7 +725,6 @@ class ThreadViewState {
         messages: history.messages,
         messageStates: history.messageStates,
         runOutcomes: history.runOutcomes,
-        lacksLatestRun: history.lacksLatestRun,
       );
 
   void _detachSession() {
@@ -771,14 +790,16 @@ class ThreadViewState {
       return;
     }
     switch (_registry.completedOutcome(threadKey)) {
-      case CompletedRun(:final runId):
+      case CompletedRun(:final runId) when runId == _transcript.lastRunId:
         unawaited(contextUsage.runCompleted(runId, _transcript));
       case FailedRun(:final error, :final reason):
         // Apply friendly copy on re-attach, same as the live FailedState arm.
         _lastSendError.value =
             SendError(_friendlyMessage(reason, error.toString()));
         contextUsage.sendEnded(_transcript);
-      case CancelledRun():
+      // A completed run that is no longer the newest is left to the load to
+      // measure: its count does not cover the runs after it.
+      case CompletedRun() || CancelledRun():
         contextUsage.sendEnded(_transcript);
       case null:
         break;
@@ -808,6 +829,8 @@ class ThreadViewState {
       _cancelToken = null;
       final history =
           _showFolded((bands) => _thread.load(read, observer: bands));
+      _freshness.value =
+          history.lacksLatestRun ? _Freshness.stale : _Freshness.current;
       if (!_loadWarningsShown) {
         _loadWarningsShown = true;
         final warnings = threadStateWarnings(history);
@@ -829,7 +852,7 @@ class ThreadViewState {
       }
     } on PermissionDeniedException catch (error) {
       if (token.isCancelled) return;
-      _cancelToken = null;
+      _loadFailed();
       _logger.warning(
         _messages.value is MessagesLoaded
             ? 'Thread history refresh forbidden (403), keeping stale messages'
@@ -841,7 +864,7 @@ class ThreadViewState {
       }
     } on AuthException catch (error) {
       if (token.isCancelled) return;
-      _cancelToken = null;
+      _loadFailed();
       _logger.warning(
         'Thread history hit AuthException; funneling to markSessionExpired',
         error: error,
@@ -849,9 +872,9 @@ class ThreadViewState {
       _auth.markSessionExpired();
     } on Object catch (error, stackTrace) {
       if (token.isCancelled) return;
-      _cancelToken = null;
-      // A refresh over loaded messages keeps them and shows nothing, so this
-      // is the only trace it failed. The error's text can carry the backend's.
+      _loadFailed();
+      // Over loaded messages the screen says that the load failed and not why.
+      // The error's text can carry the backend's.
       _logger.warning(
         'Thread history load failed',
         stackTrace: stackTrace,
@@ -864,6 +887,12 @@ class ThreadViewState {
         _messages.value = MessagesFailed(error);
       }
     }
+  }
+
+  void _loadFailed() {
+    _cancelToken = null;
+    // An attached session drives the thread's newest run.
+    if (_activeSession.value == null) _freshness.value = _Freshness.stale;
   }
 
   /// Shows what [fold] comes to, with the bands it builds.

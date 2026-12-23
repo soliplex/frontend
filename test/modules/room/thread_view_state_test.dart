@@ -739,6 +739,60 @@ void main() {
     expect(state.acceptsA2uiActions.value, isTrue);
   });
 
+  group('a thread opened again', () {
+    late _PendingHistoryApi pending;
+
+    ThreadViewState reopened(FakeSoliplexApi api) {
+      final thread = ThreadState('thread-1')
+        ..load(threadWithFinishedRun(lacking: false), observer: null);
+      final state = ThreadViewState(
+        connection: _fakeConnection(api),
+        auth: auth,
+        roomId: 'room-1',
+        threadId: 'thread-1',
+        thread: thread,
+        registry: registry,
+        followRun: neverFollowed,
+        contextWindow: Signal<int?>(null),
+      );
+      addTearDown(state.dispose);
+      return state;
+    }
+
+    setUp(() => pending = _PendingHistoryApi());
+
+    test('shows what it holds, and takes nothing until its load ends',
+        () async {
+      final state = reopened(pending);
+      expect(state.messages.value, isA<MessagesLoaded>());
+      expect(state.acceptsA2uiActions.value, isFalse);
+
+      pending.completeWith(threadWithFinishedRun(lacking: false));
+      await pumpEventQueue();
+      expect(state.acceptsA2uiActions.value, isTrue);
+    });
+
+    for (final error in [
+      const NetworkException(message: 'offline'),
+      const PermissionDeniedException(message: 'forbidden', statusCode: 403),
+    ]) {
+      test('takes nothing after a ${error.runtimeType}, until a retry loads it',
+          () async {
+        api.nextThreadHistoryError = error;
+        final state = reopened(api);
+        await pumpEventQueue();
+        expect(state.messages.value, isA<MessagesLoaded>());
+        expect(state.acceptsA2uiActions.value, isFalse);
+
+        api
+          ..nextThreadHistoryError = null
+          ..nextThreadRuns = threadWithFinishedRun(lacking: false);
+        await state.refresh();
+        expect(state.acceptsA2uiActions.value, isTrue);
+      });
+    }
+  });
+
   test('streamingState and sessionState are null when idle', () async {
     api.nextThreadHistory = ThreadHistory(messages: const []);
 
@@ -2422,6 +2476,14 @@ void main() {
         api
           ..nextThreadHistory = ThreadHistory(messages: const [])
           ..nextRunUsage = measuredRun('run-restored', 2400);
+        runtime.ensureThreadState(key).runs
+          ..open(
+            runId: 'run-restored',
+            parentRunId: null,
+            messages: asked(['restored']).transcript.messages,
+            state: const {},
+          )
+          ..setLocalStatus('run-restored', null);
 
         final state = await restored(
           (session) => session.completeAsCompleted(
@@ -2433,6 +2495,37 @@ void main() {
         expect(state.contextUsage.usage.value.measuredTokens, 2400);
         expect(state.contextUsage.usage.value.isExact, isTrue);
         expect(api.runUsageRequests, ['run-restored']);
+      });
+
+      test('a restored run is not read once another device added a newer one',
+          () async {
+        api
+          ..nextThreadRuns = measuredAt1000()
+          ..nextRunUsage = measuredRun('run-restored', 5000);
+        runtime.ensureThreadState(key).runs
+          ..open(
+            runId: 'run-restored',
+            parentRunId: null,
+            messages: asked(['restored']).transcript.messages,
+            state: const {},
+          )
+          ..setLocalStatus('run-restored', null)
+          ..open(
+            runId: 'run-elsewhere',
+            parentRunId: 'run-restored',
+            messages: asked(['restored', 'elsewhere']).transcript.messages,
+            state: const {},
+          )
+          ..setLocalStatus('run-elsewhere', null);
+
+        await restored(
+          (session) => session.completeAsCompleted(
+            runId: 'run-restored',
+            conversation: asked(['restored']),
+          ),
+        );
+
+        expect(api.runUsageRequests, isEmpty);
       });
 
       test('a restored failed run keeps what it carried, unread', () async {

@@ -79,6 +79,7 @@ class RunStore {
     ThreadListing listing = const ThreadListing.none(),
     List<RunRecord> records = const [],
   })  : _listing = listing,
+        _lostRunId = _lostRunIn(records),
         _records = _trimmed(records);
 
   /// Holds [before], what thread [threadId] holds before its first run, such as
@@ -97,6 +98,9 @@ class RunStore {
   List<RunRecord> _records;
 
   ThreadListing _listing;
+
+  /// The newest run, when a lost connection hid its events from the load.
+  String? _lostRunId;
 
   /// See [ThreadHistory.unusedInitialRunId].
   String? get unusedInitialRunId => _records.isEmpty
@@ -171,6 +175,7 @@ class RunStore {
     }
     if (read._records.isEmpty) return;
     _listing = read._listing;
+    _lostRunId = read._lostRunId;
     _history = null;
     final held = {for (final run in _records) run.runId: run};
     final listed = {for (final run in read._records) run.runId};
@@ -390,11 +395,12 @@ class RunStore {
         _ => null,
       };
 
-  /// Whether a lost connection hid the run the next send builds on. A run that
-  /// is gone stays gone on a retry, so it does not count.
+  /// Whether a lost connection hid the end of the run the next send builds on.
   bool get _lacksLatestRun {
     final tip = _tipIndexOf(_records);
-    return tip >= 0 && _records[tip].fetchError is NetworkException;
+    return tip >= 0 &&
+        _records[tip].runId == _lostRunId &&
+        !_records[tip].hasTerminal;
   }
 
   _LiveRun _begin(_Walk walk, RunRecord run) =>
@@ -417,6 +423,14 @@ bool _areSame(List<RunRecord> a, List<RunRecord> b) =>
 /// is the conversation as the model last had it.
 int _tipIndexOf(List<RunRecord> records) =>
     records.lastIndexWhere((run) => run.wasSent);
+
+/// The newest of [records] that was sent something, when a lost connection hid
+/// its events. A run that is gone stays gone on a retry, so it does not count.
+String? _lostRunIn(List<RunRecord> records) {
+  final tip = _tipIndexOf(records);
+  if (tip < 0 || records[tip].fetchError is! NetworkException) return null;
+  return records[tip].runId;
+}
 
 /// [records] with each run older than the tip trimmed.
 List<RunRecord> _trimmed(List<RunRecord> records) {
@@ -581,7 +595,8 @@ class _Walk {
   /// sent to a run it is the parent of then is too.
   Map<String, bool> _incomplete = {};
 
-  /// How many messages of the transcript each run's usage counts.
+  /// How many messages of the transcript each run's usage counts. What a run
+  /// streamed counts only when the transcript holds it.
   Map<String, int> _covered = {};
 
   /// The last run folded, and whether it waits on a client tool.
@@ -767,9 +782,6 @@ class _Walk {
     }
     final ended = fold.conversation;
 
-    _covered[run.runId] = run.inputLength +
-        ended.transcript.messages.length -
-        opened.conversation.transcript.messages.length;
     // The backend sends the state that accounts for what a run streamed just
     // before its terminal event. One that receives a run's results without
     // that state, as haiku.rag does its evidence, can refuse the history.
@@ -782,9 +794,15 @@ class _Walk {
       state: kept.aguiState,
       incomplete: kept.aguiStateIncomplete,
     );
+    final leftOut = plan._leftOut.contains(run.runId);
+    _covered[run.runId] = run.inputLength +
+        (leftOut
+            ? 0
+            : kept.transcript.messages.length -
+                opened.conversation.transcript.messages.length);
     _warnOnState(run, ended.aguiState);
 
-    _shown = plan._leftOut.contains(run.runId)
+    _shown = leftOut
         ? _markedLeftOut(run, ended).copyWith(activities: _shown.activities)
         : ended;
     // The fold dates the question from `RUN_STARTED`; a run stored without
@@ -1072,15 +1090,24 @@ Set<String> _idsIn(List<Object?> input) => {
         ],
     };
 
-/// Ids of the messages and calls [events] opened.
-Set<String> _outputIds(List<DecodeOutcome> events) => {
-      for (final outcome in events)
-        if (outcome is DecodedEvent)
-          if (outcome.event
-              case TextMessageStartEvent(messageId: final id) ||
-                  ToolCallStartEvent(toolCallId: final id))
-            id,
-    };
+/// Ids of the messages [events] opened, or of the calls when they opened no
+/// message. A server that numbers its calls per response reuses call ids, so a
+/// call says which run it is of only when nothing else does.
+Set<String> _outputIds(List<DecodeOutcome> events) {
+  final decoded = [
+    for (final outcome in events)
+      if (outcome is DecodedEvent) outcome.event,
+  ];
+  final messages = {
+    for (final event in decoded)
+      if (event is TextMessageStartEvent) event.messageId,
+  };
+  if (messages.isNotEmpty) return messages;
+  return {
+    for (final event in decoded)
+      if (event is ToolCallStartEvent) event.toolCallId,
+  };
+}
 
 /// The `activityType` of an activity that carries a surface.
 const _surfaceActivityType = 'a2ui-surface';

@@ -2123,6 +2123,34 @@ void main() {
       expect(parked.thinkingText, equals('weighing it'));
     });
 
+    for (final (name, tool) in <(String, List<ToolCallInfo> Function())>[
+      ('returns', _executedTools),
+      ('throws', () => throw StateError('tool failed')),
+    ]) {
+      test('a disposal leaves the run to the backend, though the tool $name',
+          () async {
+        stubRunAgent(stream: Stream.fromIterable(_reasonsThenYields()));
+        final executing = Completer<void>();
+        final finish = Completer<void>();
+        final ended = yielding.runToCompletion(
+          key: _key,
+          userMessage: [const TextPart('Weather?')],
+          toolExecutor: (_) async {
+            executing.complete();
+            await finish.future;
+            return tool();
+          },
+        );
+        await executing.future;
+
+        yielding.dispose();
+        finish.complete();
+
+        expect(await ended, isA<CancelledState>());
+        expect(runs.records.single.localStatus, isNull);
+      });
+    }
+
     test('the user stops it, and keeps what it was reasoning', () async {
       stubRunAgent(stream: Stream.fromIterable(_reasonsThenYields()));
 

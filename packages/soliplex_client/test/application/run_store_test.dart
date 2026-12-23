@@ -346,6 +346,69 @@ void main() {
       expect(store.history.aguiState, {'sent to': 'run-2'});
     });
 
+    test('is left out though an earlier run reused its call id', () {
+      List<BaseEvent> callsThenSays(String runId) => [
+            const ToolCallStartEvent(toolCallId: 'call_0', toolCallName: 't'),
+            const ToolCallEndEvent(toolCallId: 'call_0'),
+            TextMessageStartEvent(messageId: 'a-$runId'),
+            TextMessageContentEvent(messageId: 'a-$runId', delta: 'Hi'),
+            TextMessageEndEvent(messageId: 'a-$runId'),
+          ];
+      final store = _read([
+        run('run-1', events: whole('run-1', callsThenSays('run-1'))),
+        run('run-2', events: whole('run-2', callsThenSays('run-2'))),
+        run(
+          'run-3',
+          input: [
+            _question('u-run-1'),
+            const AssistantMessage(
+              id: 'a-run-1',
+              content: 'Hi',
+              toolCalls: [
+                ToolCall(
+                  id: 'call_0',
+                  function: FunctionCall(name: 't', arguments: '{}'),
+                ),
+              ],
+            ),
+            _question('u-run-2'),
+            _question('u-run-3'),
+          ],
+          events: _reply('run-3'),
+        ),
+      ]);
+
+      expect(reasonOf(store, 'run-1'), TerminalReason.finished);
+      expect(reasonOf(store, 'run-2'), TerminalReason.leftOut);
+    });
+
+    test('is measured only as far as the messages it was sent', () {
+      final store = RunStore(
+        _threadId,
+        listing: const ThreadListing(
+          documentFilter: null,
+          databaseSources: null,
+          scopeWarnings: {},
+          latestUsage: RunUsage(
+            runId: 'run-1',
+            finalInputTokens: 1,
+            finalOutputTokens: 1,
+          ),
+          unusedInitialRunId: null,
+        ),
+        records: [
+          run('run-1', events: _reply('run-1')),
+          run(
+            'run-2',
+            input: [_question('u-run-1'), _question('u-run-2')],
+            events: _reply('run-2'),
+          ),
+        ],
+      );
+
+      expect(store.history.latestMeasurement?.coveredMessages, 1);
+    });
+
     test('the newest run never gets the note', () {
       final store = _read([
         run('run-1', events: _reply('run-1')),
@@ -553,6 +616,23 @@ void main() {
 
       expect(store.history.lacksLatestRun, isFalse);
     });
+
+    for (final (name, ended) in <(String, LocalRunStatus)>[
+      ('stopped', StoppedLocally(DateTime.utc(2026))),
+      ('cut off', const CutOffLocally('connection reset')),
+    ]) {
+      test('is lacking when it was $name here, until a reload reads it', () {
+        _open(store, 'run-1', _reply('run-1', ends: false));
+        store
+          ..setLocalStatus('run-1', ended)
+          ..merge(_read([_stored('run-1', fetchError: lost)]));
+        expect(store.history.lacksLatestRun, isTrue);
+        expect(_shown(store.history), ['u-run-1', 'a-run-1']);
+
+        store.merge(_read([_stored('run-1')]));
+        expect(store.history.lacksLatestRun, isFalse);
+      });
+    }
 
     test('is not lacking when it streamed here', () {
       _open(store, 'run-1', _reply('run-1'));

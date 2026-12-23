@@ -355,7 +355,7 @@ class RunOrchestrator {
     _guardNotDisposed();
     _cancelToken?.cancel();
     _cleanup();
-    _releaseRun();
+    _releaseRun(_currentState);
     _setState(const IdleState());
   }
 
@@ -423,8 +423,13 @@ class RunOrchestrator {
     _disposed = true;
     _cancelToken?.cancel();
     _cancelToken = null;
-    _completeTerminalOnDispose();
-    _releaseRun();
+    final ended = _currentState;
+    if (ended is ToolYieldingState) {
+      _cancelledFromYielding(ended.threadKey, ended);
+    } else {
+      _completeTerminalOnDispose();
+    }
+    _releaseRun(ended);
     if (!_receivedTerminalEvent) {
       _absorbTeardown(_subscription?.cancel(), 'dispose');
     }
@@ -588,7 +593,6 @@ class RunOrchestrator {
       final state = await _terminalCompleter!.future;
       if (state is! ToolYieldingState) return state;
       if (_waitEnded) return _currentState;
-      if (_disposed) return _cancelledFromYielding(key, state);
       List<ToolCallInfo> results;
       try {
         results = await toolExecutor(state.pendingToolCalls);
@@ -600,7 +604,6 @@ class RunOrchestrator {
         return _failToolExecution(key, state, e, stackTrace);
       }
       if (_waitEnded) return _currentState;
-      if (_disposed) return _cancelledFromYielding(key, state);
       try {
         _toolDepth++;
         if (_toolDepth > _maxToolDepth) {
@@ -614,11 +617,12 @@ class RunOrchestrator {
     }
   }
 
-  /// Whether a stop or a reset ended the client-tool wait during one of
-  /// [_driveToolLoop]'s awaits. The loop then returns the state the wait ended
-  /// in and touches nothing: what the tools returned or threw, and a resume
-  /// failing as the stop cancelled it, belong to a wait that is over: a stop
-  /// has already recorded how it ended, and a reset discarded the run.
+  /// Whether a stop, a reset or a disposal ended the client-tool wait during
+  /// one of [_driveToolLoop]'s awaits. The loop then returns the state the wait
+  /// ended in and touches nothing: what the tools returned or threw, and a
+  /// resume failing as the stop cancelled it, belong to a wait that is over: a
+  /// stop has already recorded how it ended, a reset discarded the run, and a
+  /// disposal left it to the backend.
   bool get _waitEnded => _currentState is! ToolYieldingState;
 
   /// Resumes the SSE stream after tool execution.
@@ -771,10 +775,10 @@ class RunOrchestrator {
     return _runs.conversation;
   }
 
-  /// Leaves a run that is streaming, or waiting on a client tool, to the
-  /// backend.
-  void _releaseRun() {
-    if (_currentState
+  /// Leaves the run of [state], when it is streaming or waiting on a client
+  /// tool, to the backend.
+  void _releaseRun(RunState state) {
+    if (state
         case RunningState(:final runId) || ToolYieldingState(:final runId)) {
       _runs.release(runId);
     }
