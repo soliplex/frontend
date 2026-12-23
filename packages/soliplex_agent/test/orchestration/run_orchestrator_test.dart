@@ -37,6 +37,9 @@ const ThreadKey _key = (
 
 const _runId = 'run-abc';
 
+/// The id of the second run a test creates.
+const _secondRunId = '$_runId-2';
+
 /// The optimistic user echo the orchestrator put in the conversation.
 TextMessage _echo(RunOrchestrator orchestrator) =>
     (orchestrator.currentState as CompletedState)
@@ -45,27 +48,39 @@ TextMessage _echo(RunOrchestrator orchestrator) =>
         .whereType<TextMessage>()
         .firstWhere((m) => m.user == ChatUser.user);
 
-RunInfo _runInfo() =>
-    RunInfo(id: _runId, threadId: _key.threadId, createdAt: DateTime(2026));
+/// The id of the run [runAgent] was called to start.
+String _runIdOf(Invocation runAgent) =>
+    (runAgent.positionalArguments[1] as SimpleRunAgentInput).runId!;
 
-List<BaseEvent> _happyPathEvents() => [
-      RunStartedEvent(threadId: 'thread-1', runId: _runId),
+RunInfo _runInfo({String runId = _runId}) =>
+    RunInfo(id: runId, threadId: _key.threadId, createdAt: DateTime(2026));
+
+List<BaseEvent> _happyPathEvents({String runId = _runId}) => [
+      RunStartedEvent(threadId: 'thread-1', runId: runId),
       const TextMessageStartEvent(messageId: 'msg-1'),
       const TextMessageContentEvent(messageId: 'msg-1', delta: 'Hello'),
       const TextMessageEndEvent(messageId: 'msg-1'),
-      const RunFinishedEvent(threadId: 'thread-1', runId: _runId),
+      RunFinishedEvent(threadId: 'thread-1', runId: runId),
     ];
 
-List<BaseEvent> _toolCallEvents({String toolName = 'weather'}) => [
-      RunStartedEvent(threadId: 'thread-1', runId: _runId),
+List<BaseEvent> _toolCallEvents({
+  String runId = _runId,
+  String toolName = 'weather',
+}) =>
+    [
+      RunStartedEvent(threadId: 'thread-1', runId: runId),
       ToolCallStartEvent(toolCallId: 'tc-1', toolCallName: toolName),
       const ToolCallArgsEvent(toolCallId: 'tc-1', delta: '{"city":"NYC"}'),
       const ToolCallEndEvent(toolCallId: 'tc-1'),
-      const RunFinishedEvent(threadId: 'thread-1', runId: _runId),
+      RunFinishedEvent(threadId: 'thread-1', runId: runId),
     ];
 
-List<BaseEvent> _reasonsThenYields({String toolName = 'weather'}) => [
-      RunStartedEvent(threadId: 'thread-1', runId: _runId),
+List<BaseEvent> _reasonsThenYields({
+  String runId = _runId,
+  String toolName = 'weather',
+}) =>
+    [
+      RunStartedEvent(threadId: 'thread-1', runId: runId),
       const ReasoningMessageStartEvent(messageId: 'reason-1'),
       const ReasoningMessageContentEvent(
         messageId: 'reason-1',
@@ -75,15 +90,15 @@ List<BaseEvent> _reasonsThenYields({String toolName = 'weather'}) => [
       ToolCallStartEvent(toolCallId: 'tc-1', toolCallName: toolName),
       const ToolCallArgsEvent(toolCallId: 'tc-1', delta: '{"city":"NYC"}'),
       const ToolCallEndEvent(toolCallId: 'tc-1'),
-      const RunFinishedEvent(threadId: 'thread-1', runId: _runId),
+      RunFinishedEvent(threadId: 'thread-1', runId: runId),
     ];
 
-List<BaseEvent> _resumeTextEvents() => [
-      RunStartedEvent(threadId: 'thread-1', runId: _runId),
+List<BaseEvent> _resumeTextEvents({String runId = _runId}) => [
+      RunStartedEvent(threadId: 'thread-1', runId: runId),
       const TextMessageStartEvent(messageId: 'msg-2'),
       const TextMessageContentEvent(messageId: 'msg-2', delta: 'Sunny'),
       const TextMessageEndEvent(messageId: 'msg-2'),
-      const RunFinishedEvent(threadId: 'thread-1', runId: _runId),
+      RunFinishedEvent(threadId: 'thread-1', runId: runId),
     ];
 
 ToolRegistry _registryWith({String toolName = 'weather'}) {
@@ -117,12 +132,14 @@ void main() {
     registerFallbackValue(_FakeCancelToken());
     registerFallbackValue(Uri());
   });
+  late int runsCreated;
   late MockSoliplexApi api;
   late MockAgUiStreamClient agUiStreamClient;
   late MockLogger logger;
   late RunOrchestrator orchestrator;
 
   setUp(() {
+    runsCreated = 0;
     api = MockSoliplexApi();
     agUiStreamClient = MockAgUiStreamClient();
     logger = MockLogger();
@@ -140,10 +157,17 @@ void main() {
     orchestrator.dispose();
   });
 
+  /// Gives each run a test creates an id of its own: [_runId], then
+  /// [_secondRunId], and so on.
   void stubCreateRun() {
     when(
       () => api.createRun(any(), any(), parentRunId: any(named: 'parentRunId')),
-    ).thenAnswer((_) async => _runInfo());
+    ).thenAnswer((_) async {
+      runsCreated++;
+      return _runInfo(
+        runId: runsCreated == 1 ? _runId : '$_runId-$runsCreated',
+      );
+    });
   }
 
   void stubRunAgent({required Stream<BaseEvent> stream}) {
@@ -862,7 +886,11 @@ void main() {
           resumePolicy: any(named: 'resumePolicy'),
           onReconnectStatus: any(named: 'onReconnectStatus'),
         ),
-      ).thenAnswer((_) => _wrap(Stream.fromIterable(_happyPathEvents())));
+      ).thenAnswer(
+        (invocation) => _wrap(
+          Stream.fromIterable(_happyPathEvents(runId: _runIdOf(invocation))),
+        ),
+      );
 
       await orchestrator
           .startRun(key: _key, userMessage: [const TextPart('Hi')]);
@@ -1690,7 +1718,7 @@ void main() {
       stubCreateRun();
       stubRunAgentSequential(
         first: Stream.fromIterable(_toolCallEvents()),
-        second: Stream.fromIterable(_resumeTextEvents()),
+        second: Stream.fromIterable(_resumeTextEvents(runId: _secondRunId)),
       );
 
       await orchestrator
@@ -1716,7 +1744,7 @@ void main() {
       stubCreateRun();
       stubRunAgentSequential(
         first: Stream.fromIterable(_toolCallEvents()),
-        second: Stream.fromIterable(_resumeTextEvents()),
+        second: Stream.fromIterable(_resumeTextEvents(runId: _secondRunId)),
       );
 
       await orchestrator
@@ -1742,8 +1770,8 @@ void main() {
         logger: logger,
       );
       stubRunAgentSequential(
-        first: Stream.fromIterable(_toolCallEvents()),
-        second: Stream.fromIterable(_resumeTextEvents()),
+        first: Stream.fromIterable(_toolCallEvents(runId: 'run-1')),
+        second: Stream.fromIterable(_resumeTextEvents(runId: 'run-2')),
       );
 
       await orchestrator
@@ -1807,12 +1835,13 @@ void main() {
           resumePolicy: any(named: 'resumePolicy'),
           onReconnectStatus: any(named: 'onReconnectStatus'),
         ),
-      ).thenAnswer((_) {
+      ).thenAnswer((invocation) {
         callCount++;
+        final runId = _runIdOf(invocation);
         if (callCount <= 2) {
-          return _wrap(Stream.fromIterable(_toolCallEvents()));
+          return _wrap(Stream.fromIterable(_toolCallEvents(runId: runId)));
         }
-        return _wrap(Stream.fromIterable(_resumeTextEvents()));
+        return _wrap(Stream.fromIterable(_resumeTextEvents(runId: runId)));
       });
 
       await orchestrator
@@ -1853,7 +1882,11 @@ void main() {
           resumePolicy: any(named: 'resumePolicy'),
           onReconnectStatus: any(named: 'onReconnectStatus'),
         ),
-      ).thenAnswer((_) => _wrap(Stream.fromIterable(_toolCallEvents())));
+      ).thenAnswer(
+        (invocation) => _wrap(
+          Stream.fromIterable(_toolCallEvents(runId: _runIdOf(invocation))),
+        ),
+      );
 
       await orchestrator
           .startRun(key: _key, userMessage: [const TextPart('Weather?')]);
@@ -2015,10 +2048,27 @@ void main() {
         logger: logger,
         maxToolDepth: 1,
       );
-      stubRunAgent(stream: Stream.fromIterable(_reasonsThenYields()));
+      // The run that goes past the depth is the second, so the thread's
+      // initial run takes the first and the created one gets [_runId].
+      when(
+        () => agUiStreamClient.runAgent(
+          any(),
+          any(),
+          cancelToken: any(named: 'cancelToken'),
+          resumePolicy: any(named: 'resumePolicy'),
+          onReconnectStatus: any(named: 'onReconnectStatus'),
+        ),
+      ).thenAnswer(
+        (invocation) => _wrap(
+          Stream.fromIterable(
+            _reasonsThenYields(runId: _runIdOf(invocation)),
+          ),
+        ),
+      );
 
       final result = await yielding.runToCompletion(
         key: _key,
+        existingRunId: 'run-initial',
         userMessage: [const TextPart('Weather?')],
         toolExecutor: (_) async => _executedTools(),
       );
@@ -2379,7 +2429,7 @@ void main() {
         reason: 'cancelRun must transition to CancelledState immediately',
       );
 
-      resumeCreateRun.complete(_runInfo());
+      resumeCreateRun.complete(_runInfo(runId: _secondRunId));
       final result = await runFuture;
 
       expect(
@@ -2475,7 +2525,7 @@ void main() {
         reason: 'reset must transition to IdleState immediately',
       );
 
-      resumeCreateRun.complete(_runInfo());
+      resumeCreateRun.complete(_runInfo(runId: _secondRunId));
       final result = await runFuture;
 
       expect(
@@ -2593,7 +2643,7 @@ void main() {
       orchestrator.cancelRun();
 
       // Complete the createRun after cancellation.
-      resumeCompleter.complete(_runInfo());
+      resumeCompleter.complete(_runInfo(runId: _secondRunId));
       await Future<void>.delayed(Duration.zero);
 
       expect(orchestrator.currentState, isA<CancelledState>());
@@ -2979,7 +3029,9 @@ void main() {
             );
           }
           // Second run: just complete.
-          return _wrap(Stream.fromIterable(_resumeTextEvents()));
+          return _wrap(
+            Stream.fromIterable(_resumeTextEvents(runId: _secondRunId)),
+          );
         });
 
         await orchestrator
@@ -3056,7 +3108,7 @@ void main() {
           // Run 2: update state via new snapshot + yield tool again.
           return _wrap(
             Stream<BaseEvent>.fromIterable([
-              RunStartedEvent(threadId: 'thread-1', runId: _runId),
+              RunStartedEvent(threadId: 'thread-1', runId: _secondRunId),
               const StateSnapshotEvent(
                 snapshot: {
                   'turn': 2,
@@ -3072,12 +3124,14 @@ void main() {
                 delta: '{"city":"LA"}',
               ),
               const ToolCallEndEvent(toolCallId: 'tc-2'),
-              const RunFinishedEvent(threadId: 'thread-1', runId: _runId),
+              const RunFinishedEvent(threadId: 'thread-1', runId: _secondRunId),
             ]),
           );
         }
         // Run 3: complete.
-        return _wrap(Stream.fromIterable(_resumeTextEvents()));
+        return _wrap(
+          Stream.fromIterable(_resumeTextEvents(runId: '$_runId-3')),
+        );
       });
 
       final result = await orchestrator.runToCompletion(
@@ -3659,7 +3713,7 @@ void main() {
         // stays session-cumulative.
         return _wrap(
           Stream<BaseEvent>.fromIterable([
-            RunStartedEvent(threadId: 'thread-1', runId: _runId),
+            RunStartedEvent(threadId: 'thread-1', runId: _secondRunId),
             const TextMessageStartEvent(messageId: 'msg-2'),
             const TextMessageContentEvent(messageId: 'msg-2', delta: 'Done'),
             ragDelta(
@@ -3670,7 +3724,7 @@ void main() {
               citations: ['chunk-2'],
             ),
             const TextMessageEndEvent(messageId: 'msg-2'),
-            const RunFinishedEvent(threadId: 'thread-1', runId: _runId),
+            const RunFinishedEvent(threadId: 'thread-1', runId: _secondRunId),
           ]),
         );
       });
@@ -3762,7 +3816,7 @@ void main() {
         }
         return _wrap(
           Stream<BaseEvent>.fromIterable([
-            RunStartedEvent(threadId: 'thread-1', runId: _runId),
+            RunStartedEvent(threadId: 'thread-1', runId: _secondRunId),
             const TextMessageStartEvent(messageId: 'msg-2'),
             const TextMessageContentEvent(messageId: 'msg-2', delta: 'Done'),
             StateSnapshotEvent(
@@ -3783,7 +3837,7 @@ void main() {
               },
             ),
             const TextMessageEndEvent(messageId: 'msg-2'),
-            const RunFinishedEvent(threadId: 'thread-1', runId: _runId),
+            const RunFinishedEvent(threadId: 'thread-1', runId: _secondRunId),
           ]),
         );
       });
@@ -3859,7 +3913,7 @@ void main() {
         // Invocation 2 re-cites chunk-2 (duplicate) and adds chunk-3.
         return _wrap(
           Stream<BaseEvent>.fromIterable([
-            RunStartedEvent(threadId: 'thread-1', runId: _runId),
+            RunStartedEvent(threadId: 'thread-1', runId: _secondRunId),
             const TextMessageStartEvent(messageId: 'msg-2'),
             const TextMessageContentEvent(
               messageId: 'msg-2',
@@ -3874,7 +3928,7 @@ void main() {
               citations: ['chunk-2', 'chunk-3'],
             ),
             const TextMessageEndEvent(messageId: 'msg-2'),
-            const RunFinishedEvent(threadId: 'thread-1', runId: _runId),
+            const RunFinishedEvent(threadId: 'thread-1', runId: _secondRunId),
           ]),
         );
       });
@@ -3917,7 +3971,9 @@ void main() {
 
       orchestrator.reset();
 
-      stubRunAgent(stream: Stream.fromIterable(_happyPathEvents()));
+      stubRunAgent(
+        stream: Stream.fromIterable(_happyPathEvents(runId: _secondRunId)),
+      );
       await orchestrator
           .startRun(key: _key, userMessage: [const TextPart('Hi')]);
       await Future<void>.delayed(Duration.zero);
@@ -3946,7 +4002,7 @@ void main() {
 
       stubRunAgent(
         stream: Stream.fromIterable(<BaseEvent>[
-          RunStartedEvent(threadId: 'thread-1', runId: _runId),
+          RunStartedEvent(threadId: 'thread-1', runId: _secondRunId),
           StateSnapshotEvent(
             snapshot: {
               'rag': {
@@ -3958,7 +4014,7 @@ void main() {
           const TextMessageStartEvent(messageId: 'msg-2'),
           const TextMessageContentEvent(messageId: 'msg-2', delta: 'Answer'),
           const TextMessageEndEvent(messageId: 'msg-2'),
-          const RunFinishedEvent(threadId: 'thread-1', runId: _runId),
+          const RunFinishedEvent(threadId: 'thread-1', runId: _secondRunId),
         ]),
       );
       await orchestrator
@@ -4482,7 +4538,7 @@ void main() {
                     const TextMessageEndEvent(messageId: 't'),
                     const RunFinishedEvent(threadId: 'thread-1', runId: _runId),
                   ]
-                : _resumeTextEvents(),
+                : _resumeTextEvents(runId: _secondRunId),
           ),
         );
       });

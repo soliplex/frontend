@@ -1045,9 +1045,9 @@ void main() {
           prompt: 'Q',
           events: [
             RunStartedEvent(threadId: 't', runId: runId),
-            const TextMessageStartEvent(messageId: 'a'),
-            const TextMessageContentEvent(messageId: 'a', delta: 'A'),
-            const TextMessageEndEvent(messageId: 'a'),
+            TextMessageStartEvent(messageId: 'a-$runId'),
+            TextMessageContentEvent(messageId: 'a-$runId', delta: 'A'),
+            TextMessageEndEvent(messageId: 'a-$runId'),
             RunFinishedEvent(threadId: 't', runId: runId),
           ],
         );

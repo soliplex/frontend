@@ -90,6 +90,10 @@ void main() {
       ).thenAnswer((_) async => {'runs': runs});
     }
 
+    /// An assistant's reply as a stored run's input holds it.
+    Map<String, dynamic> storedReply(String id, String text) =>
+        {'id': id, 'role': 'assistant', 'content': text};
+
     group('constructor', () {
       test('creates with required dependencies', () {
         expect(api, isNotNull);
@@ -2477,15 +2481,28 @@ void main() {
         });
         stubGet('rooms/room-123/agui/thread-456/run-2', {
           'run_id': 'run-2',
+          'run_input': {
+            'messages': [storedReply('msg-1', 'x')],
+          },
           'events':
               textEvents('msg-2', timestamp: eventTime.millisecondsSinceEpoch),
         });
         stubGet('rooms/room-123/agui/thread-456/run-3', {
           'run_id': 'run-3',
+          'run_input': {
+            'messages': [storedReply('msg-1', 'x'), storedReply('msg-2', 'x')],
+          },
           'events': textEvents('msg-3'),
         });
         stubGet('rooms/room-123/agui/thread-456/run-4', {
           'run_id': 'run-4',
+          'run_input': {
+            'messages': [
+              storedReply('msg-1', 'x'),
+              storedReply('msg-2', 'x'),
+              storedReply('msg-3', 'x'),
+            ],
+          },
           'events': textEvents('msg-4'),
         });
 
@@ -2796,6 +2813,9 @@ void main() {
         ).thenAnswer(
           (_) async => {
             'run_id': 'run-1',
+            'run_input': {
+              'messages': [storedReply('msg-2', 'Second')],
+            },
             'events': [
               {
                 'type': 'TEXT_MESSAGE_START',
@@ -3412,7 +3432,8 @@ void main() {
           },
         );
 
-        // Run 2: run_input has user-msg-A (prior) AND user-msg-B (new)
+        // Run 2: run_input has user-msg-A and its reply (prior) AND user-msg-B
+        // (new)
         when(
           () => mockTransport.request<Map<String, dynamic>>(
             'GET',
@@ -3431,6 +3452,7 @@ void main() {
             'run_input': {
               'messages': [
                 {'id': 'user-msg-A', 'role': 'user', 'content': 'msg A'},
+                storedReply('asst-1', 'response 1'),
                 {'id': 'user-msg-B', 'role': 'user', 'content': 'msg B'},
               ],
             },
@@ -3450,7 +3472,7 @@ void main() {
           },
         );
 
-        // Run 3: run_input has all 3 prior user messages
+        // Run 3: run_input has both prior turns and user-msg-C
         when(
           () => mockTransport.request<Map<String, dynamic>>(
             'GET',
@@ -3469,7 +3491,9 @@ void main() {
             'run_input': {
               'messages': [
                 {'id': 'user-msg-A', 'role': 'user', 'content': 'msg A'},
+                storedReply('asst-1', 'response 1'),
                 {'id': 'user-msg-B', 'role': 'user', 'content': 'msg B'},
+                storedReply('asst-2', 'response 2'),
                 {'id': 'user-msg-C', 'role': 'user', 'content': 'msg C'},
               ],
             },
@@ -4533,6 +4557,12 @@ void main() {
           ).thenAnswer(
             (_) async => {
               'run_id': 'run-$i',
+              'run_input': {
+                'messages': [
+                  for (var earlier = 0; earlier < i; earlier++)
+                    storedReply('msg-$earlier', 'Message $earlier'),
+                ],
+              },
               'events': [
                 {
                   'type': 'TEXT_MESSAGE_START',
@@ -7589,7 +7619,13 @@ void main() {
         );
         stubRun(
           'run-2',
-          runInput: input('u2', 'second'),
+          runInput: {
+            'messages': [
+              {'id': 'u1', 'role': 'user', 'content': 'first'},
+              storedReply('a1', 'an answer'),
+              {'id': 'u2', 'role': 'user', 'content': 'second'},
+            ],
+          },
           events: replied(
             'run-2',
             'a2',
@@ -8235,7 +8271,13 @@ void main() {
           // text replaces the dangling stream before any terminal event can
           // commit it, so only this shape discriminates.
           'run-2': {
-            ...userInput('user-2', 'second'),
+            'run_input': {
+              'messages': [
+                {'id': 'user-1', 'role': 'user', 'content': 'first'},
+                storedReply('a-1', 'half a rep'),
+                {'id': 'user-2', 'role': 'user', 'content': 'second'},
+              ],
+            },
             'events': [
               {'type': 'RUN_STARTED', 'threadId': 't', 'runId': 'run-2'},
               {'type': 'RUN_FINISHED', 'threadId': 't', 'runId': 'run-2'},
@@ -8468,10 +8510,16 @@ void main() {
         return api.getThreadHistory('room-123', 'thread-456');
       }
 
-      Map<String, dynamic> reply(String runId, String messageId, String text) =>
+      Map<String, dynamic> reply(
+        String runId,
+        String messageId,
+        String text, {
+        List<Map<String, dynamic>> before = const [],
+      }) =>
           {
             'run_input': {
               'messages': [
+                ...before,
                 {'id': 'user-$runId', 'role': 'user', 'content': 'ask'},
               ],
             },
@@ -8495,7 +8543,15 @@ void main() {
       test('every replayed message names the run it came from', () async {
         final history = await hydrate({
           'run-1': reply('run-1', 'msg-1', 'first answer'),
-          'run-2': reply('run-2', 'msg-2', 'second answer'),
+          'run-2': reply(
+            'run-2',
+            'msg-2',
+            'second answer',
+            before: [
+              {'id': 'user-run-1', 'role': 'user', 'content': 'ask'},
+              storedReply('msg-1', 'first answer'),
+            ],
+          ),
         });
 
         final byId = {for (final m in history.messages) m.id: m.runId};
@@ -10460,6 +10516,21 @@ void main() {
             'messages': [
               userMessage('u1', 'Weather and time?'),
               {
+                ...storedReply('p1', ''),
+                'toolCalls': [
+                  {
+                    'id': 'tc1',
+                    'type': 'function',
+                    'function': {'name': 'weather', 'arguments': ''},
+                  },
+                  {
+                    'id': 'tc2',
+                    'type': 'function',
+                    'function': {'name': 'time', 'arguments': ''},
+                  },
+                ],
+              },
+              {
                 'id': 'tool_result_tc1',
                 'role': 'tool',
                 'toolCallId': 'tc1',
@@ -10699,6 +10770,16 @@ void main() {
           runInput: {
             'messages': [
               userMessage('u1', 'Weather?'),
+              {
+                ...storedReply('p1', ''),
+                'toolCalls': [
+                  {
+                    'id': 'tc1',
+                    'type': 'function',
+                    'function': {'name': 'weather', 'arguments': ''},
+                  },
+                ],
+              },
               {
                 'id': 'tool_result_tc1',
                 'role': 'tool',
