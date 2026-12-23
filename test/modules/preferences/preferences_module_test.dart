@@ -30,6 +30,7 @@ void main() {
   PreferencesAppModule module() => PreferencesAppModule(
         appName: 'Acme',
         preference: preference,
+        sendFullHistory: testStoredFlag(),
         serverManager: manager,
       );
 

@@ -38,6 +38,7 @@ void main() {
       toolRegistryResolver: (_) async => const ToolRegistry(),
       logger: testLogger(),
       forwardedPropsFor: (_) => () => const {},
+      sendFullHistory: () => false,
       servers: emptyServers(),
     );
     registry = RunRegistry(servers: emptyServers());
@@ -152,6 +153,7 @@ void main() {
         toolRegistryResolver: (_) async => const ToolRegistry(),
         logger: testLogger(),
         forwardedPropsFor: (_) => () => const {},
+        sendFullHistory: () => false,
         servers: emptyServers(),
       ),
       registry: registry,

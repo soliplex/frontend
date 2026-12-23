@@ -77,6 +77,7 @@ void main() {
       toolRegistryResolver: (_) async => const ToolRegistry(),
       logger: testLogger(),
       forwardedPropsFor: (_) => () => const {},
+      sendFullHistory: () => false,
       servers: manager.servers,
     );
     final registry = RunRegistry(servers: manager.servers);
@@ -484,7 +485,10 @@ class _ThrowingRuntimeManager extends AgentRuntimeManager {
     required super.toolRegistryResolver,
     required super.logger,
     required super.servers,
-  }) : super(forwardedPropsFor: (_) => () => const {});
+  }) : super(
+          forwardedPropsFor: (_) => () => const {},
+          sendFullHistory: () => false,
+        );
 
   @override
   void evictServer(String serverId) => throw StateError('evict boom');

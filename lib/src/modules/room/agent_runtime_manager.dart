@@ -20,12 +20,14 @@ class AgentRuntimeManager {
     required ReadonlySignal<Map<String, ServerEntry>> servers,
     required ForwardedPropsResolver Function(ServerConnection connection)
         forwardedPropsFor,
+    required bool Function() sendFullHistory,
     SessionExtensionFactory? extensionFactory,
   })  : _platform = platform,
         _toolRegistryResolver = toolRegistryResolver,
         _extensionFactory = extensionFactory,
         _logger = logger,
-        _forwardedPropsFor = forwardedPropsFor {
+        _forwardedPropsFor = forwardedPropsFor,
+        _sendFullHistory = sendFullHistory {
     _unsubscribe = servers.subscribe(_evictRemoved);
   }
 
@@ -35,6 +37,7 @@ class AgentRuntimeManager {
   final Logger _logger;
   final ForwardedPropsResolver Function(ServerConnection connection)
       _forwardedPropsFor;
+  final bool Function() _sendFullHistory;
   final Map<String, ({ServerConnection connection, AgentRuntime runtime})>
       _cache = {};
   late final void Function() _unsubscribe;
@@ -72,6 +75,7 @@ class AgentRuntimeManager {
       extensionFactory: _extensionFactory,
       logger: _logger,
       forwardedProps: _forwardedPropsFor(connection),
+      sendFullHistory: _sendFullHistory,
     );
   }
 

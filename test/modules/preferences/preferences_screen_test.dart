@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:soliplex_agent/soliplex_agent.dart';
 import 'package:soliplex_design/soliplex_design.dart';
+import 'package:soliplex_frontend/src/core/stored_flag.dart';
 import 'package:soliplex_frontend/src/modules/auth/server_entry.dart';
 import 'package:soliplex_frontend/src/modules/preferences/bandwidth_preference.dart';
 import 'package:soliplex_frontend/src/modules/preferences/preferences_screen.dart';
@@ -16,6 +17,7 @@ import '../../helpers/test_server_entry.dart';
 Future<void> _pump(
   WidgetTester tester,
   BandwidthPreference preference, {
+  StoredFlag? sendFullHistory,
   List<ServerEntry> servers = const [],
   // A check in flight spins forever, so a test watching one cannot settle.
   bool settle = true,
@@ -26,6 +28,7 @@ Future<void> _pump(
       home: PreferencesScreen(
         appName: 'Acme',
         preference: preference,
+        sendFullHistory: sendFullHistory ?? testStoredFlag(),
         servers: Signal({for (final s in servers) s.serverId: s}),
       ),
     ),
@@ -63,27 +66,40 @@ const _messageProfile =
 const _boundedProfile =
     SseDeliveryProfile(name: 'low_latency', strategy: 'bounded');
 
-final _unsaved = find.text(
-  "Couldn't save this preference. It applies until the app restarts.",
-);
+const _lowBandwidth = 'Low bandwidth mode';
+const _fullHistory = 'Send full message history';
 
-/// Captures this module's error records for the test.
+/// The banner saying the last change to [setting] was not saved.
+Finder _unsaved(String setting) => find.text(
+      'Couldn\'t save "$setting". The change applies until the app restarts.',
+    );
+
+Finder _switch(String setting) => find.widgetWithText(SwitchListTile, setting);
+
+/// A full history flag that cannot be saved.
+StoredFlag _unsavableFullHistory() => StoredFlag(
+      key: 'full_history',
+      label: 'full history',
+      logger: testLogger(),
+      prefsFactory: _unavailable,
+    );
+
+/// Captures the error records of the test.
 Iterable<LogRecord> Function() _captureErrors() {
   final sink = MemorySink();
   LogManager.instance.addSink(sink);
   addTearDown(() => LogManager.instance.removeSink(sink));
-  return () => sink.records.where(
-        (r) =>
-            r.level == LogLevel.error &&
-            r.loggerName == 'soliplex.bandwidth_preference',
-      );
+  return () => sink.records.where((r) => r.level == LogLevel.error);
 }
 
 Future<SharedPreferences> _unavailable() =>
     Future.error(StateError('prefs unavailable'));
 
-Future<void> _toggle(WidgetTester tester) async {
-  await tester.tap(find.text('Low bandwidth mode'));
+Future<void> _toggle(
+  WidgetTester tester, [
+  String setting = _lowBandwidth,
+]) async {
+  await tester.tap(_switch(setting));
   await tester.pumpAndSettle();
 }
 
@@ -100,10 +116,10 @@ void main() {
     await _toggle(tester);
 
     expect(
-      tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
+      tester.widget<SwitchListTile>(_switch(_lowBandwidth)).value,
       isTrue,
     );
-    expect(_unsaved, findsNothing);
+    expect(_unsaved(_lowBandwidth), findsNothing);
   });
 
   testWidgets('an unsaved change shows the banner', (tester) async {
@@ -112,7 +128,7 @@ void main() {
 
     await _toggle(tester);
 
-    expect(_unsaved, findsOneWidget);
+    expect(_unsaved(_lowBandwidth), findsOneWidget);
     expect(find.byType(SnackBar), findsNothing);
     expect(errors(), hasLength(1));
   });
@@ -132,7 +148,7 @@ void main() {
 
     await _toggle(tester);
 
-    expect(_unsaved, findsNothing);
+    expect(_unsaved(_lowBandwidth), findsNothing);
     expect(errors(), hasLength(1));
   });
 
@@ -144,8 +160,61 @@ void main() {
     await tester.tap(find.byTooltip('Dismiss'));
     await tester.pumpAndSettle();
 
-    expect(_unsaved, findsNothing);
+    expect(_unsaved(_lowBandwidth), findsNothing);
     expect(errors(), hasLength(1));
+  });
+
+  testWidgets('tapping the full history switch stores it', (tester) async {
+    await _pump(tester, BandwidthPreference());
+
+    await _toggle(tester, _fullHistory);
+
+    expect(
+      tester.widget<SwitchListTile>(_switch(_fullHistory)).value,
+      isTrue,
+    );
+    expect(
+      tester.widget<SwitchListTile>(_switch(_lowBandwidth)).value,
+      isFalse,
+    );
+    final restarted = testStoredFlag();
+    await tester.runAsync(restarted.load);
+    expect(restarted.isOn.value, isTrue);
+  });
+
+  testWidgets('saving one setting leaves the other\'s banner up',
+      (tester) async {
+    final errors = _captureErrors();
+    await _pump(
+      tester,
+      BandwidthPreference(),
+      sendFullHistory: _unsavableFullHistory(),
+    );
+    await _toggle(tester, _fullHistory);
+
+    await _toggle(tester);
+
+    expect(_unsaved(_fullHistory), findsOneWidget);
+    expect(_unsaved(_lowBandwidth), findsNothing);
+    expect(errors(), hasLength(1));
+  });
+
+  testWidgets('dismissing one banner leaves the other', (tester) async {
+    final errors = _captureErrors();
+    await _pump(
+      tester,
+      BandwidthPreference(prefsFactory: _unavailable),
+      sendFullHistory: _unsavableFullHistory(),
+    );
+    await _toggle(tester);
+    await _toggle(tester, _fullHistory);
+
+    await tester.tap(find.byTooltip('Dismiss').first);
+    await tester.pumpAndSettle();
+
+    expect(_unsaved(_lowBandwidth), findsNothing);
+    expect(_unsaved(_fullHistory), findsOneWidget);
+    expect(errors(), hasLength(2));
   });
 
   testWidgets('with the mode on, names the servers that do not offer it',
