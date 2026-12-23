@@ -1012,11 +1012,9 @@ void main() {
       expect(shown(), [question, 'Paris', 'You are in Paris']);
     });
 
-    test('stays stopped, with its work, when the backend stored its answer',
+    test('shows how the backend finished it after the user stopped it',
         () async {
       // Stop closes the connection and the backend completes the run anyway.
-      // The next send does not carry that answer, so the thread does not show
-      // it.
       await stream('run-0', [
         RunStartedEvent(threadId: 'thread-1', runId: 'run-0'),
         const ToolCallStartEvent(toolCallId: 'c1', toolCallName: 'search'),
@@ -1046,14 +1044,10 @@ void main() {
         streaming: null,
         activeRunId: null,
       );
-      expect(shown(), [question]);
+      expect(shown(), [question, 'Found it.']);
       expect(
-        layout.tiles.last.message,
-        isA<NoResponseTile>().having(
-          (tile) => tile.reason,
-          'reason',
-          TerminalReason.cancelled,
-        ),
+        layout.tiles.map((tile) => tile.message),
+        everyElement(isNot(isA<NoResponseTile>())),
       );
       expect(layout.tiles.last.band, isNotNull);
       expect(layout.dropped, isEmpty);

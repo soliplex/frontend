@@ -135,12 +135,13 @@ class RunRecord {
   bool get wasRead =>
       fetchError == null && (finished || localStatus != null || hasTerminal);
 
-  /// How much this record is worth against another of the same run. What this
-  /// app did with the run counts most, because a reload cannot tell it.
+  /// How much this record is worth against another of the same run. A run in
+  /// progress here counts most. The backend goes on with a run stopped or cut
+  /// off here, so its finished copy says more than what streamed here.
   int get rank => switch (localStatus) {
-        StreamingLocally() || WaitingOnClientTool() || StoppedLocally() => 4,
+        StreamingLocally() || WaitingOnClientTool() => 4,
         _ when hasTerminal || finished && fetchError == null => 3,
-        CutOffLocally() => 2,
+        StoppedLocally() || CutOffLocally() => 2,
         null => finished ? 1 : 0,
       };
 

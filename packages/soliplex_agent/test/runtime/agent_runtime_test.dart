@@ -304,8 +304,8 @@ void main() {
     });
 
     test(
-        'a run stopped here stays stopped in the next send, though a reload '
-        'read its full answer', () async {
+        'the next send carries the full answer a reload read of a run stopped '
+        'here', () async {
       const key = (serverId: 'default', roomId: _roomId, threadId: _threadId);
       stubCreateRun();
       final sent = <SimpleRunAgentInput>[];
@@ -382,11 +382,14 @@ void main() {
 
       expect(
         [for (final m in sent.last.messages!) m.role],
-        [MessageRole.user, MessageRole.user],
-        reason: 'the model never had the answer the user stopped',
+        [MessageRole.user, MessageRole.assistant, MessageRole.user],
       );
       expect(sent.last.messages!.first.id, question.id);
-      expect(sent.last.state, sent.first.state);
+      expect(
+        (sent.last.messages![1] as AssistantMessage).content,
+        'Paris',
+      );
+      expect(sent.last.state, answered);
     });
 
     test('an ephemeral session leaves nothing in the next send', () async {

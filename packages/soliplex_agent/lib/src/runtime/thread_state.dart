@@ -29,7 +29,7 @@ class ThreadState {
 
   /// Merges [read], the thread's runs as the backend has them now, into [runs]
   /// and returns what they come to, with [observer] told each run. A run
-  /// stopped here stays stopped, whatever the backend has of it.
+  /// stopped here stays stopped until the backend has finished it.
   ThreadHistory load(RunStore read, {required RunFoldObserver? observer}) {
     runs.merge(read);
     final history = runs.read(observer: observer);

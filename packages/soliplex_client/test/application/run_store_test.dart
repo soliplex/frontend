@@ -111,7 +111,16 @@ void main() {
         read,
         true
       ),
-      ('stopped, over the full run', stopped, partial, read, true),
+      ('stopped, not over the full run', stopped, partial, read, false),
+      ('stopped, over an unfinished run', stopped, partial, unfinished, true),
+      ('stopped, over an unread run', stopped, partial, unread, true),
+      (
+        'stopped at its client tool, over the same run read',
+        stopped,
+        whole,
+        read,
+        true
+      ),
       (
         'cut off, not over the full run',
         const CutOffLocally('x'),
@@ -158,21 +167,30 @@ void main() {
     );
   });
 
-  test('a run stopped here keeps what it showed when a load brings a later run',
+  test('a load reads a run stopped here whole, noted when a later run lacks it',
       () {
     _open(store, 'run-1', _reply('run-1', ends: false));
     store
       ..setLocalStatus('run-1', StoppedLocally(DateTime.utc(2026)))
-      ..merge(_read([_stored('run-1'), _stored('run-2')]));
+      ..merge(_read([_stored('run-1')]));
 
     expect(
       store.history.runOutcomes['run-1']!.reason,
-      TerminalReason.cancelled,
+      TerminalReason.finished,
+    );
+    expect(_sent(store.history), ['u-run-1', 'a-run-1']);
+
+    store.merge(_read([_stored('run-1'), _stored('run-2')]));
+
+    expect(
+      store.history.runOutcomes['run-1']!.reason,
+      TerminalReason.leftOut,
     );
     expect(
       _shown(store.history),
       ['u-run-1', 'a-run-1', 'u-run-2', 'a-run-2'],
     );
+    expect(_sent(store.history), ['u-run-2', 'a-run-2']);
   });
 
   test('a run that streamed here reads as the same run stored', () {

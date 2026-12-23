@@ -301,8 +301,8 @@ void main() {
   });
 
   test(
-      'a run stopped partway through its reply keeps it, and says it was '
-      'cancelled, live, after coming back and after a reload', () async {
+      'a run stopped partway through its reply says it was cancelled until a '
+      'load reads the whole reply', () async {
     final events = [
       RunStartedEvent(threadId: 'thread-1', runId: 'run-1'),
       ..._says('m1', 'Mango'),
@@ -342,10 +342,12 @@ void main() {
     final back = open();
     expectStopped(back);
     await _settle();
-    expectStopped(back);
+    final [_, reply] = tilesOf(back);
+    expect((reply.message as TextMessage).text, 'Mango');
   });
 
-  test('a run stopped here still shows as stopped after a reload', () async {
+  test('a reload shows the whole of a run stopped between two replies',
+      () async {
     final events = _speaksWorksAnswers('run-1');
     final (view, live) = await sendIn(
       const [],
@@ -365,14 +367,9 @@ void main() {
     ];
     await view.refresh();
 
-    final loaded = view.messages.value as MessagesLoaded;
-    expect(
-      loaded.runOutcomes['run-1']?.reason,
-      TerminalReason.cancelled,
-      reason: 'the next send does not carry the answer the backend finished',
-    );
-    expect(tileOf(view, 'm1'), isNotNull);
-    expect(tileOf(view, 'm2'), isNull);
+    expect(tilesOf(view).map((t) => t.message.id), hasLength(3));
+    expect(tileOf(view, 'm1')?.band, isNotNull);
+    expect(tileOf(view, 'm2')?.band, isNotNull);
   });
 
   test('a run cut off here shows only the bands of its stored events',
@@ -454,9 +451,8 @@ void main() {
     );
   });
 
-  test(
-      'a run stopped before it spoke stays stopped when the backend stores '
-      'its answer', () async {
+  test('a run stopped before it spoke shows the answer the backend stored',
+      () async {
     final (view, live) = await sendIn(
       const [],
       runId: 'run-1',
@@ -493,16 +489,14 @@ void main() {
     final back = open();
     await _settle();
 
+    final tiles = tilesOf(back);
     expect(
-      tilesOf(back).map((t) => t.message).whereType<NoResponseTile>().single,
-      isA<NoResponseTile>().having(
-        (tile) => tile.reason,
-        'reason',
-        TerminalReason.cancelled,
-      ),
+      tiles.map((t) => t.message).whereType<NoResponseTile>(),
+      isEmpty,
+      reason: 'the stopped tile outlived the answer the backend stored',
     );
-    expect(tileOf(back, 'm1'), isNull,
-        reason: 'the next send does not carry the stored answer');
+    expect(tileOf(back, 'm1')?.band, isNotNull,
+        reason: 'the stored answer shows with its band');
   });
 
   test('a run still in flight keeps its turn when history lacks it', () async {
