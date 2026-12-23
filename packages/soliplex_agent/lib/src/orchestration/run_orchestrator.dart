@@ -759,14 +759,21 @@ class RunOrchestrator {
       _recordLocalStatus(runId, StoppedLocally(DateTime.timestamp()));
 
   /// The conversation with a record that run [runId] failed here with
-  /// [detail].
+  /// [detail], and whether a [connectionLost] is why.
   ///
   /// Every exit from a wait on a client tool but a resume or a reset ends the
   /// waiting run and has to say so. A run that ended recording nothing has no
   /// tile to render the work the user watched it do, and reads to the thread
   /// as a run still in flight.
-  Conversation _recordCutOff(String runId, String detail) =>
-      _recordLocalStatus(runId, CutOffLocally(detail));
+  Conversation _recordCutOff(
+    String runId,
+    String detail, {
+    bool connectionLost = false,
+  }) =>
+      _recordLocalStatus(
+        runId,
+        CutOffLocally(detail, connectionLost: connectionLost),
+      );
 
   /// The conversation once [localStatus] is what this app did with run
   /// [runId], null when the run's own events say how it ended.
@@ -1238,7 +1245,11 @@ class RunOrchestrator {
         runId: running.runId,
         reason: reason,
         error: _messageOf(error),
-        conversation: _recordCutOff(running.runId, _messageOf(error)),
+        conversation: _recordCutOff(
+          running.runId,
+          _messageOf(error),
+          connectionLost: error is NetworkException,
+        ),
       ),
     );
   }

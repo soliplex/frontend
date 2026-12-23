@@ -653,6 +653,85 @@ void main() {
     });
   });
 
+  group('a newest run cut off here by a lost connection', () {
+    setUp(() {
+      _open(store, 'run-1', _reply('run-1', ends: false));
+      store.setLocalStatus(
+        'run-1',
+        const CutOffLocally('connection reset', connectionLost: true),
+      );
+    });
+
+    test('is lacking, and shows what streamed here', () {
+      expect(store.history.lacksLatestRun, isTrue);
+      expect(_shown(store.history), ['u-run-1', 'a-run-1']);
+    });
+
+    test('is lacking no more once a reload reads it', () {
+      store.merge(_read([_stored('run-1')]));
+
+      expect(store.history.lacksLatestRun, isFalse);
+      expect(_sent(store.history), ['u-run-1', 'a-run-1']);
+    });
+
+    test('is one to follow when a reload finds it still going', () {
+      store.merge(_read([_stored('run-1', finished: false)]));
+
+      expect(store.history.runInProgressId, 'run-1');
+    });
+
+    test('is still lacking, and shown, when a reload cannot fetch it', () {
+      store.merge(
+        _read([
+          _stored(
+            'run-1',
+            fetchError: const NetworkException(message: 'Connection failed'),
+          ),
+        ]),
+      );
+
+      expect(store.history.lacksLatestRun, isTrue);
+      expect(_shown(store.history), ['u-run-1', 'a-run-1']);
+    });
+
+    for (final (name, read) in [
+      (
+        'its question never reached the backend',
+        RunRecord(
+          runId: 'run-1',
+          parentRunId: null,
+          input: const [],
+          state: const {},
+          events: const [],
+          created: DateTime.utc(2026),
+          finished: false,
+        ),
+      ),
+      (
+        'the backend lost it',
+        _stored(
+          'run-1',
+          fetchError: const NotFoundException(message: 'Run not found'),
+        ),
+      ),
+    ]) {
+      test('is left as it is when $name', () {
+        store.merge(_read([read]));
+
+        expect(store.history.lacksLatestRun, isFalse);
+        expect(store.history.runInProgressId, isNull);
+        expect(_shown(store.history), ['u-run-1', 'a-run-1']);
+      });
+    }
+  });
+
+  test('a newest run cut off for another reason is not lacking', () {
+    _open(store, 'run-1', _reply('run-1', ends: false));
+    store.setLocalStatus('run-1', const CutOffLocally('ended early'));
+
+    expect(store.history.lacksLatestRun, isFalse);
+  });
+
   group('RunStore.follow', () {
     /// A turn of three runs, the last still going, after a turn of its own.
     RunStore chained() {

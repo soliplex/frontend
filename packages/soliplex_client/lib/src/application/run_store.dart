@@ -162,9 +162,9 @@ class RunStore {
     return _walkAll().conversation;
   }
 
-  /// Takes [read], the thread's runs as a load read them, one run at a time: of
-  /// two records of a run the higher [RunRecord.rank] stays, and the held one
-  /// on a tie. A held run that [read] does not list stays.
+  /// Takes [read], the thread's runs as a load read them, one run at a time, as
+  /// [_merged] picks between two records of a run. A held run that [read] does
+  /// not list stays.
   ///
   /// A merge that changes no record keeps what was folded of them, a live
   /// stream included.
@@ -181,10 +181,7 @@ class RunStore {
     final listed = {for (final run in read._records) run.runId};
     final merged = _trimmed([
       for (final run in read._records)
-        if (held[run.runId] case final mine? when mine.rank >= run.rank)
-          mine
-        else
-          run,
+        if (held[run.runId] case final mine?) _merged(mine, run) else run,
       for (final run in _records)
         if (!listed.contains(run.runId)) run,
     ]);
@@ -398,9 +395,9 @@ class RunStore {
   /// Whether a lost connection hid the end of the run the next send builds on.
   bool get _lacksLatestRun {
     final tip = _tipIndexOf(_records);
-    return tip >= 0 &&
-        _records[tip].runId == _lostRunId &&
-        !_records[tip].hasTerminal;
+    if (tip < 0 || _records[tip].hasTerminal) return false;
+    return _records[tip].runId == _lostRunId ||
+        _isCutOffByConnection(_records[tip]);
   }
 
   _LiveRun _begin(_Walk walk, RunRecord run) =>
@@ -430,6 +427,28 @@ String? _lostRunIn(List<RunRecord> records) {
   final tip = _tipIndexOf(records);
   if (tip < 0 || records[tip].fetchError is! NetworkException) return null;
   return records[tip].runId;
+}
+
+bool _isCutOffByConnection(RunRecord run) => switch (run.localStatus) {
+      CutOffLocally(:final connectionLost) => connectionLost,
+      _ => false,
+    };
+
+/// Which of [held] and [read], two records of one run, says more: the higher
+/// [RunRecord.rank], and [held] on a tie.
+///
+/// Of a run a lost connection cut off here, the backend's record is taken while
+/// the run goes on there, to be followed. When the backend has no more of the
+/// run to give, what streamed here is all there is.
+RunRecord _merged(RunRecord held, RunRecord read) {
+  if (_isCutOffByConnection(held) && read.rank < held.rank) {
+    if (read.wasSent && !read.finished) return read;
+    if (read.fetchError is! NetworkException) {
+      final CutOffLocally(:detail) = held.localStatus! as CutOffLocally;
+      return held.withLocalStatus(CutOffLocally(detail));
+    }
+  }
+  return held.rank >= read.rank ? held : read;
 }
 
 /// [records] with each run older than the tip trimmed.

@@ -131,7 +131,8 @@ class ThreadHistory {
   /// run may have been started since.
   final String? unusedInitialRunId;
 
-  /// Whether a lost connection hid what the newest run streamed.
+  /// Whether a lost connection hid what the newest run streamed, or the end
+  /// of it.
   ///
   /// [transcript] then holds what that run was asked and not its reply, and a
   /// send would leave the reply out of the conversation for good. Load the

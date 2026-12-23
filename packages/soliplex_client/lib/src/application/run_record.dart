@@ -33,10 +33,14 @@ final class StoppedLocally extends LocalRunStatus {
 /// The run's stream broke here, or its wait on a client tool failed.
 final class CutOffLocally extends LocalRunStatus {
   /// Creates the mark of a run that failed with [detail].
-  const CutOffLocally(this.detail);
+  const CutOffLocally(this.detail, {this.connectionLost = false});
 
   /// Why, as its tile says it.
   final String detail;
+
+  /// Whether a lost connection broke the stream, so the backend may hold more
+  /// of the run than arrived.
+  final bool connectionLost;
 }
 
 /// One run of a thread: what it was sent and what it streamed.

@@ -725,6 +725,51 @@ void main() {
       expect(composerEnabled(tester), isFalse);
     });
 
+    testWidgets('takes no suggestion until a retry loads it', (tester) async {
+      api.nextRoom = const Room(
+        id: 'room-1',
+        name: 'General',
+        suggestions: ['Ask me anything'],
+      );
+      final unwritten = RunStore('thread-1', records: [
+        RunRecord(
+          runId: 'run-1',
+          parentRunId: null,
+          input: const [],
+          state: const {},
+          events: const [],
+          created: DateTime.utc(2026),
+          finished: false,
+        ),
+      ]);
+      runtimeManager.getRuntime(entry.connection).ensureThreadState(
+        (
+          serverId: entry.connection.serverId,
+          roomId: 'room-1',
+          threadId: 'thread-1',
+        ),
+      ).load(unwritten, observer: null);
+      api.nextThreadHistoryError =
+          const NetworkException(message: 'Connection failed');
+      VoidCallback? onTap() => tester
+          .widget<InkWell>(find.ancestor(
+            of: find.text('Ask me anything'),
+            matching: find.byType(InkWell),
+          ))
+          .onTap;
+
+      await openThread(tester);
+      expect(find.text(notice), findsOneWidget);
+      expect(onTap(), isNull);
+
+      api
+        ..nextThreadHistoryError = null
+        ..nextThreadRuns = unwritten;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(onTap(), isNotNull);
+    });
+
     testWidgets('offers the retry again when one fails', (tester) async {
       await openThread(tester);
 

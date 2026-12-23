@@ -1051,24 +1051,28 @@ RunStore threadWithRunInProgress({
       ],
     );
 
-/// A thread whose only run, `run-1`, is finished and was asked `Hello`, as the
+/// A thread whose only run, [runId], is finished and was asked `Hello`, as the
 /// API reads it: whole, or [lacking] its events to a lost connection.
-RunStore threadWithFinishedRun({required bool lacking}) => RunStore(
+RunStore threadWithFinishedRun({
+  required bool lacking,
+  String runId = 'run-1',
+}) =>
+    RunStore(
       'thread-1',
       records: [
         RunRecord(
-          runId: 'run-1',
+          runId: runId,
           parentRunId: null,
           input: [UserMessage(id: 'u-1', content: 'Hello').toJson()],
           state: const {},
           events: [
             if (!lacking)
               for (final event in [
-                RunStartedEvent(threadId: 'thread-1', runId: 'run-1'),
+                RunStartedEvent(threadId: 'thread-1', runId: runId),
                 TextMessageStartEvent(messageId: 'a-1'),
                 TextMessageContentEvent(messageId: 'a-1', delta: 'Hi there'),
                 TextMessageEndEvent(messageId: 'a-1'),
-                RunFinishedEvent(threadId: 'thread-1', runId: 'run-1'),
+                RunFinishedEvent(threadId: 'thread-1', runId: runId),
               ])
                 DecodedEvent(event, const {}),
           ],
@@ -1085,7 +1089,7 @@ RunStore threadWithFinishedRun({required bool lacking}) => RunStore(
 /// test feeds that run's events through [followed], and every send's input
 /// is kept, as [RecordingAgUiStreamClient] keeps it.
 class FollowableAgUiStreamClient extends RecordingAgUiStreamClient {
-  final followed = StreamController<DecodeOutcome>();
+  StreamController<DecodeOutcome> followed = StreamController<DecodeOutcome>();
 
   @override
   Stream<DecodeOutcome> followRun(

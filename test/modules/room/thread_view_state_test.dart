@@ -732,11 +732,11 @@ void main() {
     );
     addTearDown(state.dispose);
     await Future<void>.delayed(Duration.zero);
-    expect(state.acceptsA2uiActions.value, isFalse);
+    expect(state.canSend.value, isFalse);
 
     api.nextThreadRuns = threadWithFinishedRun(lacking: false);
     await state.refresh();
-    expect(state.acceptsA2uiActions.value, isTrue);
+    expect(state.canSend.value, isTrue);
   });
 
   group('a thread opened again', () {
@@ -765,11 +765,11 @@ void main() {
         () async {
       final state = reopened(pending);
       expect(state.messages.value, isA<MessagesLoaded>());
-      expect(state.acceptsA2uiActions.value, isFalse);
+      expect(state.canSend.value, isFalse);
 
       pending.completeWith(threadWithFinishedRun(lacking: false));
       await pumpEventQueue();
-      expect(state.acceptsA2uiActions.value, isTrue);
+      expect(state.canSend.value, isTrue);
     });
 
     for (final error in [
@@ -782,13 +782,13 @@ void main() {
         final state = reopened(api);
         await pumpEventQueue();
         expect(state.messages.value, isA<MessagesLoaded>());
-        expect(state.acceptsA2uiActions.value, isFalse);
+        expect(state.canSend.value, isFalse);
 
         api
           ..nextThreadHistoryError = null
           ..nextThreadRuns = threadWithFinishedRun(lacking: false);
         await state.refresh();
-        expect(state.acceptsA2uiActions.value, isTrue);
+        expect(state.canSend.value, isTrue);
       });
     }
   });
@@ -1377,14 +1377,37 @@ void main() {
           );
         // Read after dispose by the A2UI scope, for an action arriving late,
         // and by a surface's view still redrawing.
-        expect(state.acceptsA2uiActions.value, isTrue);
+        expect(state.canSend.value, isTrue);
         state.dispose();
       });
 
       expect(printed, isEmpty);
     });
 
-    test('a send that lands before the first load keeps its warning', () async {
+    test('a send is turned away until the first load ends', () async {
+      final pending = _PendingHistoryApi();
+      final state = ThreadViewState(
+        connection: _fakeConnection(pending),
+        auth: auth,
+        roomId: 'room-1',
+        threadId: 'thread-1',
+        thread: runtime.ensureThreadState(_threadKey)
+          ..load(threadWithFinishedRun(lacking: false), observer: null),
+        registry: registry,
+        followRun: neverFollowed,
+        contextWindow: Signal<int?>(null),
+      );
+      addTearDown(state.dispose);
+      expect(state.messages.value, isA<MessagesLoaded>());
+
+      await state.sendMessage([TextPart('Hello')], runtime);
+
+      expect(state.sessionState.value, isNull);
+      expect(registry.activeSession(_threadKey), isNull);
+      expect(registry.completedOutcome(_threadKey), isNull);
+    });
+
+    test('a send that lands during a refresh keeps its warning', () async {
       api.nextThreadRuns = RunStore('thread-1');
       final state = ThreadViewState(
         connection: connection,
@@ -1397,10 +1420,11 @@ void main() {
         contextWindow: Signal<int?>(null),
       );
       runtime.seedThreadState(state.threadKey, _legacyRagState());
+      await pumpEventQueue();
 
-      // Sent before the constructor's history fetch has completed.
+      final refresh = state.refresh();
       final send = state.sendMessage([TextPart('Hello')], runtime);
-      await Future<void>.delayed(Duration.zero);
+      await refresh;
       await send;
 
       expect(state.stateWarnings.value, {ThreadStateWarning.legacyCitations});
@@ -3396,7 +3420,7 @@ void main() {
 
         final state = openThread();
         await Future<void>.delayed(Duration.zero);
-        expect(state.acceptsA2uiActions.value, isTrue);
+        expect(state.canSend.value, isTrue);
 
         final throwingRuntime =
             _SpawnFailingRuntime(connection, error: _jwtRejected);
@@ -3427,14 +3451,14 @@ void main() {
       final session = _FakeAgentSession();
 
       await state.sendA2uiAction(action, _SessionRuntime(connection, session));
-      expect(state.acceptsA2uiActions.value, isFalse);
+      expect(state.canSend.value, isFalse);
 
       session.emit(CompletedState(
         threadKey: threadKey,
         runId: 'run-1',
         conversation: Conversation(threadId: 'thread-1'),
       ));
-      expect(state.acceptsA2uiActions.value, isTrue);
+      expect(state.canSend.value, isTrue);
     });
 
     test(
@@ -3458,7 +3482,7 @@ void main() {
         state.lastSendError.value?.error,
         'The form could not be sent; try again. HTTP 503: Service Unavailable',
       );
-      expect(state.acceptsA2uiActions.value, isTrue);
+      expect(state.canSend.value, isTrue);
       final record = records().single;
       expect(record.level, LogLevel.error);
       expect(
@@ -3613,7 +3637,7 @@ void main() {
         state.lastSendError.value?.error,
         'The form could not be sent; try again. $error',
       );
-      expect(state.acceptsA2uiActions.value, isTrue);
+      expect(state.canSend.value, isTrue);
       final record = records().single;
       expect(record.attributes.keys, containsAll(actionKeys));
       expect(record.toString(), isNot(contains('Ada')));
@@ -4344,6 +4368,74 @@ void main() {
           ],
           ['Still going?', 'Partly done', 'Next'],
         );
+      });
+
+      test(
+          'takes messages once it ends whole, though a load during it lost its '
+          'events', () async {
+        api.nextThreadRuns = threadWithFinishedRun(
+          lacking: true,
+          runId: 'run-2',
+        );
+        await state.refresh();
+
+        expect(state.activeRunId.value, 'run-2');
+        expect(state.lacksLatestMessages.value, isFalse);
+
+        feed(const TextMessageContentEvent(messageId: 'reply', delta: ' done'));
+        feed(const TextMessageEndEvent(messageId: 'reply'));
+        feed(const RunFinishedEvent(threadId: 'thread-1', runId: 'run-2'));
+        await streams.followed.close();
+        await pumpEventQueue();
+
+        expect(texts().last, 'Partly done');
+        expect(state.lacksLatestMessages.value, isFalse);
+        expect(state.canSend.value, isTrue);
+      });
+
+      group('and whose connection is lost', () {
+        setUp(() async {
+          streams.followed
+              .addError(const NetworkException(message: 'connection reset'));
+          await pumpEventQueue();
+        });
+
+        test('keeps what arrived, and takes nothing until a refresh reads it',
+            () async {
+          expect(texts(), ['Still going?', 'Partly']);
+          expect(state.lacksLatestMessages.value, isTrue);
+          expect(state.canSend.value, isFalse);
+          expect(state.lastSendError.value, isNull);
+
+          api.nextThreadRuns = threadWithFinishedRun(
+            lacking: false,
+            runId: 'run-2',
+          );
+          await state.refresh();
+
+          expect(texts(), ['Hello', 'Hi there']);
+          expect(state.lacksLatestMessages.value, isFalse);
+          expect(state.canSend.value, isTrue);
+        });
+
+        test('is followed again when a refresh finds it still going', () async {
+          unawaited(streams.followed.close());
+          streams.followed = StreamController<DecodeOutcome>();
+
+          await state.refresh();
+          feed(RunStartedEvent(threadId: 'thread-1', runId: 'run-2'));
+          feed(const TextMessageStartEvent(messageId: 'reply'));
+          feed(const TextMessageContentEvent(
+              messageId: 'reply', delta: 'Partly done'));
+          await pumpEventQueue();
+
+          expect(state.activeRunId.value, 'run-2');
+          expect(state.lacksLatestMessages.value, isFalse);
+          expect(
+            state.streamingState.value,
+            isA<TextStreaming>().having((s) => s.text, 'text', 'Partly done'),
+          );
+        });
       });
 
       test(

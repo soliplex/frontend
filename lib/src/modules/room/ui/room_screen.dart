@@ -3496,6 +3496,7 @@ class _RoomScreenState extends State<RoomScreen> {
     final stateWarnings = threadView.stateWarnings.watch(context);
     final urlNotOpened = threadView.a2uiUrlNotOpened.watch(context);
     final lacksLatestMessages = threadView.lacksLatestMessages.watch(context);
+    final canSend = threadView.canSend.watch(context);
     _restoreUnsentText(sendError?.unsentText);
 
     return Stack(
@@ -3550,18 +3551,19 @@ class _RoomScreenState extends State<RoomScreen> {
                       ).tiles.isEmpty
                           ? RoomWelcome(
                               room: room,
-                              onSuggestionTapped: (suggestion) =>
-                                  threadView.sendMessage(
-                                [TextPart(suggestion)],
-                                _state.runtime,
-                                stateOverlay: _buildStateOverlay(),
-                              ),
+                              onSuggestionTapped: canSend
+                                  ? (suggestion) => threadView.sendMessage(
+                                        [TextPart(suggestion)],
+                                        _state.runtime,
+                                        stateOverlay: _buildStateOverlay(),
+                                      )
+                                  : null,
                               onQuizTapped: _onQuizTapped,
                               fallback: _threadEmptyFallback(context),
                             )
                           : A2uiScope(
                               store: threadView.a2uiSurfaces,
-                              enabled: threadView.acceptsA2uiActions,
+                              enabled: threadView.canSend,
                               bands: threadView.executionTrackers,
                               onAction: (action) => threadView.sendA2uiAction(
                                 action.userAction,

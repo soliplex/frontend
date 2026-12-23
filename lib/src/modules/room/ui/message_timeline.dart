@@ -388,13 +388,12 @@ class _MessageTimelineState extends State<MessageTimeline> {
   /// first time the boundary is resolved. Idempotent: once evaluated it never
   /// re-fires, so live-arriving messages neither move the divider nor yank the
   /// viewport.
-  void _evaluateUnread(List<ChatMessage> displayMessages) {
+  void _evaluateUnread(List<RenderedTile> tiles) {
     if (_unreadEvaluated) return;
     final boundary = widget.unreadBoundary;
     if (boundary is! BoundaryResolved) return;
     _unreadEvaluated = true;
-    _frozenFirstUnreadId =
-        firstUnreadMessageId(displayMessages, boundary.anchorId);
+    _frozenFirstUnreadId = firstUnreadMessageId(tiles, boundary.anchorId);
     if (widget.streamingState == null && _frozenFirstUnreadId != null) {
       _scrollToUnread(_frozenFirstUnreadId!, boundary.anchorId);
     }
@@ -470,7 +469,7 @@ class _MessageTimelineState extends State<MessageTimeline> {
     final shownIds = {for (final message in displayMessages) message.id};
     _messageKeys.removeWhere((id, _) => !shownIds.contains(id));
 
-    _evaluateUnread(displayMessages);
+    _evaluateUnread(tiles);
 
     // Messages with no known time yet — the streaming assistant reply and the
     // optimistic user echo, both effectively "now" — group under the current

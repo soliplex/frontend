@@ -89,7 +89,7 @@ enum _Freshness {
   /// The view holds the newest run.
   current,
 
-  /// The last load failed, or could not read the newest run.
+  /// The last load failed, or a lost connection hid the newest run's end.
   stale,
 }
 
@@ -260,9 +260,9 @@ class ThreadViewState {
 
   void dismissA2uiUrlNotOpened() => _a2uiUrlNotOpened.value = false;
 
-  /// Whether a user action on an A2UI surface can start a turn now: when
-  /// [sendA2uiAction] would not turn it away and the thread [takesMessages].
-  late final ReadonlySignal<bool> acceptsA2uiActions =
+  /// Whether a send can start a turn now, from the composer, a suggestion or
+  /// an A2UI surface: no session holds the thread, and it [takesMessages].
+  late final ReadonlySignal<bool> canSend =
       computed(() => _sessionState.value == null && takesMessages.value);
 
   /// Mirror of the active session's reconnect lifecycle. `null` means
@@ -456,9 +456,9 @@ class ThreadViewState {
   /// Starts a turn answering what the user did on an A2UI surface:
   /// [userAction], as `A2uiSurfaceAction.userAction` reports it.
   ///
-  /// Turned away, as [sendMessage] is, while a session is spawning or
-  /// attached. The turn has no typed message, so a failure puts nothing back
-  /// in the composer: an empty draft is neither restored nor saved.
+  /// Turned away, as [sendMessage] is, unless the view [canSend]. The turn has
+  /// no typed message, so a failure puts nothing back in the composer: an
+  /// empty draft is neither restored nor saved.
   Future<void> sendA2uiAction(
     Map<String, dynamic> userAction,
     AgentRuntime runtime, {
@@ -477,10 +477,10 @@ class ThreadViewState {
     Map<String, dynamic>? stateOverlay,
     Map<String, dynamic>? a2uiUserAction,
   }) {
-    // Guard against sends while a session is already spawning/running.
     // The spawner's own re-entrancy guard only covers in-flight spawns;
-    // this blocks overlapping sends when a prior session is attached.
-    if (_sessionState.value != null) return Future<void>.value();
+    // this blocks overlapping sends when a prior session is attached, and a
+    // send that would leave the newest run out.
+    if (!canSend.value) return Future<void>.value();
     // Counted here, past the guard, rather than where the composer sends:
     // a suggestion tap is a send too, and a send turned away is not.
     contextUsage.sendStarted(prompt);
@@ -674,13 +674,19 @@ class ThreadViewState {
             _logger.warning(message, attributes: attributes);
           }
         }
-        final friendly = _friendlyMessage(reason, error);
-        _lastSendError.value = SendError(
-          formUnsent
-              ? unsentFormMessage(friendly, canRetry: _formCanRetry(reason))
-              : friendly,
-          unsentText: unsent == null ? null : encodeComposerDraft(unsent),
+        _takeFreshness(
+          lacksLatestRun: _thread.runs.history.lacksLatestRun,
         );
+        // The offer to load the thread again stands in for the error.
+        if (!lacksLatestMessages.value) {
+          final friendly = _friendlyMessage(reason, error);
+          _lastSendError.value = SendError(
+            formUnsent
+                ? unsentFormMessage(friendly, canRetry: _formCanRetry(reason))
+                : friendly,
+            unsentText: unsent == null ? null : encodeComposerDraft(unsent),
+          );
+        }
         if (conversation != null) {
           _messages.value = _messagesLoaded(conversation);
         }
@@ -793,9 +799,12 @@ class ThreadViewState {
       case CompletedRun(:final runId) when runId == _transcript.lastRunId:
         unawaited(contextUsage.runCompleted(runId, _transcript));
       case FailedRun(:final error, :final reason):
-        // Apply friendly copy on re-attach, same as the live FailedState arm.
-        _lastSendError.value =
-            SendError(_friendlyMessage(reason, error.toString()));
+        // As the live FailedState arm: the load under way reads a run whose
+        // connection was lost, or offers to try again.
+        if (!_thread.runs.history.lacksLatestRun) {
+          _lastSendError.value =
+              SendError(_friendlyMessage(reason, error.toString()));
+        }
         contextUsage.sendEnded(_transcript);
       // A completed run that is no longer the newest is left to the load to
       // measure: its count does not cover the runs after it.
@@ -829,8 +838,7 @@ class ThreadViewState {
       _cancelToken = null;
       final history =
           _showFolded((bands) => _thread.load(read, observer: bands));
-      _freshness.value =
-          history.lacksLatestRun ? _Freshness.stale : _Freshness.current;
+      _takeFreshness(lacksLatestRun: history.lacksLatestRun);
       if (!_loadWarningsShown) {
         _loadWarningsShown = true;
         final warnings = threadStateWarnings(history);
@@ -889,10 +897,16 @@ class ThreadViewState {
     }
   }
 
+  /// Takes whether the thread lacks its newest run, unless a session is
+  /// attached: that session drives the newest run, so nothing is missing.
+  void _takeFreshness({required bool lacksLatestRun}) {
+    if (_activeSession.value != null) return;
+    _freshness.value = lacksLatestRun ? _Freshness.stale : _Freshness.current;
+  }
+
   void _loadFailed() {
     _cancelToken = null;
-    // An attached session drives the thread's newest run.
-    if (_activeSession.value == null) _freshness.value = _Freshness.stale;
+    _takeFreshness(lacksLatestRun: true);
   }
 
   /// Shows what [fold] comes to, with the bands it builds.

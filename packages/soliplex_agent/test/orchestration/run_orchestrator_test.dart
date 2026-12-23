@@ -4763,6 +4763,22 @@ void main() {
       );
     });
 
+    test('lacks its reply when a lost connection broke its stream', () async {
+      await endRun(
+        (c) => c.addError(const NetworkException(message: 'connection reset')),
+      );
+
+      expect(runs.history.lacksLatestRun, isTrue);
+    });
+
+    test('lacks nothing a reload can bring when its stream just ended',
+        () async {
+      await endRun((c) => unawaited(c.close()));
+
+      expect(orchestrator.currentState, isA<FailedState>());
+      expect(runs.history.lacksLatestRun, isFalse);
+    });
+
     test('keeps only what it was sent when stopped after its state snapshot',
         () async {
       final (state, sent) = await endRun((c) {
