@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/app_module.dart';
 import '../../core/page_key.dart';
 import '../../core/routes.dart';
+import '../../core/stored_flag.dart';
 import '../auth/server_manager.dart';
 import 'bandwidth_preference.dart';
 import 'preferences_screen.dart';
@@ -12,6 +13,7 @@ class PreferencesAppModule extends AppModule {
   PreferencesAppModule({
     required this.appName,
     required this.preference,
+    required this.sendFullHistory,
     required this.serverManager,
     this.logo,
   }) : _stopTracking = preference.trackServers(serverManager.servers);
@@ -19,6 +21,10 @@ class PreferencesAppModule extends AppModule {
   final String appName;
   final Widget? logo;
   final BandwidthPreference preference;
+
+  /// Whether each send carries the whole conversation rather than only what is
+  /// new in it.
+  final StoredFlag sendFullHistory;
   final ServerManager serverManager;
   final void Function() _stopTracking;
 
@@ -42,6 +48,7 @@ class PreferencesAppModule extends AppModule {
                 appName: appName,
                 logo: logo,
                 preference: preference,
+                sendFullHistory: sendFullHistory,
                 servers: serverManager.servers,
               ),
             ),

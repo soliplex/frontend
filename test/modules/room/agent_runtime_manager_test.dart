@@ -36,6 +36,7 @@ void main() {
       toolRegistryResolver: (_) async => const ToolRegistry(),
       logger: testLogger(),
       forwardedPropsFor: (_) => () => const {},
+      sendFullHistory: () => false,
       servers: emptyServers(),
     );
   });
@@ -98,6 +99,7 @@ void main() {
       toolRegistryResolver: (_) async => const ToolRegistry(),
       logger: testLogger(),
       forwardedPropsFor: (_) => () => const {},
+      sendFullHistory: () => false,
       servers: servers,
     );
     addTearDown(() async {
@@ -132,6 +134,7 @@ void main() {
       toolRegistryResolver: (_) async => const ToolRegistry(),
       logger: testLogger(),
       forwardedPropsFor: (_) => () => const {},
+      sendFullHistory: () => false,
       servers: servers,
     );
     addTearDown(() async {

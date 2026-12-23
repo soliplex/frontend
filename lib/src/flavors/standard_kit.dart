@@ -137,6 +137,12 @@ Future<StandardKit> buildStandardKit({
     logger: LogManager.instance.getLogger('soliplex.thread_sidebar'),
   );
   await threadSidebarHidden.load();
+  final sendFullHistory = StoredFlag(
+    key: 'soliplex_send_full_history',
+    label: 'the full message history setting',
+    logger: LogManager.instance.getLogger('soliplex.send_full_history'),
+  );
+  await sendFullHistory.load();
 
   final runtimeManager = AgentRuntimeManager(
     platform: kIsWeb
@@ -153,6 +159,7 @@ Future<StandardKit> buildStandardKit({
     ],
     servers: serverManager.servers,
     forwardedPropsFor: bandwidthPreference.forwardedPropsFor,
+    sendFullHistory: () => sendFullHistory.isOn.value,
   );
 
   // The state lobby and room both read, and its server-removal cleanup.
@@ -219,6 +226,7 @@ Future<StandardKit> buildStandardKit({
         appName: identity.appName,
         logo: brandLogo,
         preference: bandwidthPreference,
+        sendFullHistory: sendFullHistory,
         serverManager: serverManager,
       ),
     ]),

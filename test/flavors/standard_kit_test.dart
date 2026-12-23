@@ -16,6 +16,60 @@ import 'package:soliplex_frontend/src/stores/stores_module.dart';
 import '../helpers/fakes.dart';
 import 'platform_mocks.dart';
 
+/// Answers every run with a reply that finishes, so the next turn has a parent.
+class _ReplyingAgUiStreamClient extends RecordingAgUiStreamClient {
+  @override
+  Stream<DecodeOutcome> runAgent(
+    String endpoint,
+    SimpleRunAgentInput input, {
+    CancelToken? cancelToken,
+    ResumePolicy? resumePolicy,
+    void Function(ReconnectStatus)? onReconnectStatus,
+  }) {
+    inputs.add(input);
+    final messageId = 'reply-${inputs.length}';
+    return Stream.fromIterable([
+      for (final event in <BaseEvent>[
+        TextMessageStartEvent(messageId: messageId),
+        TextMessageContentEvent(messageId: messageId, delta: 'Hello'),
+        TextMessageEndEvent(messageId: messageId),
+        const RunFinishedEvent(threadId: 'thread-1', runId: 'run-1'),
+      ])
+        DecodedEvent(event, const {}),
+    ]);
+  }
+}
+
+/// How many messages [kit] sends with each of two turns in one thread.
+Future<List<int>> _messagesPerTurn(StandardKit kit) async {
+  final api = FakeSoliplexApi()
+    ..nextCreateThread = (
+      ThreadInfo(id: 'thread-1', roomId: 'room-1', createdAt: DateTime(2026)),
+      <String, dynamic>{},
+    )
+    ..nextCreateRun =
+        RunInfo(id: 'run-1', threadId: 'thread-1', createdAt: DateTime(2026));
+  final stream = _ReplyingAgUiStreamClient();
+  final runtime =
+      kit.modules.whereType<RoomAppModule>().single.runtimeManager.getRuntime(
+            ServerConnection(
+              serverId: 'server-1',
+              api: api,
+              agUiStreamClient: stream,
+            ),
+          );
+  final first =
+      await runtime.spawn(roomId: 'room-1', prompt: [const TextPart('One')]);
+  await first.result;
+  final second = await runtime.spawn(
+    roomId: 'room-1',
+    threadId: 'thread-1',
+    prompt: [const TextPart('Two')],
+  );
+  await second.result;
+  return [for (final input in stream.inputs) input.messages!.length];
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   installPlatformMocks();
@@ -228,5 +282,29 @@ void main() {
     expect(stream.inputs.single.toJson()['forwardedProps'], {
       'agui_sse_delivery': 'low_bandwidth',
     });
+  });
+
+  test('a send carries only the new messages by default', () async {
+    SharedPreferences.setMockInitialValues({});
+    final kit = await buildStandardKit(identity: AppIdentity.soliplex);
+
+    expect(await _messagesPerTurn(kit), [1, 1]);
+  });
+
+  test('full history turned on in the preferences is sent after a restart',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final kit = await buildStandardKit(identity: AppIdentity.soliplex);
+    await kit.modules
+        .whereType<PreferencesAppModule>()
+        .single
+        .sendFullHistory
+        .set(true);
+
+    final restarted = await buildStandardKit(identity: AppIdentity.soliplex);
+
+    // The first question, its reply and the second question.
+    expect(await _messagesPerTurn(kit), [1, 3]);
+    expect(await _messagesPerTurn(restarted), [1, 3]);
   });
 }

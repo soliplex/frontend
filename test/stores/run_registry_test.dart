@@ -80,6 +80,7 @@ void main() {
       toolRegistryResolver: (_) async => const ToolRegistry(),
       logger: testLogger(),
       forwardedPropsFor: (_) => () => const {},
+      sendFullHistory: () => false,
       servers: emptyServers(),
     );
     runtime = runtimeManager.getRuntime(connection);

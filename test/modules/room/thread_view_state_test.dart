@@ -1342,6 +1342,7 @@ void main() {
         toolRegistryResolver: (_) async => const ToolRegistry(),
         logger: testLogger(),
         forwardedPropsFor: (_) => () => const {},
+        sendFullHistory: () => false,
         servers: emptyServers(),
       );
       runtime = runtimeManager.getRuntime(connection);
@@ -4259,6 +4260,7 @@ void main() {
             [ExecutionTrackerExtension(logger: testLogger())],
         logger: testLogger(),
         forwardedPropsFor: (_) => () => const {},
+        sendFullHistory: () => false,
         servers: emptyServers(),
       );
       runtime = runtimeManager.getRuntime(connection);
@@ -4709,6 +4711,7 @@ void main() {
         toolRegistryResolver: (_) async => const ToolRegistry(),
         logger: testLogger(),
         forwardedPropsFor: (_) => () => const {},
+        sendFullHistory: () => false,
         servers: emptyServers(),
       );
       runtime = runtimeManager.getRuntime(connection);
