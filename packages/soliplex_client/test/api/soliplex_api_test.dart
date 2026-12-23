@@ -9841,8 +9841,8 @@ void main() {
       }
 
       test(
-          'an older run whose reply the newest was not sent shows its '
-          'question and a tile, and its reply is not sent', () async {
+          'an older run whose reply the newest was not sent shows it with '
+          'a note, and its reply is not sent', () async {
         stubStored({
           'run-1': (
             input: {
@@ -9860,10 +9860,13 @@ void main() {
 
         final history = await api.loadThread('room-123', 'thread-456');
 
-        expect([for (final m in history.messages) m.id], ['u1', 'u2', 'a2']);
+        expect(
+          [for (final m in history.messages) m.id],
+          ['u1', 'a1', 'u2', 'a2'],
+        );
         expect(
           history.runOutcomes['run-1']?.reason,
-          TerminalReason.cancelled,
+          TerminalReason.leftOut,
         );
         expect(
           [for (final m in history.transcript.messages) m.id],
@@ -9897,10 +9900,10 @@ void main() {
         final history = await api.loadThread('room-123', 'thread-456');
 
         expect(history.runInProgressId, 'run-2');
-        expect([for (final m in history.messages) m.id], ['u1', 'u2']);
+        expect([for (final m in history.messages) m.id], ['u1', 'a1', 'u2']);
         expect(
           history.runOutcomes['run-1']?.reason,
-          TerminalReason.cancelled,
+          TerminalReason.leftOut,
         );
         expect(
           [for (final m in history.transcript.messages) m.id],

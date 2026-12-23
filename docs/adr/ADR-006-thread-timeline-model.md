@@ -112,8 +112,8 @@ flowchart LR
      throw, and a run whose events could not be fetched.
    - Drop-tile ids are derived from the run id and event index, so reload
      reproduces the live thread (#223).
-   - A failed run whose reply survives shows its outcome beside the reply
-     (`eb839986`). `ErrorMessage` is only for a `RUN_ERROR` before the run
+   - A run that failed, was stopped, or was left out of the conversation
+     shows its outcome beside the reply that survives (`eb839986`). `ErrorMessage` is only for a `RUN_ERROR` before the run
      began.
 7. **History is authoritative only for the runs it read, and only once it
    read the turn's last run.**

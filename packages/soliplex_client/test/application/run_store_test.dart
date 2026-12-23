@@ -267,6 +267,250 @@ void main() {
     expect(store.history.runInProgressId, isNull);
   });
 
+  group('an older run whose reply the newest run was not sent', () {
+    const surfaceType = 'a2ui-surface';
+    const surface = ActivitySnapshotEvent(
+      messageId: 's',
+      activityType: surfaceType,
+      content: {'v': 1},
+    );
+
+    /// Run [runId], finished, sent [input] and the state `{'sent to': runId}`.
+    RunRecord run(
+      String runId, {
+      required List<BaseEvent> events,
+      List<Message>? input,
+      String? parentRunId,
+    }) =>
+        RunRecord(
+          runId: runId,
+          parentRunId: parentRunId,
+          input: [
+            for (final message in input ?? [_question('u-$runId')])
+              message.toJson(),
+          ],
+          state: {'sent to': runId},
+          events: [for (final event in events) DecodedEvent(event, const {})],
+          created: DateTime.utc(2026),
+          finished: true,
+        );
+
+    /// [events] of run [runId] between its start and its end.
+    List<BaseEvent> whole(String runId, List<BaseEvent> events) => [
+          RunStartedEvent(threadId: _threadId, runId: runId),
+          ...events,
+          RunFinishedEvent(threadId: _threadId, runId: runId),
+        ];
+
+    TerminalReason? reasonOf(RunStore store, String runId) =>
+        store.history.runOutcomes[runId]?.reason;
+
+    test('shows the reply and the note, and sends neither it nor its state',
+        () {
+      final store = _read([
+        run(
+          'run-1',
+          events: [
+            ..._reply('run-1', ends: false),
+            const StateSnapshotEvent(snapshot: {'left by': 'run-1'}),
+            const RunFinishedEvent(threadId: _threadId, runId: 'run-1'),
+          ],
+        ),
+        run('run-2', events: _reply('run-2')),
+      ]);
+
+      expect(
+        _shown(store.history),
+        ['u-run-1', 'a-run-1', 'u-run-2', 'a-run-2'],
+      );
+      expect(reasonOf(store, 'run-1'), TerminalReason.leftOut);
+      expect(_sent(store.history), ['u-run-2', 'a-run-2']);
+      expect(store.history.aguiState, {'sent to': 'run-2'});
+    });
+
+    test('the newest run never gets the note', () {
+      final store = _read([
+        run('run-1', events: _reply('run-1')),
+        run('run-2', events: _reply('run-2')),
+      ]);
+
+      expect(reasonOf(store, 'run-2'), TerminalReason.finished);
+    });
+
+    test('a reply that is only a surface gets the note', () {
+      final store = _read([
+        run(
+          'run-1',
+          events: whole('run-1', const [
+            ToolCallStartEvent(toolCallId: 'c', toolCallName: 'show'),
+            surface,
+          ]),
+        ),
+        run('run-2', events: _reply('run-2')),
+      ]);
+
+      expect(reasonOf(store, 'run-1'), TerminalReason.leftOut);
+    });
+
+    test('a run that failed keeps its reply and its own tile', () {
+      final store = _read([
+        run(
+          'run-1',
+          events: [
+            ..._reply('run-1', ends: false),
+            const RunErrorEvent(message: 'boom'),
+          ],
+        ),
+        run('run-2', events: _reply('run-2')),
+      ]);
+
+      expect(_shown(store.history), contains('a-run-1'));
+      expect(reasonOf(store, 'run-1'), TerminalReason.failed);
+      expect(store.history.runOutcomes['run-1']!.errorDetail, 'boom');
+    });
+
+    test('a run that said nothing keeps its own tile', () {
+      final store = _read([
+        run('run-1', events: _call('run-1')),
+        run('run-2', events: _reply('run-2')),
+      ]);
+
+      expect(reasonOf(store, 'run-1'), TerminalReason.finished);
+    });
+
+    test('a run cut off here says failed until a load reads it whole', () {
+      _open(store, 'run-1', _reply('run-1', ends: false));
+      store.setLocalStatus('run-1', const CutOffLocally('connection reset'));
+      _open(store, 'run-2', _reply('run-2'));
+      store.setLocalStatus('run-2', null);
+      expect(reasonOf(store, 'run-1'), TerminalReason.failed);
+
+      store.merge(_read([_stored('run-1'), _stored('run-2')]));
+      expect(reasonOf(store, 'run-1'), TerminalReason.leftOut);
+    });
+
+    test('a turn that waited on a client tool shows as one, with one note', () {
+      final asked = _question('u-run-1');
+      final store = _read([
+        run(
+          'run-1',
+          events: whole('run-1', [
+            surface,
+            const TextMessageStartEvent(messageId: 'a-run-1'),
+            const TextMessageContentEvent(
+              messageId: 'a-run-1',
+              delta: 'Let me look',
+            ),
+            const TextMessageEndEvent(messageId: 'a-run-1'),
+            const ToolCallStartEvent(
+              toolCallId: 'c-run-1',
+              toolCallName: 'weather',
+              parentMessageId: 'a-run-1',
+            ),
+            const ToolCallEndEvent(toolCallId: 'c-run-1'),
+          ]),
+        ),
+        run(
+          'run-2',
+          parentRunId: 'run-1',
+          input: [
+            asked,
+            ToolMessage(id: 'r', toolCallId: 'c-run-1', content: 'sunny'),
+          ],
+          events: _reply('run-2'),
+        ),
+        run('run-3', events: _reply('run-3')),
+      ]);
+      final activities = _ActivitiesTold();
+      store.read(observer: activities);
+
+      final executed =
+          store.history.messages.whereType<ToolCallMessage>().single;
+      expect(executed.toolCalls.single.result, 'sunny');
+      expect(reasonOf(store, 'run-1'), isNull);
+      expect(reasonOf(store, 'run-2'), TerminalReason.leftOut);
+      expect(activities.atStart['run-2'], ['s']);
+      expect(activities.atStart['run-3'], isEmpty);
+    });
+
+    group('passes its surfaces on to no later run', () {
+      List<String> inheritedBy(RunStore store, String runId) {
+        final told = _ActivitiesTold();
+        store.read(observer: told);
+        return told.atStart[runId]!;
+      }
+
+      test('when the backend finished it', () {
+        final store = _read([
+          run(
+            'run-1',
+            events: whole('run-1', [
+              surface,
+              const TextMessageStartEvent(messageId: 'a-run-1'),
+              const TextMessageEndEvent(messageId: 'a-run-1'),
+            ]),
+          ),
+          run('run-2', events: _reply('run-2')),
+        ]);
+
+        expect(inheritedBy(store, 'run-2'), isEmpty);
+      });
+
+      for (final (name, status) in [
+        ('stopped', StoppedLocally(DateTime.utc(2026))),
+        ('cut off', const CutOffLocally('connection reset')),
+      ]) {
+        for (final (what, partial) in [
+          ('only a surface', const <BaseEvent>[]),
+          (
+            'a surface and part of its reply',
+            const [
+              TextMessageStartEvent(messageId: 'a-run-1'),
+              TextMessageContentEvent(messageId: 'a-run-1', delta: 'Man'),
+            ],
+          ),
+        ]) {
+          test('when it was $name here with $what', () {
+            _open(store, 'run-1', [
+              RunStartedEvent(threadId: _threadId, runId: 'run-1'),
+              surface,
+              ...partial,
+            ]);
+            store.setLocalStatus('run-1', status);
+            _open(store, 'run-2', _reply('run-2', ends: false));
+
+            expect(store.foldOf('run-2').conversation.activities, isEmpty);
+            expect(inheritedBy(store, 'run-2'), isEmpty);
+          });
+        }
+      }
+
+      test('unless the newest run was sent its reply', () {
+        final store = _read([
+          run(
+            'run-1',
+            events: whole('run-1', [
+              surface,
+              const TextMessageStartEvent(messageId: 'a-run-1'),
+              const TextMessageEndEvent(messageId: 'a-run-1'),
+            ]),
+          ),
+          run(
+            'run-2',
+            input: [
+              _question('u-run-1'),
+              const AssistantMessage(id: 'a-run-1', content: ''),
+              _question('u-run-2'),
+            ],
+            events: _reply('run-2'),
+          ),
+        ]);
+
+        expect(inheritedBy(store, 'run-2'), ['s']);
+      });
+    });
+  });
+
   group('a newest run that could not be fetched', () {
     const lost = NetworkException(message: 'Connection failed');
 
@@ -585,6 +829,23 @@ void main() {
 }
 
 /// The runs a fold observer is told of, and how each ended.
+/// The surfaces each run started with.
+class _ActivitiesTold implements RunFoldObserver {
+  final atStart = <String, List<String>>{};
+
+  @override
+  void runStarted(RunFold fold, {required bool continuesTurn}) =>
+      atStart[fold.runId] = [
+        for (final activity in fold.conversation.activities) activity.messageId,
+      ];
+
+  @override
+  void eventFolded(RunFold fold, {required BaseEvent? processed}) {}
+
+  @override
+  void runEnded(RunEnding ending) {}
+}
+
 class _RunsTold implements RunFoldObserver {
   final runIds = <String>[];
   final endings = <RunEnding>[];

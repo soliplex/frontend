@@ -762,7 +762,9 @@ class ThreadViewState {
   }
 
   void _restore() {
-    if (_thread.runs.records.isNotEmpty) _showHistory(_thread.runs.history);
+    if (_thread.runs.records.isNotEmpty) {
+      _showFolded((bands) => _thread.runs.read(observer: bands));
+    }
     final session = _registry.activeSession(threadKey);
     if (session != null) {
       _attachSession(session);
@@ -804,11 +806,8 @@ class ThreadViewState {
       );
       if (token.isCancelled) return;
       _cancelToken = null;
-      final replay = ExecutionBands.replayed();
-      final history = _thread.load(read, observer: replay);
-      // Outside the run fold guard; why that holds is on `finish`.
-      _holdBands(replay.finish());
-      _showHistory(history);
+      final history =
+          _showFolded((bands) => _thread.load(read, observer: bands));
       if (!_loadWarningsShown) {
         _loadWarningsShown = true;
         final warnings = threadStateWarnings(history);
@@ -865,6 +864,16 @@ class ThreadViewState {
         _messages.value = MessagesFailed(error);
       }
     }
+  }
+
+  /// Shows what [fold] comes to, with the bands it builds.
+  ThreadHistory _showFolded(ThreadHistory Function(ExecutionBands) fold) {
+    final bands = ExecutionBands.replayed();
+    final history = fold(bands);
+    // Outside the run fold guard; why that holds is on `finish`.
+    _holdBands(bands.finish());
+    _showHistory(history);
+    return history;
   }
 
   void _holdBands(Map<String, ExecutionTracker> bands) {

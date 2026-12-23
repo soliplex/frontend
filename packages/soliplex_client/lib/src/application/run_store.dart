@@ -469,19 +469,31 @@ class _Plan {
   bool agreesWith(_Plan other) =>
       const SetEquality<String>().equals(_leftOut, other._leftOut);
 
-  /// The runs whose output the tip was not sent. One that streamed no message
-  /// or call has nothing the tip could be missing. One stopped or cut off here
-  /// shows what the user saw of it.
+  /// The runs older than the tip whose output it was not sent.
   static Set<String> _leftOutOf(List<RunRecord> records) {
     final tip = _tipIndexOf(records);
     if (tip < 0) return const {};
     final given = _idsIn(records[tip].input);
     return {
       for (final run in records.take(tip))
-        if (run.localStatus == null)
-          if (_outputIds(run.events) case final output
-              when output.isNotEmpty && !output.any(given.contains))
-            run.runId,
+        if (_isLeftOut(run, given)) run.runId,
+    };
+  }
+
+  /// Whether the output of [run] is missing from a conversation holding the
+  /// ids [given]. Output with no id to look for is taken to be there, unless
+  /// the run was stopped or cut off here, because such output is never sent.
+  static bool _isLeftOut(RunRecord run, Set<String> given) {
+    final output = _outputIds(run.events);
+    return switch (run.localStatus) {
+      StreamingLocally() || WaitingOnClientTool() => false,
+      StoppedLocally() ||
+      CutOffLocally() when output.isEmpty =>
+        !run.hasTerminal,
+      StoppedLocally() ||
+      CutOffLocally() ||
+      null =>
+        output.isNotEmpty && !output.any(given.contains),
     };
   }
 }
@@ -490,8 +502,8 @@ class _Plan {
 ///
 /// Each run starts from the state it was sent, on the messages shown before
 /// it. An older run whose output is missing from the tip's input is outside
-/// the conversation: its reply is not shown, because the model does not have
-/// it.
+/// the conversation: it is shown with a note, and no later run starts from the
+/// surfaces it left.
 class _Walk {
   _Walk(
     this._threadId,
@@ -572,7 +584,7 @@ class _Walk {
   /// How many messages of the transcript each run's usage counts.
   Map<String, int> _covered = {};
 
-  /// The last run in the conversation, and whether it waits on a client tool.
+  /// The last run folded, and whether it waits on a client tool.
   /// Null after a run that could not be read.
   ({RunFold fold, bool waitsOnClientTool})? _previous;
 
@@ -692,9 +704,6 @@ class _Walk {
         runOutcomes: opened.runOutcomes,
       );
     }
-    if (plan._leftOut.contains(run.runId)) {
-      opened = opened.copyWith(messages: const [], activities: const []);
-    }
     final fold = RunFold.start(
       opened,
       runId: run.runId,
@@ -775,11 +784,9 @@ class _Walk {
     );
     _warnOnState(run, ended.aguiState);
 
-    if (plan._leftOut.contains(run.runId)) {
-      _showLeftOut(run, ended.runOutcomes[run.runId]);
-      return;
-    }
-    _shown = ended;
+    _shown = plan._leftOut.contains(run.runId)
+        ? _markedLeftOut(run, ended).copyWith(activities: _shown.activities)
+        : ended;
     // The fold dates the question from `RUN_STARTED`; a run stored without
     // one leaves it to the run's own time.
     if ((opened.questionId, run.created) case (final id?, final created?)
@@ -795,20 +802,22 @@ class _Walk {
     );
   }
 
-  /// Records a tile for [run], whose reply the model does not have. [own] is
-  /// how it ended. That stands when it failed or streamed no reply. Otherwise
-  /// the tile says stopped, as a run whose reply was given up is.
-  void _showLeftOut(RunRecord run, NoResponseTile? own) {
-    final standsAlone = own != null &&
-        (own.reason == TerminalReason.failed || !_streamedText(run.events));
-    _shown = _shown.withRunOutcome(
-      standsAlone
-          ? own
-          : NoResponseTile.cancelled(
-              runId: run.runId,
-              thinkingText: '',
-              createdAt: own?.createdAt ?? run.created,
-            ),
+  /// [ended], where [run] left the thread, with the note that the model does
+  /// not have its reply. A run that failed, was stopped, or said nothing keeps
+  /// its own outcome, and one that a client tool's result resumes has none.
+  Conversation _markedLeftOut(RunRecord run, Conversation ended) {
+    final own = ended.runOutcomes[run.runId];
+    if (own == null ||
+        own.reason != TerminalReason.finished ||
+        !_answered(run)) {
+      return ended;
+    }
+    return ended.withRunOutcome(
+      NoResponseTile.leftOut(
+        runId: run.runId,
+        thinkingText: own.thinkingText,
+        createdAt: own.createdAt,
+      ),
     );
   }
 
@@ -990,7 +999,7 @@ RunEnding _storedEnding(ConversationStatus status) => switch (status) {
 ///
 /// The waiting run's outcome is taken back, because it was waiting rather
 /// than over. The tools it waited on are shown with their results. A result
-/// with an `error` is a call that failed.
+/// with an `error` is a call that failed. The turn keeps its surfaces.
 Conversation _resumed(
   Conversation conversation,
   RunFold waited,
@@ -1013,6 +1022,7 @@ Conversation _resumed(
   }
   final resumed = conversation.withoutRunOutcome(waited.runId).copyWith(
     toolCalls: [for (final call in calls) executed[call.id] ?? call],
+    activities: waited.conversation.activities,
   );
   if (executed.isEmpty) return resumed;
   return resumed.withAppendedMessage(
@@ -1072,7 +1082,17 @@ Set<String> _outputIds(List<DecodeOutcome> events) => {
             id,
     };
 
-bool _streamedText(List<DecodeOutcome> events) => events.any(
+/// The `activityType` of an activity that carries a surface.
+const _surfaceActivityType = 'a2ui-surface';
+
+/// Whether [run] streamed an answer: text or a surface.
+bool _answered(RunRecord run) => run.events.any(
       (outcome) =>
-          outcome is DecodedEvent && outcome.event is TextMessageStartEvent,
+          outcome is DecodedEvent &&
+          switch (outcome.event) {
+            TextMessageContentEvent(:final delta) => delta.trim().isNotEmpty,
+            ActivitySnapshotEvent(:final activityType) =>
+              activityType == _surfaceActivityType,
+            _ => false,
+          },
     );

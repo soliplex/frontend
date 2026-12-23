@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:soliplex_a2ui/soliplex_a2ui.dart';
 import 'package:soliplex_agent/soliplex_agent.dart';
+import 'package:soliplex_design/soliplex_design.dart';
 
 import 'package:soliplex_frontend/src/modules/room/execution_tracker.dart';
 import 'package:soliplex_frontend/src/modules/room/message_expansions.dart';
@@ -44,6 +45,11 @@ NoResponseTile _tile({
           thinkingText: thinkingText,
         ),
       TerminalReason.finished => NoResponseTile.finished(
+          runId: 'run-1',
+          createdAt: DateTime(2026),
+          thinkingText: thinkingText,
+        ),
+      TerminalReason.leftOut => NoResponseTile.leftOut(
           runId: 'run-1',
           createdAt: DateTime(2026),
           thinkingText: thinkingText,
@@ -214,6 +220,27 @@ void main() {
   });
 
   for (final besideReply in [false, true]) {
+    testWidgets(
+        'a reply a newer message was sent without says so, and offers no '
+        'report (besideReply: $besideReply)', (tester) async {
+      await tester.pumpWidget(_wrap(NoResponseTileWidget(
+        roomId: 'r',
+        besideReply: besideReply,
+        message: _tile(reason: TerminalReason.leftOut),
+        runId: 'run-1',
+        onReportRun: (_) {},
+      )));
+
+      expect(
+        find.text(
+          "A newer message was sent without this reply, so the assistant "
+          "didn't see it.",
+        ),
+        findsOneWidget,
+      );
+      expect(find.byType(SoliplexButton), findsNothing);
+    });
+
     testWidgets(
         'a failure copies its detail, without the label '
         '(besideReply: $besideReply)', (tester) async {

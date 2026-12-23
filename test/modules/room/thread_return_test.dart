@@ -1,12 +1,15 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:soliplex_a2ui/soliplex_a2ui.dart';
 import 'package:soliplex_agent/soliplex_agent.dart';
 
 import 'package:soliplex_frontend/src/modules/auth/auth_session.dart';
 import 'package:soliplex_frontend/src/modules/room/lay_out_timeline.dart';
 import 'package:soliplex_frontend/src/stores/run_registry.dart';
 import 'package:soliplex_frontend/src/modules/room/thread_view_state.dart';
+import 'package:soliplex_frontend/src/modules/room/ui/a2ui/a2ui_surface_slot.dart';
 
+import '../../helpers/a2ui_fixtures.dart';
 import '../../helpers/fakes.dart';
 import '../../helpers/live_session.dart';
 
@@ -185,6 +188,163 @@ void main() {
     expect(tileOf(view, 'm1'), isNotNull);
   });
 
+  group('after a restart, a reply a newer message was sent without', () {
+    /// Opens the thread of two questions, the second sent without the reply to
+    /// the first, which is [first].
+    Future<ThreadViewState> openThread(List<BaseEvent> first) async {
+      StoredRunJson run(
+        String runId,
+        String? parentRunId,
+        List<String> asked,
+        List<BaseEvent> events,
+      ) =>
+          (
+            runId: runId,
+            parentRunId: parentRunId,
+            runInput: {
+              'messages': [
+                for (final question in asked)
+                  {'role': 'user', 'id': 'u-$question', 'content': question},
+              ],
+            },
+            events: [
+              for (final event in [
+                RunStartedEvent(threadId: 'thread-1', runId: runId),
+                ...events,
+                RunFinishedEvent(threadId: 'thread-1', runId: runId),
+              ])
+                event.toJson(),
+            ],
+          );
+      api.nextThreadRuns = await storedRunsFromJson([
+        run('run-1', null, ['Name a fruit'], first),
+        run(
+          'run-2',
+          'run-1',
+          ['Name a fruit', 'Name a colour'],
+          _says('m-blue', 'Blue'),
+        ),
+      ]);
+      final view = open();
+      await _settle();
+      return view;
+    }
+
+    test('is shown with the note under it, and is not in the next send',
+        () async {
+      final view = await openThread(_says('m-mango', 'Mango'));
+
+      expect(
+        [
+          for (final (:message, band: _, besideReply: _) in tilesOf(view))
+            switch (message) {
+              TextMessage(:final text) => text,
+              NoResponseTile(:final reason) => reason,
+              _ => message,
+            },
+        ],
+        [
+          'Name a fruit',
+          'Mango',
+          TerminalReason.leftOut,
+          'Name a colour',
+          'Blue',
+        ],
+      );
+      expect(
+        [
+          for (final message in thread.runs.history.transcript.messages)
+            message.id,
+        ],
+        ['u-Name a fruit', 'u-Name a colour', 'm-blue'],
+      );
+    });
+
+    test('shows its thinking, tool calls and surface', () async {
+      final view = await openThread([
+        ..._reasoning('r1', 'fruit, fruit'),
+        ..._call('c1'),
+        ActivitySnapshotEvent(
+          messageId: 'a2ui-surface-c1',
+          activityType: a2uiSurfaceActivityType,
+          content: nameFormContent(),
+        ),
+        ..._says('m-mango', 'Mango'),
+      ]);
+
+      final band = tileOf(view, 'm-mango')!.band!;
+      expect(band.thinkingBlocks.value, ['fruit, fruit']);
+      expect(
+        [for (final step in band.steps.value) step.label],
+        contains(contains('search')),
+      );
+      expect(
+        a2uiSurfaceIds(band.timeline.value, band.activities.value),
+        ['a2ui-surface-c1'],
+      );
+    });
+
+    test('is a surface alone, and has the note', () async {
+      final view = await openThread([
+        ..._call('c1'),
+        ActivitySnapshotEvent(
+          messageId: 'a2ui-surface-c1',
+          activityType: a2uiSurfaceActivityType,
+          content: nameFormContent(),
+        ),
+      ]);
+
+      final tile = tileOf(view, noResponseMessageId('run-1'))!;
+      expect((tile.message as NoResponseTile).reason, TerminalReason.leftOut);
+      expect(tile.band, isNotNull);
+    });
+  });
+
+  test(
+      'a run stopped partway through its reply keeps it, and says it was '
+      'cancelled, live, after coming back and after a reload', () async {
+    final events = [
+      RunStartedEvent(threadId: 'thread-1', runId: 'run-1'),
+      ..._says('m1', 'Mango'),
+      RunFinishedEvent(threadId: 'thread-1', runId: 'run-1'),
+    ];
+    final (view, live) = await sendIn(
+      const [],
+      runId: 'run-1',
+      events: [
+        ...events.take(2),
+        const TextMessageContentEvent(messageId: 'm1', delta: 'Man'),
+      ],
+    );
+    void expectStopped(ThreadViewState view) {
+      final [_, reply, notice] = tilesOf(view);
+      expect((reply.message as TextMessage).text, 'Man');
+      expect(
+        (notice.message as NoResponseTile).reason,
+        TerminalReason.cancelled,
+      );
+      expect(notice.besideReply, isTrue);
+    }
+
+    live.session.cancel();
+    await _settle();
+    expectStopped(view);
+    leave(view);
+
+    api.stored = [
+      (
+        runId: 'run-1',
+        userMessageId: live.sent.single.messages!.single.id!,
+        prompt: 'Q',
+        events: events,
+      ),
+    ];
+    final back = open();
+    expectStopped(back);
+    await _settle();
+    expectStopped(back);
+  });
+
   test('a run stopped here still shows as stopped after a reload', () async {
     final events = _speaksWorksAnswers('run-1');
     final (view, live) = await sendIn(
@@ -271,6 +431,26 @@ void main() {
       tileOf(back, 'm2')?.band?.thinkingBlocks.value,
       equals(['enough to answer']),
       reason: 'the answer lost its band on the way back',
+    );
+  });
+
+  test('a thread shows its bands on the way back before the load lands',
+      () async {
+    final (view, live) = await sendIn(
+      const [],
+      runId: 'run-1',
+      events: _speaksWorksAnswers('run-1'),
+    );
+    await live.events.close();
+    await _settle();
+    leave(view);
+
+    final back = open();
+
+    expect(
+      tileOf(back, 'm1')?.band?.thinkingBlocks.value,
+      ['let me look'],
+      reason: 'a send cancels the load, which would leave them out for good',
     );
   });
 

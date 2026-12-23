@@ -230,10 +230,7 @@ sealed class ChatMessage {
   int get hashCode => Object.hash(runtimeType, id);
 }
 
-/// Reason a run reached a terminal state without producing assistant text.
-///
-/// Carried by [NoResponseTile] when a run ends without a
-/// `TextMessageStart`/`Content`/`End` for an assistant reply.
+/// How a run ended, or what became of its reply, as its [NoResponseTile] says.
 enum TerminalReason {
   /// Run completed normally (`RunFinishedEvent`).
   finished,
@@ -243,6 +240,9 @@ enum TerminalReason {
 
   /// Run was cancelled (`cancelRun`).
   cancelled,
+
+  /// Run finished, and a newer message was sent without its reply.
+  leftOut,
 }
 
 /// A text message.
@@ -409,8 +409,8 @@ const _noResponseIdPrefix = 'no-response-';
 
 /// Synthesized assistant tile shown when a run reached a terminal state
 /// without producing a `TextMessageStart`/`Content`/`End` reply, or with work
-/// no reply spoke for, and, for a run that failed, beside the reply it did
-/// produce.
+/// no reply spoke for, and, for a run that failed, was cancelled or was left
+/// out of the conversation, beside the reply it did produce.
 ///
 /// Carries the run's buffered thinking (if any) and the [reason] the run
 /// ended so the UI can render the matching muted notice. Frontend-only —
@@ -418,7 +418,8 @@ const _noResponseIdPrefix = 'no-response-';
 /// tiles.
 ///
 /// Construct via the named factories ([NoResponseTile.failed],
-/// [NoResponseTile.cancelled], [NoResponseTile.finished]); the link between
+/// [NoResponseTile.cancelled], [NoResponseTile.finished],
+/// [NoResponseTile.leftOut]); the link between
 /// `reason` and `errorDetail` is enforced at the type level, and so is the
 /// link between the run and the tile's [id], which is derived from it.
 @immutable
@@ -470,6 +471,22 @@ class NoResponseTile extends ChatMessage {
         errorDetail: null,
       );
 
+  /// Run finished, and a newer message was sent without its reply, so the
+  /// model does not have it.
+  factory NoResponseTile.leftOut({
+    required String runId,
+    required String thinkingText,
+    DateTime? createdAt,
+  }) =>
+      NoResponseTile._(
+        id: noResponseMessageId(runId),
+        createdAt: createdAt,
+        runId: runId,
+        thinkingText: thinkingText,
+        reason: TerminalReason.leftOut,
+        errorDetail: null,
+      );
+
   const NoResponseTile._({
     required super.id,
     required super.createdAt,
@@ -489,8 +506,8 @@ class NoResponseTile extends ChatMessage {
   /// The terminal disposition of the run.
   final TerminalReason reason;
 
-  /// Backend error message for `TerminalReason.failed`. Always null for
-  /// `finished` and `cancelled` — the named factories enforce this.
+  /// Backend error message for `TerminalReason.failed`. Always null for every
+  /// other reason — the named factories enforce this.
   final String? errorDetail;
 
   /// Whether this tile has thinking text to display.

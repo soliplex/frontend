@@ -57,8 +57,9 @@ typedef TimelineLayout = ({
 ///    of the run still in flight, which a tool call may yet name ([_leftOut]).
 /// 3. **Guarantee** — give a run left with no band-capable tile, or with work no
 ///    message spoke for, its parked outcome, so the work the user watched still
-///    has somewhere to render. Place the outcome of a failed run whose reply
-///    stands in for it beside that reply, so the failure is still reported.
+///    has somewhere to render. Place the outcome of a run that failed, was
+///    cancelled or was left out of the conversation beside the reply that
+///    stands in for it, so that is still reported.
 /// 4. **Place** — hand each band to a band-capable tile of its own run: a
 ///    claimed band to the message that claimed it, an unclaimed one to the
 ///    run's last. A band with no such tile comes back in `dropped`, for the
@@ -204,8 +205,9 @@ int _lastBandCapableIn(
 
 /// One tile per message that survives the filter, plus the parked outcome of
 /// every run that ended with no band-capable tile or with work no message
-/// spoke for, and the outcome of a failed run whose reply stands in for it,
-/// reported beside that reply unless the run already shows an outcome tile.
+/// spoke for, and the outcome of any run but a finished one whose reply stands
+/// in for it, reported beside that reply unless the run already shows an
+/// outcome tile.
 /// `besideReply` holds the ids of the outcomes reported beside a reply.
 ///
 /// A run's outcome takes the place its messages held, so a run that went quiet
@@ -234,23 +236,23 @@ int _lastBandCapableIn(
               withUnclaimedWork.contains(runId)))
         runId,
   };
-  // A run already showing how it ended needs nothing added; one that ended in
-  // failure and is represented by something else does.
+  // A run already showing how it ended needs nothing added; one that is
+  // represented by something else does, unless it finished.
   final runsReportingThemselves = {
     for (final message in shown)
       if (message is NoResponseTile) message.runId,
   };
-  // A failed run whose reply survives keeps that reply as its stand-in, but
-  // the reply does not say why the run failed. Its outcome is reported beside
-  // the reply, unless the run is owed its outcome tile anyway, which already
-  // says the run failed.
+  // A run whose reply survives keeps that reply as its stand-in, but the reply
+  // does not say that the run failed, was cancelled, or was left out of the
+  // conversation. Its outcome is reported beside the reply, unless the run is
+  // owed its outcome tile anyway, which already says so.
   final unreported = {
     for (final MapEntry(key: runId, value: outcome) in outcomes.entries)
       if (runId != activeRunId &&
           representedRuns.contains(runId) &&
           !owed.contains(runId) &&
           !runsReportingThemselves.contains(runId) &&
-          outcome.reason == TerminalReason.failed)
+          outcome.reason != TerminalReason.finished)
         runId,
   };
 
