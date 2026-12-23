@@ -78,6 +78,15 @@ void main() {
       fetchError: const NetworkException(message: 'connection reset'),
     );
     final unfinished = _stored('run-1', finished: false);
+    final neverSent = RunRecord(
+      runId: 'run-1',
+      parentRunId: null,
+      input: const [],
+      state: const {},
+      events: const [],
+      created: DateTime.utc(2026),
+      finished: false,
+    );
     final stopped = StoppedLocally(DateTime.utc(2026));
 
     /// Whether the record held as [localStatus], after [events], outlasts
@@ -133,6 +142,27 @@ void main() {
         const CutOffLocally('x'),
         partial,
         unread,
+        true
+      ),
+      (
+        'cut off, not over an unfinished run',
+        const CutOffLocally('x'),
+        partial,
+        unfinished,
+        false
+      ),
+      (
+        'cut off, over a run never sent',
+        const CutOffLocally('x'),
+        partial,
+        neverSent,
+        true
+      ),
+      (
+        'cut off at its client tool, over an unfinished run',
+        const CutOffLocally('x'),
+        whole,
+        unfinished,
         true
       ),
       ('ended, over the same run read', null, whole, read, true),

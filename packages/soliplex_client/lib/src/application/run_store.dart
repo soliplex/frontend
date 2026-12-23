@@ -95,7 +95,8 @@ class RunStore {
   final String threadId;
 
   /// The runs, oldest first. Only the newest that was sent something, and one
-  /// live here, keep their whole input.
+  /// live here, keep their whole input. One that was live keeps it until the
+  /// next [merge], [open] or [follow].
   List<RunRecord> get records => _records;
   List<RunRecord> _records;
 
@@ -425,14 +426,14 @@ bool _isCutOffByConnection(RunRecord run) => switch (run.localStatus) {
 /// [RunRecord.rank]. On a tie [held], or [read] when [held] has no events to
 /// keep and so says only what an older listing said.
 ///
-/// Of a run a lost connection cut off here, the backend's record is taken while
-/// the run goes on there, to be followed. When the backend has no more of the
-/// run to give, what streamed here is all there is.
+/// Of a run whose stream broke here, the backend's record is taken while the
+/// run goes on there, to be followed. When a lost connection broke it and the
+/// backend has no more of the run to give, what streamed here is all there is.
 RunRecord _merged(RunRecord held, RunRecord read) {
-  if (_isCutOffByConnection(held) && read.rank < held.rank) {
+  if (held.localStatus case CutOffLocally(:final detail, :final connectionLost)
+      when !held.hasTerminal && read.rank < held.rank) {
     if (read.wasSent && !read.finished) return read;
-    if (read.fetchError is! NetworkException) {
-      final CutOffLocally(:detail) = held.localStatus! as CutOffLocally;
+    if (connectionLost && read.fetchError is! NetworkException) {
       return held.withLocalStatus(CutOffLocally(detail));
     }
   }
