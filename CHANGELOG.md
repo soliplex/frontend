@@ -107,12 +107,39 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   and `activeMatchOutline`.
 - The on-screen keyboard's action key in the PDF viewer's search is the
   Search action.
+- A reply that a newer message was sent without stays out of later messages to
+  the assistant, and a reload does not put it back. The reply stays on screen
+  with a note under it: "A newer message was sent without this reply, so the
+  assistant didn't see it."
+- "Run cancelled" shows under the partial reply of a stopped run.
+- The composer, the suggestions and the A2UI forms take a message once the
+  thread's load ends. They stay shut while a lost connection hides the newest
+  run, until a retry reads the thread. A load that fails another way leaves them
+  open. A banner says why the load failed, and offers a retry when one can help.
+- **Breaking:** **Library consumers:** `soliplex_client`'s
+  `SoliplexApi.getThreadHistory` is `getThreadRuns`. It returns a `RunStore` of
+  `RunRecord`s and folds nothing. `RunStore.read` gives the `ThreadHistory` and
+  takes the observer.
+- **Breaking:** **Library consumers:** `ThreadHistory.runInProgress` is
+  `runInProgressId`, a run id. `ThreadHistory.unusedInitialRunId` is on
+  `RunStore`.
+- **Breaking:** **Library consumers:** `TerminalReason` adds `leftOut`, and
+  `NoResponseTile` adds the `leftOut` factory. `RunFold.cancelled` takes `at`,
+  the time of the stop. `RunFold.pausedForClientTools` takes no argument.
+- **Breaking:** **Library consumers:** `soliplex_agent`'s `ThreadState` holds the
+  thread's `RunStore` as `runs`, in place of `history`. `ThreadState.load`
+  merges a load into it, in place of `AgentRuntime.seedThreadHistory`.
+  `AgentRuntime.follow` takes a `runId`.
+- **Library consumers:** `AgentSuccess.output` is the last text of the run it
+  names, and empty when that run wrote none.
 
 ### Removed
 
 - **Breaking:** **Library consumers:** `soliplex_client`'s
   `HttpTransport.requestBytes` is removed. A file download uses
   `HttpTransport.download`, which sends a GET and takes no headers.
+- **Breaking:** **Library consumers:** `soliplex_client`'s `RunInProgress`,
+  `RunEventBundle` and `ThreadHistory.runs` are removed.
 
 ### Fixed
 
@@ -136,6 +163,10 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   response headers and body, as a buffered request does.
 - The diagnostics screen records a streamed binary response, such as a
   PDF, as `<binary body: N bytes>`. It does not decode or keep the bytes.
+- After a stop or a lost connection, a reload no longer shows a turn twice or
+  drops a question.
+- A run that resumes after a client tool is followed when the thread is opened
+  again.
 
 ## [0.124.0+115] - 2026-12-16
 

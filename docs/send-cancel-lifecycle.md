@@ -16,7 +16,7 @@ when they return.
 | `RoomState` | Coordinates room-level state. Owns the no-thread send path (`sendToNewThread`). |
 | `ThreadViewState` | State for a single thread. Owns the existing-thread send path (`sendMessage`). |
 | `RunRegistry` | Holds sessions across navigation. Keyed by `ThreadKey`. One per app. |
-| `AgentRuntime` | Spawns sessions. Owns session lifetime and thread history cache. |
+| `AgentRuntime` | Spawns sessions. Owns session lifetime and each thread's store of runs. |
 | `ChatInput` | UI widget. Shows send or cancel button based on `sessionState` signal. |
 
 ## State machine
@@ -31,7 +31,9 @@ null (idle) ──→ spawning ──→ running ──→ null (terminal)
 
 `_sessionState` serves three roles:
 
-1. **Concurrency guard** — `sendMessage`/`sendToNewThread` reject if non-null.
+1. **Concurrency guard** — `sendToNewThread` rejects if non-null. `sendMessage`
+   rejects unless `canSend`, which needs it null and the thread to take
+   messages (`takesMessages`).
 2. **UI signal** — `ChatInput` watches it to show the cancel button.
 3. **Error suppression** — if null in the catch block, the spawn was cancelled
    and the error is swallowed.
@@ -60,7 +62,7 @@ No thread exists. The spawn creates one server-side.
 Thread exists. The spawn continues an existing conversation.
 
 ```text
-1. Guard: sessionState != null → reject
+1. Guard: canSend is false → reject
 2. Set sessionState = spawning
 3. runtime.spawn(roomId, prompt, threadId)
 4. Track _pendingSpawn for cancel detection

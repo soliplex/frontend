@@ -177,8 +177,8 @@ These follow from §2. They are what a reviewer should check.
 
 **Negative / cost**
 
-- `ThreadViewState`'s merge of restored and fetched runs is the densest logic
-  in the room module. It is the main hazard for #601.
+- `RunStore` holds the densest logic: the merge of a load into the held runs,
+  and the walk that folds them. It is the main hazard for #601.
 - `layOutTimeline` is called from three sites in the room module
   (`ui/message_timeline.dart`, `ui/room_screen.dart`, `unread_boundary.dart`)
   and from the mockup harness's drifted copy of the room screen
@@ -195,7 +195,8 @@ These follow from §2. They are what a reviewer should check.
 | Drop over misplace | `test/modules/room/lay_out_timeline_test.dart` |
 | Live and reload agree on messages, states, outcomes and bands | `test/modules/room/replay_parity_test.dart` |
 | Live and reload produce the same layout, after every event | `test/modules/room/live_reload_parity_test.dart` |
-| History taken only once the turn's last run was read | `test/modules/room/thread_return_test.dart`, `thread_view_state_test.dart` |
+| Which record of a run a load keeps | `packages/soliplex_client/test/application/run_store_test.dart` ("RunStore.merge") |
+| A thread opened again shows its runs before and after the load | `test/modules/room/thread_return_test.dart`, `thread_view_state_test.dart` |
 | A followed run ends as the live run of the same events | `packages/soliplex_agent/test/orchestration/follow_run_test.dart` |
 | A run still going is followed once, and not after a stop | `test/modules/room/thread_view_state_test.dart` ("a run still going on the backend") |
 
@@ -203,12 +204,8 @@ These follow from §2. They are what a reviewer should check.
 
 From #619's "Not in this PR" and #566's known issues:
 
-1. **There is no single turn model for live and reload yet.** Still open:
-   - placement around a resumed client-tool run;
-   - merging history with a live client-tool session;
-   - seeding the session cache from a late history.
-
-   Client-tool support is best effort and not used in production.
+1. **Placement around a resumed client-tool run is open.** Client-tool support
+   is best effort and not used in production.
 2. **Remaining display gaps.**
    - A row created before any timed event is undated live but dated on
      reload.
@@ -226,16 +223,14 @@ From #619's "Not in this PR" and #566's known issues:
      ends as cut off after 10 minutes without an event (`defaultHttpTimeout`).
      A live run that resumes after a dropped connection reads the same stream
      and has no such bound.
-   - An unfinished run that is not the thread's newest is taken to be lost: it
-     is neither shown nor followed.
+   - An unfinished run that is not the thread's newest is taken to be lost:
+     only its question is shown, and it is not followed.
 5. **Following a client-tool turn.**
    - A followed run that waits on a client tool has the follower run the tool
      and resume the turn, as live does. A run followed in two places at once
      would be resumed twice.
-   - A run already resuming a turn when the thread loads (its message repeats
-     one the thread holds) is not followed: that needs the turn resumed first,
-     as live resumes it, which is the turn model of item 1. Nor is one that
-     sends a held message again, which following would show twice.
+   - A run already resuming a turn when the thread loads is followed too.
+     `RunStore.follow` tells the band observer the turn's earlier runs first.
 6. **Mutation-testing survivors.** #566 listed survivors (the whitespace
    guard, the active-run guard, a dead known-run entry). It is not recorded
    whether later work closed them.
