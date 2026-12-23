@@ -47,9 +47,27 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 - In the PDF viewer's search, screen readers announce the result as it
   changes, such as "Match 2 of 5" or "No matches". The Linux build makes
   no announcement.
+- The Preferences screen has a "Send full message history" switch, off by
+  default. It sends the whole conversation with each message, for
+  troubleshooting. A change applies from the next request.
+- `soliplex_agent`: `AgentRuntime` takes an optional `sendFullHistory`,
+  read for each run. If it returns true, the run sends the whole
+  transcript.
 
 ### Changed
 
+- **Breaking:** each run sends only the messages added since its parent
+  run, and the backend fills in the rest from the history it stores. This
+  needs a backend with soliplex/soliplex#1622, so upgrade the backend
+  first. An older backend answers without the thread's context and reports
+  no error, unless "Send full message history" is on.
+- The parent a run names is the newest run in the conversation whose
+  `RUN_FINISHED` or `RUN_ERROR` arrived. A run that was stopped, cut off or
+  refused is not a parent, so its message is sent again with the next one.
+- **Breaking:** **Library consumers:** `soliplex_agent`'s
+  `AgentLlmProvider` requires a `storesRuns` getter. Return true when the
+  backend stores runs and fills in a parent's history, and false to receive
+  the whole transcript on every run.
 - `soliplex_client`: a refused file download reads at most 4096 bytes of
   its error body, for at most 2 seconds, and its `ApiException.body` is
   null.
