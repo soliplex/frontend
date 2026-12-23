@@ -2,7 +2,9 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:soliplex_client/src/api/mappers.dart';
+import 'package:soliplex_client/src/application/decode_outcome.dart';
 import 'package:soliplex_client/src/application/run_fold_observer.dart';
+import 'package:soliplex_client/src/application/run_record.dart';
 import 'package:soliplex_client/src/application/thread_history_replay.dart';
 import 'package:soliplex_client/src/domain/backend_version_info.dart';
 import 'package:soliplex_client/src/domain/chunk_visualization.dart';
@@ -82,19 +84,15 @@ class SoliplexApi {
   /// LRU cache for run events. Completed runs are immutable, so safe to cache.
   /// Uses insertion order - oldest entries are at the front.
   ///
-  /// The reconstructed user message and tool results ride the same entry
-  /// rather than a parallel map: a cache hit returns before [_fetchRunEvents]
-  /// ever sees `run_input` again, so what is kept anywhere else would be lost
-  /// the second time a thread is opened in one session. That also means an
-  /// entry retains its message's image bytes until it is evicted — past the
-  /// close of the thread it belongs to — and eviction counts entries, not
-  /// bytes.
-  final _runEventsCache = <String, RunPayload>{};
+  /// Holds the list a [RunRecord] holds, not a copy, and nothing of the run's
+  /// input, which the thread listing carries on every open. Eviction counts
+  /// entries, not bytes.
+  final _runEventsCache = <String, List<DecodeOutcome>>{};
 
   String _runCacheKey(String threadId, String runId) => '$threadId:$runId';
 
   /// Adds to cache with LRU eviction.
-  void _cacheRunEvents(String key, RunPayload run) {
+  void _cacheRunEvents(String key, List<DecodeOutcome> events) {
     // Remove if exists (to update position for LRU)
     _runEventsCache.remove(key);
 
@@ -103,16 +101,16 @@ class SoliplexApi {
       _runEventsCache.remove(_runEventsCache.keys.first);
     }
 
-    _runEventsCache[key] = run;
+    _runEventsCache[key] = events;
   }
 
   /// Gets from cache and updates LRU position.
-  RunPayload? _getCachedRunEvents(String key) {
-    final run = _runEventsCache.remove(key);
-    if (run != null) {
-      _runEventsCache[key] = run; // Re-add to move to end (most recent)
+  List<DecodeOutcome>? _getCachedRunEvents(String key) {
+    final events = _runEventsCache.remove(key);
+    if (events != null) {
+      _runEventsCache[key] = events; // Re-add to move to end (most recent)
     }
-    return run;
+    return events;
   }
 
   // ============================================================
@@ -1142,9 +1140,8 @@ class SoliplexApi {
         cancelToken: cancelToken,
       )
           .then(
-        (payload) => (
-          runId: runId,
-          payload: payload,
+        (events) => (
+          events: events,
           fetchError: null as SoliplexException?,
           fetchStackTrace: null as StackTrace?,
         ),
@@ -1159,8 +1156,7 @@ class SoliplexApi {
           // rather than silently absent.
           _onWarning?.call('Failed to fetch events for run $runId: $e');
           return (
-            runId: runId,
-            payload: noRunData,
+            events: const <DecodeOutcome>[],
             // Narrowed by `test` below to the two transient types, both
             // SoliplexException subtypes.
             fetchError: e as SoliplexException,
@@ -1185,11 +1181,8 @@ class SoliplexApi {
 
   /// Fetches events for a single run, using cache for completed runs.
   ///
-  /// Returns the run's streamed events alongside the user message that
-  /// initiated it and the tool results that end its input, read from
-  /// `run_input` because the backend stores user input separately and never
-  /// echoes it as AG-UI events.
-  Future<RunPayload> _fetchRunEvents(
+  /// Its input is not read here: the thread listing carries it.
+  Future<List<DecodeOutcome>> _fetchRunEvents(
     String roomId,
     String threadId,
     String runId, {
@@ -1207,9 +1200,9 @@ class SoliplexApi {
       cancelToken: cancelToken,
     );
 
-    final run = runPayloadFromJson(rawRun, threadId, runId);
-    _cacheRunEvents(cacheKey, run);
-    return run;
+    final events = runEventsFromJson(rawRun, threadId, runId);
+    _cacheRunEvents(cacheKey, events);
+    return events;
   }
 
   /// Resolves a create response's server [created] to a UTC [DateTime],

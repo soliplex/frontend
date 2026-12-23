@@ -339,20 +339,22 @@ Future<ThreadHistory> storedHistoryFromJson(
     ).thenAnswer((_) async => wire);
   }
 
+  final served = _withParentMessages(runs);
   stub('/rooms/r/agui/t', {
     'room_id': 'r',
     'thread_id': 't',
     'runs': {
-      for (final (index, run) in runs.indexed)
+      for (final (index, run) in served.indexed)
         run.runId: {
           'run_id': run.runId,
           'created': DateTime.utc(2026, 1, 7, 1, index).toIso8601String(),
           'finished': DateTime.utc(2026, 1, 7, 1, index, 30).toIso8601String(),
           if (run.parentRunId case final parent?) 'parent_run_id': parent,
+          'run_input': run.runInput,
         },
     },
   });
-  for (final run in _withParentMessages(runs)) {
+  for (final run in served) {
     stub('/rooms/r/agui/t/${run.runId}', {
       'run_id': run.runId,
       'run_input': run.runInput,

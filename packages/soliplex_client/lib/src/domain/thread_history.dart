@@ -1,5 +1,6 @@
 import 'package:meta/meta.dart';
 
+import 'package:soliplex_client/src/application/run_record.dart';
 import 'package:soliplex_client/src/domain/chat_message.dart';
 import 'package:soliplex_client/src/domain/message_state.dart';
 import 'package:soliplex_client/src/domain/run_usage.dart';
@@ -26,6 +27,7 @@ class ThreadHistory {
     this.latestMeasurement,
     this.runInProgress,
     this.unusedInitialRunId,
+    List<RunRecord> records = const [],
   })  : messages = List.unmodifiable(messages),
         aguiState = Map.unmodifiable(aguiState),
         messageStates = Map.unmodifiable(messageStates),
@@ -33,16 +35,20 @@ class ThreadHistory {
         runOutcomes = Map.unmodifiable(runOutcomes),
         databaseSources =
             databaseSources == null ? null : List.unmodifiable(databaseSources),
-        storedStateWarnings = Set.unmodifiable(storedStateWarnings);
+        storedStateWarnings = Set.unmodifiable(storedStateWarnings),
+        records = List.unmodifiable(records);
+
+  /// The runs this history was built from, oldest first. Empty for a history
+  /// that was not read from the backend.
+  final List<RunRecord> records;
 
   /// Messages in the thread, ordered chronologically, for display. A run
   /// sends [transcript], not these.
   final List<ChatMessage> messages;
 
-  /// AG-UI state from STATE_SNAPSHOT and STATE_DELTA events.
-  ///
-  /// Contains application-specific state like citation history from RAG
-  /// queries. Empty map if no state events were recorded.
+  /// The AG-UI state the thread's next send carries, such as the citation
+  /// history of RAG queries: the state the newest run was sent, with the
+  /// changes it streamed when its terminal event arrived.
   final Map<String, dynamic> aguiState;
 
   /// Whether [aguiState] may be missing changes a `STATE_DELTA` carried: one
@@ -97,9 +103,9 @@ class ThreadHistory {
 
   /// The AG-UI history the thread's next send carries.
   ///
-  /// A run cut off before its final state arrived adds only what it was
-  /// sent; one whose state snapshot arrived, or in a room without state its
-  /// `RUN_FINISHED` or `RUN_ERROR`, adds what it streamed too.
+  /// Read from the backend, it is what the newest run was sent, with what it
+  /// streamed when its terminal event arrived. The message that started
+  /// [runInProgress] is left out.
   /// Rebuilt from the backend, a stopped run ended with `RUN_FINISHED`,
   /// because the backend finishes it and stores the rest of it; captured from
   /// the session that stopped it, it was cut off.

@@ -24,6 +24,28 @@ final class Transcript {
         unansweredToolCallIds = const {},
         lastRunId = null;
 
+  /// What run [runId] was sent: [messages], which it is the last run started
+  /// on. A call among them with no result after it still takes one.
+  factory Transcript.sent(List<Message> messages, String runId) {
+    final unanswered = <String>{};
+    for (final message in messages) {
+      switch (message) {
+        case AssistantMessage(:final toolCalls?):
+          unanswered.addAll([for (final call in toolCalls) call.id]);
+        case ToolMessage(:final toolCallId):
+          unanswered.remove(toolCallId);
+        case _:
+          break;
+      }
+    }
+    return Transcript._(
+      UnmodifiableListView(messages),
+      const {},
+      UnmodifiableSetView(unanswered),
+      runId,
+    );
+  }
+
   const Transcript._(
     this.messages,
     this.openToolCalls,

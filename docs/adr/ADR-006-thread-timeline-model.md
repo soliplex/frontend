@@ -52,7 +52,7 @@ flowchart LR
 1. **One reducer per run.** `RunFold`
    (`packages/soliplex_client/lib/src/application/run_fold.dart`) folds one
    AG-UI run into the `Conversation`, event by event. `RunOrchestrator`
-   (live) and `replayThreadHistory` (reload) both go through it, "so a run
+   (live) and `RunStore` (reload) both go through it, "so a run
    reads the same either way".
 2. **A terminal run parks an outcome, and that is the only record of how it
    ended.**

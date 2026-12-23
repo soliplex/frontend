@@ -20,17 +20,23 @@ Conversation appendUserMessage(
   TextMessage message,
 ) {
   assert(message.user == ChatUser.user, 'Only a user message is appended');
+  return conversation.withAppendedMessage(message).copyWith(
+        transcript: conversation.transcript
+            .withAppendedMessage(userMessageToSend(message)),
+      );
+}
+
+/// The user's [message] as a run is sent it. Hidden at the barrel.
+@internal
+UserMessage userMessageToSend(TextMessage message) {
   final multimodalParts = _multimodalParts(message.parts);
-  final wire = multimodalParts == null
+  return multimodalParts == null
       ? UserMessage(id: message.id, content: message.text, name: message.name)
       : UserMessage.multimodal(
           id: message.id,
           parts: multimodalParts,
           name: message.name,
         );
-  return conversation.withAppendedMessage(message).copyWith(
-        transcript: conversation.transcript.withAppendedMessage(wire),
-      );
 }
 
 /// Content parts for a multimodal `UserMessage`, or null when [parts] has
@@ -213,7 +219,7 @@ void _dropLabelFor(
 /// content the user will not get back, and a log that cannot say which message
 /// lost it cannot answer the question it exists to answer.
 ///
-/// Public only so `SoliplexApi` can call it from another file in this package;
+/// Public only so `RunStore` can call it from another file in this package;
 /// it is hidden at the barrel and is not part of the supported surface.
 @internal
 ({List<MessagePart>? parts, String text}) readUserMessageContent(

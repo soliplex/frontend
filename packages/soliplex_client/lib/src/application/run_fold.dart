@@ -21,7 +21,7 @@ final _citationExtractor = CitationExtractor();
 /// One AG-UI run folded into a [Conversation], event by event.
 ///
 /// The live stream (`RunOrchestrator`) and a reopened thread's stored events
-/// (`replayThreadHistory`) both reach the conversation through this, so a run
+/// (`RunStore`) both reach the conversation through this, so a run
 /// reads the same either way.
 @immutable
 class RunFold {
