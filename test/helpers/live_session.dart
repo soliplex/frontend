@@ -117,6 +117,9 @@ LiveSession startLiveSession({
     llmProvider: AgUiLlmProvider(api: api, agUiStreamClient: streamClient),
     toolRegistry: toolRegistry,
     logger: testLogger('orchestrator'),
+    // Each run then sends what the backend stores for it, parent's messages
+    // included, so a replay can be fed the inputs as sent.
+    sendFullHistory: () => true,
   );
   final trackers = ExecutionTrackerExtension(logger: testLogger('ext'));
   final runtime = _MockRuntime();

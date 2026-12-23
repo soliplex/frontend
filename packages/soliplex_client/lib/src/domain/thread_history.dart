@@ -87,7 +87,7 @@ class ThreadHistory {
   /// selection UI hydrates from.
   final Set<ThreadStateWarning> storedStateWarnings;
 
-  /// The AG-UI history the thread's next send carries.
+  /// The AG-UI history the thread's next send extends.
   ///
   /// Read from the backend, it is what the newest run was sent, with what it
   /// streamed when its terminal event arrived. While [runInProgressId] goes

@@ -127,7 +127,7 @@ class Cancelled extends ConversationStatus {
 /// - Messages displayed to the user
 /// - The tool calls of the runs it processed and their execution status (not
 ///   displayed)
-/// - The AG-UI history it sends
+/// - The thread's AG-UI history
 /// - Run status
 ///
 /// Streaming state is managed separately in the application layer.
@@ -161,7 +161,7 @@ class Conversation {
 
   /// The tool calls of the runs this conversation processed — on a live send,
   /// that send's — and their execution status: which client tools are
-  /// pending, and what they returned. Not displayed; the history sent is
+  /// pending, and what they returned. Not displayed; the AG-UI history is
   /// [transcript].
   final List<ToolCallInfo> toolCalls;
 
@@ -210,7 +210,7 @@ class Conversation {
   /// removes one, for a run that yielded to a client tool rather than ending.
   final Map<String, NoResponseTile> runOutcomes;
 
-  /// The AG-UI history this conversation sends.
+  /// The thread's AG-UI history, which the next run extends.
   final Transcript transcript;
 
   /// Whether a run is currently active.

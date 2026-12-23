@@ -738,6 +738,9 @@ class FakeSoliplexApi extends SoliplexApi {
   /// When set, [createRun] waits for it, holding a send before its run starts.
   Completer<void>? createRunGate;
 
+  /// The parent the last [createRun] named.
+  String? lastParentRunId;
+
   @override
   Future<RunInfo> createRun(
     String roomId,
@@ -745,6 +748,7 @@ class FakeSoliplexApi extends SoliplexApi {
     String? parentRunId,
     CancelToken? cancelToken,
   }) async {
+    lastParentRunId = parentRunId;
     if (createRunGate != null) await createRunGate!.future;
     if (nextCreateRun != null) return nextCreateRun!;
     throw StateError('FakeSoliplexApi: set nextCreateRun');

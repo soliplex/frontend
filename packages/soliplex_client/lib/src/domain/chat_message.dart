@@ -304,9 +304,9 @@ class TextMessage extends ChatMessage {
   ///
   /// A [MissingAttachmentPart] satisfies the requirement even though it has no
   /// wire form: it is the whole reason a message rebuilt from history still has
-  /// something to render. Such a message is still re-sent on the next run, and
-  /// a parts list of placeholders alone contributes nothing — so it reaches the
-  /// backend as empty content, and that turn is discarded there.
+  /// something to render. A run that sends such a message again sends a parts
+  /// list of placeholders alone as empty content, and the backend discards that
+  /// turn.
   factory TextMessage.fromParts({
     required String id,
     required List<MessagePart> parts,
@@ -414,8 +414,8 @@ const _noResponseIdPrefix = 'no-response-';
 ///
 /// Carries the run's buffered thinking (if any) and the [reason] the run
 /// ended so the UI can render the matching muted notice. Frontend-only —
-/// never sent: a run sends `Conversation.transcript`, which holds no display
-/// tiles.
+/// never sent: a run sends messages from `Conversation.transcript`, which holds
+/// no display tiles.
 ///
 /// Construct via the named factories ([NoResponseTile.failed],
 /// [NoResponseTile.cancelled], [NoResponseTile.finished],
@@ -701,7 +701,8 @@ enum DropSource {
 /// `processEvent` threw on, and by replay for a run that could not be
 /// fetched. Citation extraction and tracker projection log only without
 /// minting a tile — failures there don't lose user-facing content. Never
-/// sent: a run sends `Conversation.transcript`, which holds no display tiles.
+/// sent: a run sends messages from `Conversation.transcript`, which holds no
+/// display tiles.
 @immutable
 class DroppedEventMessage extends ChatMessage {
   /// Creates a dropped-event message with all properties.

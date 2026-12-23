@@ -12,9 +12,10 @@ final Logger _logger =
 
 /// Holds the context reading for one thread.
 ///
-/// The reading predicts the thread's next request, and that request is the
-/// thread's transcript: the history the next send carries. So the reading is
-/// derived from the transcript rather than kept beside it.
+/// The reading predicts the next request the model gets. That request holds
+/// the thread's transcript, whether the app sends the history or the backend
+/// fills it in. So the reading is derived from the transcript rather than kept
+/// beside it.
 ///
 /// - The measurement is the provider's own count for the last request of
 ///   the newest measured run, plus its reply. It covers the transcript up
@@ -100,7 +101,7 @@ class ContextUsageController {
 
   /// Takes the transcript and measurement of a freshly loaded [history].
   ///
-  /// The history is what the next send carries, runs that ended here
+  /// The history is what the next send extends, runs that ended here
   /// included, so its transcript is taken even when it is shorter: a run sent
   /// from another device can leave a turn out. The measurement held goes with
   /// the transcript it covered, unless it is the newest run's own, which the

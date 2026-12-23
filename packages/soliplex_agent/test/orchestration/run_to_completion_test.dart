@@ -1003,18 +1003,19 @@ void main() {
       expect(wire.name, expected.name);
     });
 
-    test('a run resuming the turn sends the message but not the action',
+    test('a run resuming the turn carries neither the action nor its message',
         () async {
       stubRuns([_toolCallEvents(), _resumeTextEvents()]);
 
       final result = await act();
 
-      expect(result, isA<CompletedState>());
       expect(sent, hasLength(2));
       expect(sent.last.forwardedProps, lowBandwidth);
-      final resent = sent.last.messages!.whereType<UserMessage>().single;
+      expect(sent.last.messages!.single, isA<ToolMessage>());
+      final transcript =
+          (result as CompletedState).conversation.transcript.messages;
       expect(
-        resent.id,
+        transcript.whereType<UserMessage>().single.id,
         a2uiActionMessage(runId: _runId, userAction: userAction).id,
       );
     });

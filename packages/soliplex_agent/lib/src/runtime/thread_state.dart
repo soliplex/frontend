@@ -16,7 +16,7 @@ class ThreadState {
   final StateBus bus = StateBus();
 
   /// The thread's runs, read from the backend and streamed here: what the
-  /// thread shows, and what its next send carries.
+  /// thread shows, and what its next send extends.
   final RunStore runs;
 
   /// The thread's initial run while nothing has been sent on it, as far as the

@@ -48,6 +48,9 @@ class AgentRuntime {
   /// [rootTimeout] is an optional wall-clock timeout applied to root sessions
   /// (those without a parent). When the timeout fires, the root session and
   /// all its children are cancelled.
+  ///
+  /// [sendFullHistory] is read for each run. If it returns true, the run
+  /// sends the whole transcript. Null means none does.
   AgentRuntime({
     required ServerConnection connection,
     required ToolRegistryResolver toolRegistryResolver,
@@ -58,6 +61,7 @@ class AgentRuntime {
     this.maxSpawnDepth = 10,
     this.rootTimeout,
     ForwardedPropsResolver? forwardedProps,
+    bool Function()? sendFullHistory,
   })  : serverId = connection.serverId,
         _connection = connection,
         _llmProvider = llmProvider ??
@@ -69,7 +73,8 @@ class AgentRuntime {
         _extensionFactory = extensionFactory,
         _platform = platform,
         _logger = logger,
-        _forwardedProps = forwardedProps;
+        _forwardedProps = forwardedProps,
+        _sendFullHistory = sendFullHistory;
 
   final ServerConnection _connection;
   final AgentLlmProvider _llmProvider;
@@ -78,6 +83,7 @@ class AgentRuntime {
   final PlatformConstraints _platform;
   final Logger _logger;
   final ForwardedPropsResolver? _forwardedProps;
+  final bool Function()? _sendFullHistory;
 
   /// Identifies which backend server this runtime targets.
   final String serverId;
@@ -202,8 +208,11 @@ class AgentRuntime {
       depth: depth,
     );
     final thread = ensureThreadState(key);
-    final existingRunId = thread.unusedInitialRunId;
+    final initialRunId = thread.unusedInitialRunId;
     thread.unusedInitialRunId = null;
+    // The initial run names no parent, so the backend fills in no history for
+    // a send on it.
+    final existingRunId = thread.runs.hasParent ? null : initialRunId;
     if (existingRunId != null) {
       _returnInitialRunIfUnused(session, thread, existingRunId);
     }
@@ -430,6 +439,7 @@ class AgentRuntime {
       logger: _logger,
       runs: ephemeral ? _ephemeralRuns(key) : ensureThreadState(key).runs,
       forwardedProps: _forwardedProps,
+      sendFullHistory: _sendFullHistory,
     );
     return AgentSession(
       threadKey: key,

@@ -14,7 +14,7 @@ final Logger _logger =
     LogManager.instance.getLogger('soliplex_client.message_mapper');
 
 /// Returns [conversation] with the user's [message] added both to what it
-/// shows and to the history it sends.
+/// shows and to its transcript.
 Conversation appendUserMessage(
   Conversation conversation,
   TextMessage message,
@@ -51,10 +51,11 @@ UserMessage userMessageToSend(TextMessage message) {
 /// as empty text blocks instead of skipping them.
 ///
 /// A [MissingAttachmentPart] is skipped: its content is exactly what this
-/// client does not have, so there is nothing to send. The whole conversation
-/// is re-sent on every run, so a message rebuilt from history goes back to the
-/// model without the attachment it originally carried — unavoidable, and the
-/// reason the bubble shows the user that it happened.
+/// client does not have, so there is nothing to send. A message rebuilt from
+/// history reaches the model without the attachment it originally carried once
+/// this client sends it again: when a run sends the whole transcript, or
+/// when no run has ended since the message. That is unavoidable, and the reason
+/// the bubble shows the user that the attachment is missing.
 ///
 /// An image that carries a number is introduced by a text block naming it.
 /// That label is how the model is given something to refer to one image by:
@@ -140,8 +141,8 @@ int? _rawImageNumber(Object? item) =>
 /// being read, so a replay rebuilds the parts the user actually composed.
 ///
 /// The backend keeps what was sent, so without this the label returns as a text
-/// run of the user's, renders in their sentence, and is labelled again on the
-/// next send.
+/// run of the user's, renders in their sentence, and is labelled again if the
+/// message is sent again.
 ///
 /// The block's own number selects which exact label to expect, rather than any
 /// `Image N:` prefix being parsed or N being recomputed from the message's
@@ -180,8 +181,8 @@ void _dropLabelFor(
     'An attachment in $logContext was sent as image $number, but the part '
     'before it is $found rather than the label "$expected" it was sent with. '
     "Anything left of that label reads as the message's own text; the "
-    'attachment still carries its number, so the next send writes the label '
-    'again beside it.',
+    'attachment still carries its number, so sending it again writes the '
+    'label again beside it.',
   );
 }
 

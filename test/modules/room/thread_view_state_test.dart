@@ -4412,7 +4412,7 @@ void main() {
         expect(streams.inputs, isEmpty);
       });
 
-      test('a send after the followed run ends carries its turn', () async {
+      test('a send after the followed run ends extends its turn', () async {
         final ended = _endedFollows();
         feed(const TextMessageContentEvent(messageId: 'reply', delta: ' done'));
         feed(const TextMessageEndEvent(messageId: 'reply'));
@@ -4437,8 +4437,9 @@ void main() {
             for (final m in streams.inputs.single.messages!)
               m.toJson()['content']
           ],
-          ['Still going?', 'Partly done', 'Next'],
+          ['Next'],
         );
+        expect(api.lastParentRunId, 'run-2');
       });
 
       test(

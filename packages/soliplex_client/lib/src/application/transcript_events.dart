@@ -6,7 +6,7 @@ import 'package:soliplex_logging/soliplex_logging.dart';
 final Logger _logger =
     LogManager.instance.getLogger('soliplex_client.transcript');
 
-/// Folds one AG-UI [event] into [transcript], building the history to send as
+/// Folds one AG-UI [event] into [transcript], building the history as
 /// the backend's own client (`soliplex.agui.parser.EventStreamParser`) does,
 /// except that:
 /// - a call naming no parent joins the last message when that is an
@@ -386,7 +386,7 @@ Transcript _endToolCall(Transcript transcript, String toolCallId) {
 ///
 /// A call takes one result. A result the transcript already holds — the same
 /// message, for the same call — is not appended again: a resumed run's input
-/// re-sends the results its events carried. Any other result for a call with
+/// repeats the results its events carried. Any other result for a call with
 /// none pending is skipped and logged: pydantic-ai rejects a history whose
 /// result precedes its call.
 Transcript appendToolResult(Transcript transcript, ToolMessage result) {

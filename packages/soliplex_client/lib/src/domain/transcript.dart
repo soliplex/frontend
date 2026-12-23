@@ -7,7 +7,7 @@ import 'package:meta/meta.dart';
 /// message it joins when it ends.
 typedef OpenToolCall = ({ToolCall call, String parentId});
 
-/// The AG-UI messages a thread sends as its history — its user messages, the
+/// A thread's whole history as AG-UI messages — its user messages, the
 /// messages its events build, and the tool results supplied for its calls, in
 /// the order they arrived — with what building it carries from one event to
 /// the next, and the run last started on it.
@@ -53,7 +53,7 @@ final class Transcript {
     this.lastRunId,
   );
 
-  /// The messages to send.
+  /// The thread's whole history, in order. A send may carry only its end.
   final List<Message> messages;
 
   /// Calls started and not yet ended, by id. A call joins its parent only
@@ -69,8 +69,7 @@ final class Transcript {
   final Set<String> unansweredToolCallIds;
 
   /// The last run started on this transcript, whether or not what it
-  /// streamed was kept: the run a send extending it names as its parent. Null
-  /// before any run has started.
+  /// streamed was kept. Null before any run has started.
   final String? lastRunId;
 
   /// Returns a copy with [message] appended.

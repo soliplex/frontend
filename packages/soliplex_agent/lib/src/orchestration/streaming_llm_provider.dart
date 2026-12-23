@@ -37,6 +37,9 @@ class StreamingLlmProvider implements AgentLlmProvider {
   final String? systemPrompt;
 
   @override
+  bool get storesRuns => false;
+
+  @override
   Future<LlmRunHandle> startRun({
     required ThreadKey key,
     required SimpleRunAgentInput input,

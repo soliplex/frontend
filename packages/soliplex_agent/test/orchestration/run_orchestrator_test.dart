@@ -4576,6 +4576,7 @@ void main() {
         ),
         toolRegistry: _registryWith(),
         logger: logger,
+        sendFullHistory: () => true,
       );
       stubCreateRun();
       var call = 0;
@@ -4684,6 +4685,7 @@ void main() {
         ),
         toolRegistry: _registryWith(),
         logger: logger,
+        sendFullHistory: () => true,
       );
       stubCreateRun();
       final first = StreamController<BaseEvent>();
