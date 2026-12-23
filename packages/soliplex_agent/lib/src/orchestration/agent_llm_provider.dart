@@ -41,6 +41,12 @@ class LlmRunHandle {
 /// `RunOrchestrator` depends only on this interface, decoupling it from
 /// any specific backend.
 abstract interface class AgentLlmProvider {
+  /// Whether the backend stores the runs it is sent and fills in the history
+  /// of the parent a run names. When true, a run's input may hold only the
+  /// messages added since its parent ended; when false, it always holds the
+  /// whole conversation, since nothing else has it.
+  bool get storesRuns;
+
   /// Start a run and return the event stream: on [existingRunId] when
   /// given, a run the backend created that nothing is known to have been
   /// sent on. The handle's `runId` is [existingRunId] exactly when the send
@@ -57,7 +63,8 @@ abstract interface class AgentLlmProvider {
   /// means no reconnect surfacing.
   ///
   /// [parentRunId] names the run whose conversation [input] extends, for a
-  /// backend that records runs to link the new one to it; null names none.
+  /// backend that [storesRuns] to build the history from; null names none, and
+  /// [input] then holds the whole conversation.
   /// It is ignored with [existingRunId], unless the provider finds that run
   /// already started and creates one in its place, and by providers that run
   /// in-process, which record no runs.

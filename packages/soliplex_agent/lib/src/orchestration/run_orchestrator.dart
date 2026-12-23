@@ -66,6 +66,9 @@ typedef ToolExecutorCallback = Future<List<ToolCallInfo>> Function(
 /// (JSON Schema). The backend rejects tool definitions without it.
 class RunOrchestrator {
   /// Creates a [RunOrchestrator] with the given dependencies.
+  ///
+  /// [sendFullHistory] is read for each run. If it returns true, the run
+  /// sends the whole transcript. Null means none does.
   RunOrchestrator({
     required AgentLlmProvider llmProvider,
     required ToolRegistry toolRegistry,
@@ -73,12 +76,14 @@ class RunOrchestrator {
     required RunStore runs,
     int maxToolDepth = defaultMaxToolDepth,
     ForwardedPropsResolver? forwardedProps,
+    bool Function()? sendFullHistory,
   })  : _llmProvider = llmProvider,
         _toolRegistry = toolRegistry,
         _logger = logger,
         _runs = runs,
         _maxToolDepth = maxToolDepth,
-        _forwardedProps = forwardedProps;
+        _forwardedProps = forwardedProps,
+        _sendFullHistory = sendFullHistory;
 
   /// Default maximum tool-call depth before the orchestrator aborts.
   static const defaultMaxToolDepth = 10;
@@ -92,6 +97,7 @@ class RunOrchestrator {
   final RunStore _runs;
   final int _maxToolDepth;
   final ForwardedPropsResolver? _forwardedProps;
+  final bool Function()? _sendFullHistory;
 
   /// What [_forwardedProps] gave when the current turn opened, sent by every
   /// run of the turn, so a resume after a client tool asks for what the turn
@@ -272,16 +278,16 @@ class RunOrchestrator {
     try {
       _turnForwardedProps = _forwardedProps?.call();
       final conversation = _buildConversation(userMessage, null);
-      final input = _buildInput(key, conversation);
+      final (:input, :parentRunId) = _buildInput(key, conversation);
       final handle = await _llmProvider.startRun(
         key: key,
         input: input,
         existingRunId: existingRunId,
-        parentRunId: conversation.transcript.lastRunId,
+        parentRunId: parentRunId,
         cancelToken: _cancelToken,
       );
       if (_disposedDuringAwait()) return;
-      _openRun(key, handle, conversation);
+      _openRun(key, handle, conversation, parentRunId: parentRunId);
     } on Object catch (error, stackTrace) {
       _handleStartError(key, error, stackTrace);
     }
@@ -374,15 +380,21 @@ class RunOrchestrator {
     }
     final conversation = _buildResumeConversation(yielding, executedTools);
     try {
-      final input = _buildInput(yielding.threadKey, conversation);
+      final (:input, :parentRunId) =
+          _buildInput(yielding.threadKey, conversation);
       final handle = await _llmProvider.startRun(
         key: yielding.threadKey,
         input: input,
-        parentRunId: yielding.runId,
+        parentRunId: parentRunId,
         cancelToken: _cancelToken,
       );
       if (_interruptedDuringResume()) return;
-      _openRun(yielding.threadKey, handle, conversation);
+      _openRun(
+        yielding.threadKey,
+        handle,
+        conversation,
+        parentRunId: parentRunId,
+      );
     } on Object catch (error, stackTrace) {
       if (_currentState is ToolYieldingState) {
         _runs.setLocalStatus(yielding.runId, CutOffLocally(_messageOf(error)));
@@ -434,17 +446,17 @@ class RunOrchestrator {
   ) async {
     _cancelToken ??= CancelToken();
     final conversation = _buildConversation(userMessage, stateOverlay);
-    final input = _buildInput(key, conversation);
+    final (:input, :parentRunId) = _buildInput(key, conversation);
     final handle = await _llmProvider.startRun(
       key: key,
       input: input,
       existingRunId: existingRunId,
-      parentRunId: conversation.transcript.lastRunId,
+      parentRunId: parentRunId,
       cancelToken: _cancelToken,
       onReconnectStatus: _activeOnReconnectStatus,
     );
     if (!_keepsStartedStream(handle, existingRunId)) return;
-    _openRun(key, handle, conversation);
+    _openRun(key, handle, conversation, parentRunId: parentRunId);
   }
 
   /// Starts a turn that answers [userAction], what the user did on an A2UI
@@ -457,14 +469,13 @@ class RunOrchestrator {
   /// is only certain once [AgentLlmProvider.startRun] returns: it can start
   /// the message on a run other than [existingRunId]. So the message is
   /// built then, as [a2uiActionMessage] builds it to match, and becomes the
-  /// turn's user message: shown, keyed by the turn's citations, and sent
-  /// with every later run. A reload reads the same message back from the
-  /// stored input.
+  /// turn's user message: shown, keyed by the turn's citations, and part of
+  /// the history. A reload reads the same message back from the stored input.
   ///
-  /// Only the first run carries the action. A run that resumes the turn
-  /// after a client tool sends the message as history; carrying the action
-  /// as well would make the backend append it a second time, under that
-  /// run's id.
+  /// Only the first run carries the action. The history of a run that resumes
+  /// the turn after a client tool already holds the message; carrying the
+  /// action as well would make the backend append it a second time, under
+  /// that run's id.
   Future<void> _initializeActionStream(
     ThreadKey key,
     Map<String, dynamic> userAction,
@@ -473,7 +484,7 @@ class RunOrchestrator {
   ) async {
     _cancelToken ??= CancelToken();
     final opened = _conversationFrom(stateOverlay);
-    final input = _buildInput(key, opened);
+    final (:input, :parentRunId) = _buildInput(key, opened);
     final handle = await _llmProvider.startRun(
       key: key,
       input: SimpleRunAgentInput(
@@ -488,7 +499,7 @@ class RunOrchestrator {
         },
       ),
       existingRunId: existingRunId,
-      parentRunId: opened.transcript.lastRunId,
+      parentRunId: parentRunId,
       cancelToken: _cancelToken,
       onReconnectStatus: _activeOnReconnectStatus,
     );
@@ -497,7 +508,12 @@ class RunOrchestrator {
       runId: handle.runId,
       userAction: userAction,
     );
-    _openRun(key, handle, appendUserMessage(opened, message));
+    _openRun(
+      key,
+      handle,
+      appendUserMessage(opened, message),
+      parentRunId: parentRunId,
+    );
   }
 
   /// Whether the stream of [handle], a run [AgentLlmProvider.startRun] just
@@ -614,11 +630,12 @@ class RunOrchestrator {
     // mint a fresh one for the resume.
     _cancelToken ??= CancelToken();
     final conversation = _buildResumeConversation(yielding, executedTools);
-    final input = _buildInput(yielding.threadKey, conversation);
+    final (:input, :parentRunId) =
+        _buildInput(yielding.threadKey, conversation);
     final handle = await _llmProvider.startRun(
       key: yielding.threadKey,
       input: input,
-      parentRunId: yielding.runId,
+      parentRunId: parentRunId,
       cancelToken: _cancelToken,
       onReconnectStatus: _activeOnReconnectStatus,
     );
@@ -643,7 +660,12 @@ class RunOrchestrator {
       _terminalCompleter = Completer<RunState>()..complete(_currentState);
       return;
     }
-    _openRun(yielding.threadKey, handle, conversation);
+    _openRun(
+      yielding.threadKey,
+      handle,
+      conversation,
+      parentRunId: parentRunId,
+    );
   }
 
   /// Ends run [runId] as stopped here, in the store and in the state.
@@ -903,13 +925,16 @@ class RunOrchestrator {
     // failed call's error goes as its content, so the model can respond to it,
     // and in `error`, which is what marks the result failed: pydantic-ai hands
     // it to the model as a failure, and a reopened thread reads it back as one.
+    // The message id names the run as well as the call, because some servers
+    // reuse call ids: a backend that finds a sent id in the parent's history
+    // takes the messages for the whole history and fills in nothing.
     return state.conversation.copyWith(
       transcript: executedTools.fold<Transcript>(
         state.conversation.transcript,
         (transcript, tc) => appendToolResult(
           transcript,
           ToolMessage(
-            id: 'tool_result_${tc.id}',
+            id: 'tool_result_${state.runId}_${tc.id}',
             toolCallId: tc.id,
             content: tc.result,
             error: tc.status == ToolCallStatus.failed ? tc.result : null,
@@ -1000,8 +1025,14 @@ class RunOrchestrator {
     return result;
   }
 
-  SimpleRunAgentInput _buildInput(ThreadKey key, Conversation conversation) {
-    return SimpleRunAgentInput(
+  /// The request that extends [conversation], and the parent it names.
+  ({SimpleRunAgentInput input, String? parentRunId}) _buildInput(
+    ThreadKey key,
+    Conversation conversation,
+  ) {
+    final whole = conversation.transcript.messages;
+    final (:parentRunId, :messages) = _runs.sinceParent(whole);
+    final input = SimpleRunAgentInput(
       threadId: key.threadId,
       runId: '', // Assigned by the provider during startRun.
       // Activity messages are sent too, though AG-UI 1.0 says a consumer
@@ -1009,23 +1040,28 @@ class RunOrchestrator {
       // types (tool availability, capability loads, model settings,
       // compaction, enqueued messages, and files when the adapter keeps
       // file data) and skips any other.
-      messages: conversation.transcript.messages,
+      messages: _llmProvider.storesRuns && !(_sendFullHistory?.call() ?? false)
+          ? messages
+          : whole,
       tools: _toolRegistry.toolDefinitions,
       state: conversation.aguiState,
       forwardedProps: _turnForwardedProps,
     );
+    return (input: input, parentRunId: parentRunId);
   }
 
-  /// Adds the run of [handle], which was sent [conversation], to the store and
-  /// subscribes to its stream.
+  /// Adds the run of [handle], which extends [parentRunId], to the store and
+  /// subscribes to its stream. The store holds [conversation], what the model
+  /// is given, even when the request held only its newest messages.
   void _openRun(
     ThreadKey key,
     LlmRunHandle handle,
-    Conversation conversation,
-  ) {
+    Conversation conversation, {
+    required String? parentRunId,
+  }) {
     _runs.open(
       runId: handle.runId,
-      parentRunId: conversation.transcript.lastRunId,
+      parentRunId: parentRunId,
       messages: conversation.transcript.messages,
       state: conversation.aguiState,
     );

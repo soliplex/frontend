@@ -406,14 +406,12 @@ void main() {
       );
       await second.result;
 
+      // The backend fills in the full answer of the parent.
+      verify(() => api.createRun(_roomId, _threadId, parentRunId: _runId))
+          .called(1);
       expect(
-        [for (final m in sent.last.messages!) m.role],
-        [MessageRole.user, MessageRole.assistant, MessageRole.user],
-      );
-      expect(sent.last.messages!.first.id, question.id);
-      expect(
-        (sent.last.messages![1] as AssistantMessage).content,
-        'Paris',
+        [for (final m in sent.last.messages!) m.toJson()['content']],
+        ['Second'],
       );
       expect(sent.last.state, answered);
     });
@@ -537,7 +535,7 @@ void main() {
       );
     });
 
-    group('a new turn names the run the history it sends ends with', () {
+    group('a new turn names the last run whose terminal event arrived', () {
       late List<Object?> createRunBodies;
 
       setUp(() async {
@@ -589,37 +587,6 @@ void main() {
           {'parent_run_id': 'run-2'},
         ]);
       });
-
-      test('after a run cut off mid-reply, that run', () async {
-        // The history keeps only what the cut-off run was sent, and that
-        // carries its user message, so the next input still extends it.
-        stubStreams([
-          () async* {
-            yield DecodedEvent(
-              RunStartedEvent(threadId: _threadId, runId: 'run-1'),
-              const {},
-            );
-            yield const DecodedEvent(
-              TextMessageStartEvent(messageId: 'msg-1'),
-              {},
-            );
-            yield const DecodedEvent(
-              TextMessageContentEvent(messageId: 'msg-1', delta: 'Hal'),
-              {},
-            );
-            throw const NetworkException(message: 'connection reset');
-          }(),
-          _wrap(Stream.fromIterable(_happyPathEvents(runId: 'run-2'))),
-        ]);
-
-        await send('Hi');
-        await send('And again');
-
-        expect(createRunBodies, [
-          <String, dynamic>{},
-          {'parent_run_id': 'run-1'},
-        ]);
-      });
     });
   });
 
@@ -639,8 +606,8 @@ void main() {
 
   group('follow', () {
     test(
-        'a run followed to its end is in the history the next send on the '
-        'thread carries', () async {
+        'a run followed to its end is in the history, and is the parent of the '
+        'next send on the thread', () async {
       when(
         () => agUiStreamClient.followRun(
           'rooms/$_roomId/agui/$_threadId/run-followed',
@@ -678,6 +645,11 @@ void main() {
       );
       expect(await followed.result, isA<AgentSuccess>());
       await pumpEventQueue();
+      final history = runtime.threadStateOf(followed.threadKey)!.runs.history;
+      expect(
+        [for (final m in history.transcript.messages) m.toJson()['content']],
+        ['Hi there', 'Hello'],
+      );
 
       stubCreateRun();
       SimpleRunAgentInput? sent;
@@ -702,8 +674,11 @@ void main() {
 
       expect(
         [for (final m in sent!.messages!) m.toJson()['content']],
-        ['Hi there', 'Hello', 'And now?'],
+        ['And now?'],
       );
+      verify(
+        () => api.createRun(_roomId, _threadId, parentRunId: 'run-followed'),
+      ).called(1);
     });
   });
 
@@ -1322,6 +1297,73 @@ void main() {
         await first.result;
 
         expect(runIds(sent), ['run-initial', _runId]);
+      });
+
+      /// The parent each run that is created names, in order.
+      List<String?> createdRunParents() {
+        final parents = <String?>[];
+        when(
+          () => api.createRun(
+            any(),
+            any(),
+            parentRunId: any(named: 'parentRunId'),
+          ),
+        ).thenAnswer((invocation) async {
+          parents.add(invocation.namedArguments[#parentRunId] as String?);
+          return _runInfo();
+        });
+        return parents;
+      }
+
+      test('is not sent on again once it ended in RUN_ERROR, but is the parent',
+          () async {
+        final parents = createdRunParents();
+        final sent = answerRuns(
+          (runId, index, token) => index == 0
+              ? Stream.fromIterable([
+                  RunStartedEvent(threadId: _threadId, runId: 'run-initial'),
+                  const RunErrorEvent(message: 'model failed'),
+                ])
+              : answered(runId, index, token),
+        );
+
+        expect(await send('First'), isA<AgentFailure>());
+        await send('Again');
+
+        expect(runIds(sent), ['run-initial', _runId]);
+        expect(parents, ['run-initial']);
+        expect(userTexts(sent.last), ['Again']);
+      });
+
+      test(
+          'is not sent on when refused after another send gave the thread a '
+          'parent', () async {
+        final parents = createdRunParents();
+        final refused = StreamController<BaseEvent>();
+        final sent = answerRuns(
+          (runId, index, token) =>
+              index == 0 ? refused.stream : answered(runId, index, token),
+        );
+
+        final first = await runtime.spawn(
+          roomId: _roomId,
+          prompt: [const TextPart('First')],
+          threadId: _threadId,
+        );
+        await send('Second');
+        refused.addError(
+          const PermissionDeniedException(
+            message: 'HTTP 403: Forbidden',
+            statusCode: 403,
+          ),
+        );
+        unawaited(refused.close());
+        expect(await first.result, isA<AgentFailure>());
+        await send('Third');
+
+        expect(runIds(sent), ['run-initial', _runId, _runId]);
+        expect(parents, [null, _runId]);
+        expect(userTexts(sent.last), ['Third']);
       });
 
       test(
@@ -2517,7 +2559,8 @@ void main() {
   });
 
   group('automatic thread history', () {
-    test('second spawn on same thread includes prior conversation', () async {
+    test('second spawn on same thread extends the prior conversation',
+        () async {
       stubCreateThread();
       stubCreateRun();
       stubDeleteThread();
@@ -2552,19 +2595,17 @@ void main() {
         ),
       ).captured;
 
-      // Second call should have prior messages + new user message.
       final input2 = captured[1] as SimpleRunAgentInput;
-      final messages = input2.messages!;
-      // Prior: user + assistant from turn 1 + new user = 3
-      expect(messages.length, greaterThanOrEqualTo(3));
       expect(
-        messages.last,
+        input2.messages!.single,
         isA<UserMessage>().having(
           (m) => m.content,
           'content',
           'Follow up',
         ),
       );
+      verify(() => api.createRun(_roomId, _threadId, parentRunId: _runId))
+          .called(1);
     });
 
     test('first spawn on new thread sends only user message', () async {
@@ -2628,10 +2669,11 @@ void main() {
         ),
       ).captured;
 
-      // Second call should have only the new message (no history from
-      // ephemeral session).
+      // The second run holds only the new message and names no parent, so the
+      // backend adds nothing from the ephemeral session either.
       final input2 = captured[1] as SimpleRunAgentInput;
       expect(input2.messages, hasLength(1));
+      verifyNever(() => api.createRun(any(), any(), parentRunId: _runId));
     });
   });
 

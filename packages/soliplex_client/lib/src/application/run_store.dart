@@ -69,7 +69,7 @@ class ThreadListing {
 }
 
 /// A thread's runs, oldest first, and the history they come to: what the
-/// thread shows, and what its next send carries.
+/// thread shows, and what its next send extends.
 ///
 /// A run's events are added as they arrive, so a run streaming here and one
 /// read from the backend are records of the same kind.
@@ -120,7 +120,7 @@ class RunStore {
   /// The walk past every record, until a record changes.
   _Walk? _walked;
 
-  /// What the thread shows, and what its next send carries.
+  /// What the thread shows, and what its next send extends.
   ThreadHistory get history =>
       _records.isEmpty ? _before : _historyOf(_walkAll(), loading: false);
 
@@ -150,6 +150,28 @@ class RunStore {
 
   /// [history] as a conversation.
   Conversation get conversation => _walkAll().conversation;
+
+  /// The run a send of [messages] names as its parent, and the messages after
+  /// that run's last: what the backend, which holds the rest, is missing.
+  ///
+  /// The parent is the newest run in the conversation whose terminal event
+  /// arrived. How much of any other run the backend holds is unknown here.
+  /// Null, with all of [messages], when they extend no such run.
+  ({String? parentRunId, List<Message> messages}) sinceParent(
+    List<Message> messages,
+  ) {
+    for (final (:runId, :lastMessageId) in _walkAll()._ended.reversed) {
+      final last =
+          messages.lastIndexWhere((message) => message.id == lastMessageId);
+      if (last >= 0) {
+        return (parentRunId: runId, messages: messages.sublist(last + 1));
+      }
+    }
+    return (parentRunId: null, messages: messages);
+  }
+
+  /// Whether the thread has a run that a send can name as its parent.
+  bool get hasParent => _walkAll()._ended.isNotEmpty;
 
   /// Takes [read], the thread's runs as a load read them, one run at a time, as
   /// [_merged] picks between two records of a run. A held run that [read] does
@@ -561,6 +583,7 @@ class _Walk {
         _warnings = {...other._warnings},
         _incomplete = {...other._incomplete},
         _covered = {...other._covered},
+        _ended = [...other._ended],
         _previous = other._previous;
 
   final String _threadId;
@@ -594,6 +617,10 @@ class _Walk {
   /// How many messages of the transcript each run's usage counts. What a run
   /// streamed counts only when the transcript holds it.
   Map<String, int> _covered = {};
+
+  /// The runs in the conversation whose terminal event arrived, oldest first,
+  /// each with the id of the last message it left there.
+  List<({String runId, String lastMessageId})> _ended = [];
 
   /// The last run folded, and whether it waits on a client tool.
   /// Null after a run that could not be read.
@@ -779,6 +806,10 @@ class _Walk {
       incomplete: kept.aguiStateIncomplete,
     );
     final leftOut = _leftOut.contains(run.runId);
+    if (kept.transcript.messages.lastOrNull?.id case final id?
+        when hasTerminal && !leftOut) {
+      _ended.add((runId: run.runId, lastMessageId: id));
+    }
     _covered[run.runId] = run.inputLength +
         (leftOut
             ? 0

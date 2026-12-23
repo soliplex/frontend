@@ -24,6 +24,9 @@ class AgUiLlmProvider implements AgentLlmProvider {
   final SoliplexApi _api;
   final AgUiStreamClient _agUiStreamClient;
 
+  @override
+  bool get storesRuns => true;
+
   /// With [existingRunId], waits for the backend's first answer on that run
   /// before returning, so a refusal, which proves this send did not start
   /// the run, throws here, before the run is handed on. When the refusal is

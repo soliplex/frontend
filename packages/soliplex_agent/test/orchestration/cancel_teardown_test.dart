@@ -26,6 +26,9 @@ class _ParkedProvider implements AgentLlmProvider {
   final Future<void>? startGate;
 
   @override
+  bool get storesRuns => true;
+
+  @override
   Future<LlmRunHandle> startRun({
     required ThreadKey key,
     required SimpleRunAgentInput input,

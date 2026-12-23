@@ -1098,6 +1098,157 @@ void main() {
     );
   });
 
+  group('RunStore.sinceParent', () {
+    AssistantMessage reply(String runId) =>
+        AssistantMessage(id: 'a-$runId', content: 'Reply');
+
+    RunRecord run(
+      String runId,
+      List<Message> input, {
+      List<BaseEvent>? events,
+      bool finished = true,
+      SoliplexException? fetchError,
+    }) =>
+        RunRecord(
+          runId: runId,
+          parentRunId: null,
+          input: [for (final message in input) message.toJson()],
+          state: const {},
+          events: [
+            if (finished && fetchError == null)
+              for (final event in events ?? _reply(runId))
+                DecodedEvent(event, const {}),
+          ],
+          created: DateTime.utc(2026),
+          finished: finished,
+          fetchError: fetchError,
+        );
+
+    List<BaseEvent> failed(String runId) => [
+          RunStartedEvent(threadId: _threadId, runId: runId),
+          const RunErrorEvent(message: 'model failed'),
+        ];
+
+    /// The parent the next send names, and the ids of the messages it adds.
+    (String?, List<String?>) next(RunStore store) {
+      final (:parentRunId, :messages) = store.sinceParent(
+        [...store.conversation.transcript.messages, _question('new')],
+      );
+      return (parentRunId, [for (final message in messages) message.id]);
+    }
+
+    final first = run('run-1', [_question('u-1')]);
+    final afterFirst = [_question('u-1'), reply('run-1'), _question('u-2')];
+
+    test('names no parent and gives every message before any run', () {
+      final (parent, added) = next(RunStore(_threadId));
+
+      expect(parent, isNull);
+      expect(added, ['new']);
+    });
+
+    test('names the newest run once it ended', () {
+      final (parent, added) = next(_read([first, run('run-2', afterFirst)]));
+
+      expect(parent, 'run-2');
+      expect(added, ['new']);
+    });
+
+    for (final (name, newest) in [
+      ('is unfinished', run('run-2', afterFirst, finished: false)),
+      (
+        'could not be read',
+        run(
+          'run-2',
+          afterFirst,
+          fetchError: const NotFoundException(message: 'gone'),
+        ),
+      ),
+      (
+        'was stored without a terminal event',
+        run('run-2', afterFirst, events: _reply('run-2', ends: false)),
+      ),
+    ]) {
+      test('adds the question of a newest run that $name', () {
+        final (parent, added) = next(_read([first, newest]));
+
+        expect(parent, 'run-1');
+        expect(added, ['u-2', 'new']);
+      });
+    }
+
+    test('names no run whose reply the newest run was not sent', () {
+      final (parent, added) = next(
+        _read([
+          first,
+          run('run-2', afterFirst),
+          run(
+            'run-3',
+            [_question('u-1'), reply('run-1'), _question('u-3')],
+            finished: false,
+          ),
+        ]),
+      );
+
+      expect(parent, 'run-1');
+      expect(added, ['u-3', 'new']);
+    });
+
+    test('names no failed run whose question the newest run was not sent', () {
+      final (parent, added) = next(
+        _read([
+          first,
+          run('run-2', afterFirst, events: failed('run-2')),
+          run(
+            'run-3',
+            [_question('u-1'), reply('run-1'), _question('u-3')],
+            finished: false,
+          ),
+        ]),
+      );
+
+      expect(parent, 'run-1');
+      expect(added, ['u-3', 'new']);
+    });
+
+    test('names a failed run whose question the newest run was sent', () {
+      final (parent, added) = next(
+        _read([
+          run('run-1', [_question('u-1')], events: failed('run-1')),
+          run(
+            'run-2',
+            [_question('u-1'), _question('u-2')],
+            finished: false,
+          ),
+        ]),
+      );
+
+      expect(parent, 'run-1');
+      expect(added, ['u-2', 'new']);
+    });
+
+    test('names the run that waits on a client tool when a newer run loads',
+        () {
+      _open(store, 'run-1', _call('run-1'));
+      store.setLocalStatus('run-1', const WaitingOnClientTool());
+      final waiting = store.foldOf('run-1').conversation.transcript.messages;
+      store.merge(
+        _read([
+          run('run-1', [_question('u-run-1')], finished: false),
+          run('run-2', [_question('u-2')]),
+        ]),
+      );
+
+      final (:parentRunId, :messages) = store.sinceParent([
+        ...waiting,
+        ToolMessage(id: 'r', toolCallId: 'c-run-1', content: 'Sunny'),
+      ]);
+
+      expect(parentRunId, 'run-1');
+      expect([for (final message in messages) message.id], ['r']);
+    });
+  });
+
   group('RunStore.release', () {
     test('leaves a run that was streaming for a reload to read', () {
       _open(store, 'run-1', _reply('run-1', ends: false));

@@ -97,8 +97,7 @@ Future<void> main() async {
 ### Multi-turn conversations
 
 Spawn the next turn on the same thread. When a session ends, the runtime
-keeps the thread's history, and the next `spawn` on that thread sends it
-before the new prompt.
+keeps the thread's history, and the next `spawn` on that thread extends it.
 
 ```dart
 // Turn 1
@@ -117,6 +116,19 @@ final s2 = await runtime.spawn(
 final r2 = await s2.result;
 ```
 
+Each run names as its parent the newest run in the conversation whose
+`RUN_FINISHED` or `RUN_ERROR` arrived, and sends only the messages added since
+that run ended. The backend fills in the rest from the history it stores, which
+needs a backend with soliplex/soliplex#1622. An older backend answers without
+the thread's context and reports no error. Two settings make a run send the
+whole transcript instead:
+
+- `AgentRuntime(sendFullHistory: ...)` -- a callback read for each run.
+  If it returns true, the run sends the whole transcript.
+- `AgentLlmProvider.storesRuns` -- a getter each provider declares. A provider
+  returns false when its backend stores no runs, as the in-process
+  `ChatFnLlmProvider` and `StreamingLlmProvider` do.
+
 To continue a thread stored on the server, read its runs with
 `SoliplexApi.getThreadRuns` and pass them to the thread's `ThreadState.load`
 before spawning on that thread. `load` merges them with the runs this app
@@ -125,8 +137,8 @@ until the server has finished it.
 
 `load` returns a `ThreadHistory`, defined in `soliplex_client`. It contains:
 
-- `transcript` -- the AG-UI messages a run sends as the thread's history,
-  built from the thread's events
+- `transcript` -- the thread's history as AG-UI messages, built from the
+  thread's events
 - `messages` -- prior `ChatMessage`s in chronological order, for display
 - `aguiState` -- AG-UI state (e.g. citation history) to restore
 - `messageStates` -- per-message metadata (sources/citations)
@@ -138,7 +150,7 @@ until the server has finished it.
 A run still going on the backend (one another device sent, or this app sent
 before it restarted) can be followed to its end with `runtime.follow`. The
 session renders and ends as one `spawn` starts, without creating a run, and
-once it ends the next `spawn` on the thread sends its turn.
+once it ends the next `spawn` on the thread extends its history.
 
 Pass a `RunFoldObserver` to `load` to be told each step of each run, for
 rebuilding its work (steps, tool calls, activities).
