@@ -40,6 +40,7 @@ class RunFold {
     return RunFold._(
       conversation: conversation.withStatus(Running(runId: runId)),
       streaming: const AwaitingText(),
+      streamingBefore: const AwaitingText(),
       runId: runId,
       userMessageId: userMessageId,
       turnCitations: turnCitations,
@@ -55,6 +56,7 @@ class RunFold {
   const RunFold._({
     required this.conversation,
     required this.streaming,
+    required StreamingState streamingBefore,
     required this.runId,
     required String? userMessageId,
     required this.turnCitations,
@@ -64,7 +66,8 @@ class RunFold {
     required DateTime? lastEventTime,
     required bool skippedRetired,
     required bool droppedEncryptedValue,
-  })  : _userMessageId = userMessageId,
+  })  : _streamingBefore = streamingBefore,
+        _userMessageId = userMessageId,
         _unreadable = unreadable,
         _eventIndex = eventIndex,
         _runCreated = runCreated,
@@ -77,6 +80,9 @@ class RunFold {
 
   /// The reply or reasoning in flight, if any.
   final StreamingState streaming;
+
+  /// [streaming] before the last event.
+  final StreamingState _streamingBefore;
 
   /// The run being folded.
   final String runId;
@@ -120,6 +126,7 @@ class RunFold {
   RunFold _copyWith({
     Conversation? conversation,
     StreamingState? streaming,
+    StreamingState? streamingBefore,
     TurnCitations? turnCitations,
     bool? unreadable,
     int? eventIndex,
@@ -130,6 +137,7 @@ class RunFold {
       RunFold._(
         conversation: conversation ?? this.conversation,
         streaming: streaming ?? this.streaming,
+        streamingBefore: streamingBefore ?? _streamingBefore,
         runId: runId,
         userMessageId: _userMessageId,
         turnCitations: turnCitations ?? this.turnCitations,
@@ -143,12 +151,11 @@ class RunFold {
 
   /// This fold paused on a client tool: the outcome its `RUN_FINISHED` parked
   /// is taken back, because the run is waiting rather than over, and
-  /// [streaming] — the state it paused in, which `RUN_FINISHED` reset — is
-  /// what an ending recorded during the wait carries.
-  RunFold pausedForClientTools({required StreamingState streaming}) =>
-      _copyWith(
+  /// [streaming] is again the state it paused in, which `RUN_FINISHED` reset
+  /// and an ending recorded during the wait carries.
+  RunFold pausedForClientTools() => _copyWith(
         conversation: conversation.withoutRunOutcome(runId),
-        streaming: streaming,
+        streaming: _streamingBefore,
       );
 
   /// Folds [outcome] in. `processed` is the event when it reached the
@@ -156,7 +163,7 @@ class RunFold {
   /// [RetiredEvent], which is skipped without one.
   ({RunFold fold, BaseEvent? processed}) apply(DecodeOutcome outcome) {
     final index = _eventIndex;
-    final next = _copyWith(eventIndex: index + 1);
+    final next = _copyWith(eventIndex: index + 1, streamingBefore: streaming);
     switch (outcome) {
       case RetiredEvent():
         if (!_skippedRetired) {

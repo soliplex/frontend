@@ -38,10 +38,6 @@ class MessagesLoaded extends ThreadViewStatus {
 
   /// How each run that ended ended, keyed by run id.
   ///
-  /// Survives a detach: a run the user stopped, or one whose stream dropped, is
-  /// recorded nowhere the backend can replay it, so losing it here loses it for
-  /// good. A backend `RUN_ERROR` is replayed and would come back.
-  ///
   /// Insertion-ordered, and read that way by the timeline: the order runs were
   /// recorded is the order they ended.
   final Map<String, NoResponseTile> runOutcomes;
@@ -101,18 +97,24 @@ final class MissingLatest extends _Freshness {
   /// The last load failed with [error].
   MissingLatest.loadFailed(Object error)
       : reason = error is SoliplexException ? error.message : error.toString(),
-        canRetry = retryCanLoad(error);
+        canRetry = retryCanLoad(error),
+        connectionLost = error is NetworkException;
 
   /// The load read the thread, and a lost connection hid the newest run's end.
   const MissingLatest.connectionLost()
       : reason = 'The connection was lost.',
-        canRetry = true;
+        canRetry = true,
+        connectionLost = true;
 
   /// Why, as the user reads it.
   final String reason;
 
   /// Whether loading the thread again may bring the newest run.
   final bool canRetry;
+
+  /// Whether a lost connection is why. The thread then takes no message until a
+  /// load ends another way.
+  final bool connectionLost;
 }
 
 /// Whether loading a thread again may succeed after a load failed with
@@ -213,16 +215,17 @@ class ThreadViewState {
   final Signal<_Freshness> _freshness =
       Signal<_Freshness>(const _CheckingLatest());
 
-  /// Whether the thread is loaded and no load can bring a newer run than it
-  /// holds. The composer and the A2UI surfaces are shut while one can: a send
-  /// would leave that run out of the conversation for good.
+  /// Whether the thread is loaded and no lost connection hides its newest run.
+  /// The composer and the A2UI surfaces are shut while one does: a send would
+  /// leave that run out of the conversation for good. A load that failed
+  /// another way leaves them open, since loading again may never succeed.
   late final ReadonlySignal<bool> takesMessages = computed(
     () =>
         _messages.value is MessagesLoaded &&
         switch (_freshness.value) {
           _CheckingLatest() => false,
           _HoldsLatest() => true,
-          MissingLatest(:final canRetry) => !canRetry,
+          MissingLatest(:final connectionLost) => !connectionLost,
         },
   );
 
@@ -602,8 +605,6 @@ class ThreadViewState {
   }) {
     if (_isDisposed) return;
     _cancelToken?.cancel('session attached');
-    // The run this session drives is the thread's newest.
-    _freshness.value = const _HoldsLatest();
     // A spawn into a new thread attaches the session the view already
     // restored from the registry. Detaching it would absorb its live bands
     // as historical while the session still moves them to other keys.
@@ -652,6 +653,8 @@ class ThreadViewState {
         // streamed text costs a comparison, not an estimate.
         contextUsage.runProgressed(conversation.transcript);
         _activeRunId.value = runId;
+        // The run this session drives is the thread's newest.
+        _freshness.value = const _HoldsLatest();
         _sessionState.value = AgentSessionState.running;
       case CompletedState(:final conversation, :final runId):
         _detachSession();
@@ -714,9 +717,10 @@ class ThreadViewState {
             _logger.warning(message, attributes: attributes);
           }
         }
-        _takeFreshness();
-        // The offer to load the thread again stands in for the error.
-        if (missingLatest.value == null) {
+        if (runId != null) _takeFreshness();
+        // The offer to load the thread again stands in for the error of a run
+        // whose connection was lost, not for a message that no run holds.
+        if (runId == null || missingLatest.value == null) {
           final friendly = _friendlyMessage(reason, error);
           _lastSendError.value = SendError(
             formUnsent
@@ -728,7 +732,7 @@ class ThreadViewState {
         if (conversation != null) {
           _messages.value = _messagesLoaded(conversation);
         } else if (reason != FailureReason.authExpired) {
-          _loadIfNothingShown();
+          _loadUnlessLoaded();
         }
         _runsEnded.value++;
         _logger.debug(
@@ -742,11 +746,11 @@ class ThreadViewState {
         );
       case CancelledState(:final conversation, :final runId):
         _detachSession();
-        _takeFreshness();
+        if (runId != null) _takeFreshness();
         if (conversation != null) {
           _messages.value = _messagesLoaded(conversation);
         } else {
-          _loadIfNothingShown();
+          _loadUnlessLoaded();
         }
         contextUsage.sendEnded(conversation?.transcript);
         _runsEnded.value++;
@@ -768,12 +772,6 @@ class ThreadViewState {
         messages: conversation.messages,
         messageStates: conversation.messageStates,
         runOutcomes: conversation.runOutcomes,
-      );
-
-  void _showHistory(ThreadHistory history) => _messages.value = MessagesLoaded(
-        messages: history.messages,
-        messageStates: history.messageStates,
-        runOutcomes: history.runOutcomes,
       );
 
   void _detachSession() {
@@ -841,10 +839,14 @@ class ThreadViewState {
     switch (_registry.completedOutcome(threadKey)) {
       case CompletedRun(:final runId) when runId == _transcript.lastRunId:
         unawaited(contextUsage.runCompleted(runId, _transcript));
-      case FailedRun(:final error, :final reason):
+      case FailedRun(:final error, :final reason, :final runId):
         // As the live FailedState arm: the load under way reads a run whose
-        // connection was lost, or offers to try again.
-        if (!_thread.runs.history.lacksLatestRun) {
+        // connection was lost, or offers to try again. A load may have read
+        // the whole of the run since it failed here.
+        final history = _thread.runs.history;
+        final recovered = runId != null &&
+            history.runOutcomes[runId]?.reason != TerminalReason.failed;
+        if (!_thread.runs.lacksLatestRun && !recovered) {
           _lastSendError.value =
               SendError(_friendlyMessage(reason, error.toString()));
         }
@@ -944,11 +946,11 @@ class ThreadViewState {
     }
   }
 
-  /// Takes from the thread's runs whether they lack the newest one. While a
-  /// session is attached it drives the newest run, so this waits for its end.
+  /// Takes from the thread's runs whether they lack the newest one. A run going
+  /// here is the newest, so while there is one this waits for its end.
   void _takeFreshness() {
-    if (_activeSession.value != null) return;
-    _freshness.value = _thread.runs.history.lacksLatestRun
+    if (_activeRunId.value != null) return;
+    _freshness.value = _thread.runs.lacksLatestRun
         ? const MissingLatest.connectionLost()
         : const _HoldsLatest();
   }
@@ -961,10 +963,13 @@ class ThreadViewState {
     _freshness.value = MissingLatest.loadFailed(error);
   }
 
-  /// Loads the thread when its session ended before its run began and nothing
-  /// is shown: attaching the session cancelled the view's own load.
-  void _loadIfNothingShown() {
-    if (_messages.value is! MessagesLoaded) unawaited(_fetch());
+  /// Loads the thread when its session ended before its run began and no load of
+  /// this view has ended: attaching the session cancelled the one under way.
+  void _loadUnlessLoaded() {
+    if (_messages.value is! MessagesLoaded ||
+        _freshness.value is _CheckingLatest) {
+      unawaited(_fetch());
+    }
   }
 
   /// Shows what [fold] comes to, with the bands it builds.
@@ -973,7 +978,7 @@ class ThreadViewState {
     final history = fold(bands);
     // Outside the run fold guard; why that holds is on `finish`.
     _holdBands(bands.finish());
-    _showHistory(history);
+    _messages.value = _messagesLoaded(_thread.runs.conversation);
     return history;
   }
 

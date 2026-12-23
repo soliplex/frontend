@@ -669,10 +669,10 @@ void main() {
     test('is lacking, until a reload reads it', () {
       store
           .merge(_read([_stored('run-1'), _stored('run-2', fetchError: lost)]));
-      expect(store.history.lacksLatestRun, isTrue);
+      expect(store.lacksLatestRun, isTrue);
 
       store.merge(_read([_stored('run-1'), _stored('run-2')]));
-      expect(store.history.lacksLatestRun, isFalse);
+      expect(store.lacksLatestRun, isFalse);
     });
 
     test('is not lacking when it is gone, since a reload cannot read it', () {
@@ -685,7 +685,7 @@ void main() {
         ]),
       );
 
-      expect(store.history.lacksLatestRun, isFalse);
+      expect(store.lacksLatestRun, isFalse);
     });
 
     for (final (name, ended) in <(String, LocalRunStatus)>[
@@ -697,11 +697,11 @@ void main() {
         store
           ..setLocalStatus('run-1', ended)
           ..merge(_read([_stored('run-1', fetchError: lost)]));
-        expect(store.history.lacksLatestRun, isTrue);
+        expect(store.lacksLatestRun, isTrue);
         expect(_shown(store.history), ['u-run-1', 'a-run-1']);
 
         store.merge(_read([_stored('run-1')]));
-        expect(store.history.lacksLatestRun, isFalse);
+        expect(store.lacksLatestRun, isFalse);
       });
     }
 
@@ -709,7 +709,7 @@ void main() {
       _open(store, 'run-1', _reply('run-1'));
       store.merge(_read([_stored('run-1', fetchError: lost)]));
 
-      expect(store.history.lacksLatestRun, isFalse);
+      expect(store.lacksLatestRun, isFalse);
     });
 
     test('is not lacking once a newer run was sent the conversation', () {
@@ -720,7 +720,7 @@ void main() {
         ]),
       );
 
-      expect(store.history.lacksLatestRun, isFalse);
+      expect(store.lacksLatestRun, isFalse);
     });
   });
 
@@ -734,14 +734,14 @@ void main() {
     });
 
     test('is lacking, and shows what streamed here', () {
-      expect(store.history.lacksLatestRun, isTrue);
+      expect(store.lacksLatestRun, isTrue);
       expect(_shown(store.history), ['u-run-1', 'a-run-1']);
     });
 
     test('is lacking no more once a reload reads it', () {
       store.merge(_read([_stored('run-1')]));
 
-      expect(store.history.lacksLatestRun, isFalse);
+      expect(store.lacksLatestRun, isFalse);
       expect(_sent(store.history), ['u-run-1', 'a-run-1']);
     });
 
@@ -761,7 +761,7 @@ void main() {
         ]),
       );
 
-      expect(store.history.lacksLatestRun, isTrue);
+      expect(store.lacksLatestRun, isTrue);
       expect(_shown(store.history), ['u-run-1', 'a-run-1']);
     });
 
@@ -789,7 +789,7 @@ void main() {
       test('is left as it is when $name', () {
         store.merge(_read([read]));
 
-        expect(store.history.lacksLatestRun, isFalse);
+        expect(store.lacksLatestRun, isFalse);
         expect(store.history.runInProgressId, isNull);
         expect(_shown(store.history), ['u-run-1', 'a-run-1']);
       });
@@ -800,7 +800,7 @@ void main() {
     _open(store, 'run-1', _reply('run-1', ends: false));
     store.setLocalStatus('run-1', const CutOffLocally('ended early'));
 
-    expect(store.history.lacksLatestRun, isFalse);
+    expect(store.lacksLatestRun, isFalse);
   });
 
   group('RunStore.follow', () {
@@ -896,6 +896,176 @@ void main() {
       expect(told.runIds, isEmpty);
       expect(told.endings, isEmpty);
     });
+  });
+
+  group('following a run that a load has since read', () {
+    late RunStore store;
+
+    setUp(() {
+      store = _read([_stored('run-1')])..follow('run-1', observer: null);
+    });
+
+    final endings = <(String, void Function(RunStore))>[
+      ('left to the backend', (store) => store.release('run-1')),
+      (
+        'stopped',
+        (store) => store.setLocalStatus(
+              'run-1',
+              StoppedLocally(DateTime.utc(2026)),
+            ),
+      ),
+      (
+        'cut off by a lost connection',
+        (store) => store.setLocalStatus(
+              'run-1',
+              const CutOffLocally('connection reset', connectionLost: true),
+            ),
+      ),
+    ];
+    for (final (name, end) in endings) {
+      test('lets the next load read it again once $name', () {
+        end(store);
+
+        store.merge(_read([_stored('run-1')]));
+
+        expect(_sent(store.history), ['u-run-1', 'a-run-1']);
+        expect(store.lacksLatestRun, isFalse);
+      });
+    }
+  });
+
+  test('following a run that a load could not fetch shows what it streams', () {
+    store = _read([
+      _stored(
+        'run-1',
+        fetchError: const NetworkException(message: 'Connection failed'),
+      ),
+    ])
+      ..follow('run-1', observer: null);
+    for (final event in _reply('run-1')) {
+      store.add('run-1', DecodedEvent(event, const {}));
+    }
+    store.setLocalStatus('run-1', null);
+
+    expect(_shown(store.read(observer: null)), ['u-run-1', 'a-run-1']);
+  });
+
+  test('a run streaming here cannot be followed a second time', () {
+    _open(store, 'run-1', _reply('run-1', ends: false));
+
+    expect(() => store.follow('run-1', observer: null), throwsStateError);
+    expect(_shown(store.history), ['u-run-1', 'a-run-1']);
+  });
+
+  test('a run that is the newest again is sent on with its whole input', () {
+    final second = RunRecord(
+      runId: 'run-2',
+      parentRunId: 'run-1',
+      input: [
+        _question('u-run-1').toJson(),
+        const AssistantMessage(id: 'a-run-1', content: 'Reply').toJson(),
+        _question('u-run-2').toJson(),
+      ],
+      state: const {},
+      events: [
+        for (final event in _reply('run-2')) DecodedEvent(event, const {}),
+      ],
+      created: DateTime.utc(2026),
+      finished: true,
+    );
+    final neverSent = RunRecord(
+      runId: 'run-3',
+      parentRunId: 'run-2',
+      input: const [],
+      state: const {},
+      events: const [],
+      created: DateTime.utc(2026),
+      finished: false,
+    );
+    store = _read([_stored('run-1'), second]);
+    _open(store, 'run-3', const []);
+
+    store
+      ..release('run-3')
+      ..merge(_read([_stored('run-1'), second, neverSent]));
+
+    expect(
+      _sent(store.history),
+      ['u-run-1', 'a-run-1', 'u-run-2', 'a-run-2'],
+    );
+    expect(
+      store.history.runOutcomes['run-1']!.reason,
+      TerminalReason.finished,
+    );
+  });
+
+  test('a run that names no parent was sent the state the run before it left',
+      () {
+    final incomplete = RunRecord(
+      runId: 'run-1',
+      parentRunId: null,
+      input: [_question('u-run-1').toJson()],
+      state: const {
+        'items': ['x'],
+      },
+      events: [
+        for (final event in <BaseEvent>[
+          RunStartedEvent(threadId: _threadId, runId: 'run-1'),
+          const StateDeltaEvent(
+            delta: [
+              {'op': 'replace', 'path': '/items/5', 'value': 'y'},
+            ],
+          ),
+          const RunFinishedEvent(threadId: _threadId, runId: 'run-1'),
+        ])
+          DecodedEvent(event, const {}),
+      ],
+      created: DateTime.utc(2026),
+      finished: true,
+    );
+    expect(_read([incomplete]).history.aguiStateIncomplete, isTrue);
+
+    expect(
+      _read([incomplete, _stored('run-2')]).history.aguiStateIncomplete,
+      isTrue,
+    );
+  });
+
+  test(
+      'a question stored without an id shows once, though later runs repeat it',
+      () {
+    final asked = {'role': 'user', 'content': 'First'};
+    final first = RunRecord(
+      runId: 'run-1',
+      parentRunId: null,
+      input: [asked],
+      state: const {},
+      events: [
+        for (final event in _reply('run-1')) DecodedEvent(event, const {}),
+      ],
+      created: DateTime.utc(2026),
+      finished: true,
+    );
+    final second = RunRecord(
+      runId: 'run-2',
+      parentRunId: 'run-1',
+      input: [
+        asked,
+        const AssistantMessage(id: 'a-run-1', content: 'Reply').toJson(),
+        _question('u-run-2').toJson(),
+      ],
+      state: const {},
+      events: [
+        for (final event in _reply('run-2')) DecodedEvent(event, const {}),
+      ],
+      created: DateTime.utc(2026),
+      finished: true,
+    );
+
+    expect(
+      _shown(_read([first, second]).history),
+      ['user-run-1', 'a-run-1', 'u-run-2', 'a-run-2'],
+    );
   });
 
   group('RunStore.release', () {

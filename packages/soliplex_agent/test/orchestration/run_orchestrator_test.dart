@@ -4861,7 +4861,7 @@ void main() {
         (c) => c.addError(const NetworkException(message: 'connection reset')),
       );
 
-      expect(runs.history.lacksLatestRun, isTrue);
+      expect(runs.lacksLatestRun, isTrue);
     });
 
     test('lacks nothing a reload can bring when its stream just ended',
@@ -4869,7 +4869,7 @@ void main() {
       await endRun((c) => unawaited(c.close()));
 
       expect(orchestrator.currentState, isA<FailedState>());
-      expect(runs.history.lacksLatestRun, isFalse);
+      expect(runs.lacksLatestRun, isFalse);
     });
 
     test('keeps only what it was sent when stopped after its state snapshot',

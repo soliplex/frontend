@@ -8,7 +8,6 @@ import 'package:soliplex_client/src/application/decode_outcome.dart';
 import 'package:soliplex_client/src/application/run_fold.dart';
 import 'package:soliplex_client/src/application/run_fold_observer.dart';
 import 'package:soliplex_client/src/application/run_record.dart';
-import 'package:soliplex_client/src/application/streaming_state.dart';
 import 'package:soliplex_client/src/application/thread_state_warnings.dart';
 import 'package:soliplex_client/src/domain/chat_message.dart';
 import 'package:soliplex_client/src/domain/conversation.dart';
@@ -117,15 +116,12 @@ class RunStore {
   /// The run opened last, while nothing but it has changed since.
   _LiveRun? _live;
 
-  /// The walk past every record, and the history it comes to, until a record
-  /// changes.
+  /// The walk past every record, until a record changes.
   _Walk? _walked;
-  ThreadHistory? _history;
 
   /// What the thread shows, and what its next send carries.
-  ThreadHistory get history => _records.isEmpty
-      ? _before
-      : _history ??= _historyOf(_walkAll(), loading: false);
+  ThreadHistory get history =>
+      _records.isEmpty ? _before : _historyOf(_walkAll(), loading: false);
 
   /// The [history], folded anew with [observer] told each run that was read.
   /// A gap in the measured run is logged here, once per load.
@@ -134,7 +130,7 @@ class RunStore {
     final walk = _Walk(
       threadId,
       _before,
-      _Plan(_records),
+      _leftOutOf(_records),
       told: observer == null
           ? null
           : GuardedRunFoldObserver(
@@ -147,21 +143,12 @@ class RunStore {
       walk.take(run);
     }
     walk.tellLastEnding();
-    _walked = _Walk.from(walk);
+    _walked = _Walk.from(walk, told: null);
     return _historyOf(walk, loading: true);
   }
 
-  /// [history] as a conversation. While the newest run streams here, that
-  /// run's.
-  Conversation get conversation {
-    final live = _live;
-    if (live != null &&
-        live.runId == _records.last.runId &&
-        _records.last.localStatus is StreamingLocally) {
-      return live.fold.conversation;
-    }
-    return _walkAll().conversation;
-  }
+  /// [history] as a conversation.
+  Conversation get conversation => _walkAll().conversation;
 
   /// Takes [read], the thread's runs as a load read them, one run at a time, as
   /// [_merged] picks between two records of a run. A held run that [read] does
@@ -177,15 +164,19 @@ class RunStore {
     if (read._records.isEmpty) return;
     _listing = read._listing;
     _lostRunId = read._lostRunId;
-    _history = null;
     final held = {for (final run in _records) run.runId: run};
     final listed = {for (final run in read._records) run.runId};
-    final merged = _trimmed([
-      for (final run in read._records)
-        if (held[run.runId] case final mine?) _merged(mine, run) else run,
-      for (final run in _records)
-        if (!listed.contains(run.runId)) run,
-    ]);
+    final merged = _trimmed(
+      _withTipWhole(
+        [
+          for (final run in read._records)
+            if (held[run.runId] case final mine?) _merged(mine, run) else run,
+          for (final run in _records)
+            if (!listed.contains(run.runId)) run,
+        ],
+        read._records,
+      ),
+    );
     if (_areSame(merged, _records)) return;
     _dropWalks();
     _records = merged;
@@ -216,22 +207,29 @@ class RunStore {
   /// Opens run [runId], which the backend is going on with, to add its events
   /// from the first. When it resumes a turn, [observer] is told the turn's
   /// runs before it. Answers whether it does.
+  ///
+  /// Throws [StateError] when the run is live here already: opening it again
+  /// would drop what the first stream added.
   bool follow(String runId, {required RunFoldObserver? observer}) {
     final index = _indexOf(runId);
+    if (_records[index].isLiveHere) {
+      throw StateError('Run $runId of thread $threadId is already open here');
+    }
     final resumes = _tellTurnBefore(index, observer);
     _open(_records[index]);
     return resumes;
   }
 
   bool _tellTurnBefore(int index, RunFoldObserver? observer) {
-    final plan = _Plan(_records);
+    final leftOut = _leftOutOf(_records);
     var start = index;
-    while (_walkTo(start, plan).resumes(_records[start])) {
+    while (_answersTools(_records[start].input) &&
+        _walkTo(start, leftOut).resumes(_records[start])) {
       start = _indexOf(_records[start].parentRunId!);
     }
     if (start == index) return false;
     if (observer != null) {
-      final walk = _Walk.telling(observer, from: _walkTo(start, plan));
+      final walk = _Walk.from(_walkTo(start, leftOut), told: observer);
       _records.getRange(start, index).forEach(walk.take);
       observer.runEnded(RunEnding.waitingOnClientTool);
     }
@@ -253,14 +251,15 @@ class RunStore {
       opened,
       ..._records.skip(index + 1),
     ]);
-    final plan = _Plan(next);
+    final leftOut = _leftOutOf(next);
     final walked = held < 0 ? _walkAll() : null;
-    final before = walked != null && walked.plan.agreesWith(plan)
-        ? (walked..plan = plan)
+    final before = walked != null &&
+            const SetEquality<String>().equals(walked._leftOut, leftOut)
+        ? walked
         : null;
     _records = next;
     _dropWalks();
-    _live = _begin(before ?? _walkTo(index, plan), opened);
+    _live = (before ?? _walkTo(index, leftOut)).begin(opened);
   }
 
   /// Adds [outcome] to run [runId], which streams here. Answers with the event
@@ -269,7 +268,6 @@ class RunStore {
     final live = _liveRun(runId);
     _records[_indexOf(runId)].events.add(outcome);
     _walked = null;
-    _history = null;
     return live.apply(outcome);
   }
 
@@ -295,7 +293,6 @@ class RunStore {
     ]);
     if (_live?.runId != run.runId) _live = null;
     _walked = null;
-    _history = null;
   }
 
   int _indexOf(String runId) {
@@ -307,12 +304,11 @@ class RunStore {
   void _dropWalks() {
     _live = null;
     _walked = null;
-    _history = null;
   }
 
   /// A walk past the first [count] records.
-  _Walk _walkTo(int count, _Plan plan) {
-    final walk = _Walk(threadId, _before, plan, told: null);
+  _Walk _walkTo(int count, Set<String> leftOut) {
+    final walk = _Walk(threadId, _before, leftOut, told: null);
     for (final run in _records.take(count)) {
       walk.take(run);
     }
@@ -323,10 +319,10 @@ class RunStore {
     if (_walked case final walked?) return walked;
     final live = _live;
     if (live != null && live.runId == _records.last.runId) {
-      return _walked = _Walk.from(live.walk)
-        ..end(_records.last, live.opened, live.fold, live.pausedIn);
+      return _walked = _Walk.from(live.walk, told: null)
+        ..end(_records.last, live);
     }
-    return _walked = _walkTo(_records.length, _Plan(_records));
+    return _walked = _walkTo(_records.length, _leftOutOf(_records));
   }
 
   /// What [walk], past every record, comes to. When [loading], a gap in the
@@ -345,7 +341,6 @@ class RunStore {
       transcript: conversation.transcript,
       latestMeasurement: _measurement(walk, loading: loading),
       runInProgressId: _runInProgressId,
-      lacksLatestRun: _lacksLatestRun,
     );
   }
 
@@ -386,20 +381,19 @@ class RunStore {
       };
 
   /// Whether a lost connection hid the end of the run the next send builds on.
-  bool get _lacksLatestRun {
+  /// A send would then leave its reply out of the conversation for good. Load
+  /// the thread again before sending.
+  bool get lacksLatestRun {
     final tip = _tipIndexOf(_records);
     if (tip < 0 || _records[tip].hasTerminal) return false;
     return _records[tip].runId == _lostRunId ||
         _isCutOffByConnection(_records[tip]);
   }
 
-  _LiveRun _begin(_Walk walk, RunRecord run) =>
-      _LiveRun(run.runId, walk, walk.begin(run));
-
   _LiveRun _liveRun(String runId) {
     if (_live case final live? when live.runId == runId) return live;
     final index = _indexOf(runId);
-    final live = _begin(_walkTo(index, _Plan(_records)), _records[index]);
+    final live = _walkTo(index, _leftOutOf(_records)).begin(_records[index]);
     _records[index].events.forEach(live.apply);
     return _live = live;
   }
@@ -447,6 +441,20 @@ RunRecord _merged(RunRecord held, RunRecord read) {
       : read;
 }
 
+/// [records] with the input of its tip as [read] has it, when what was held of
+/// that run is trimmed: a newer run that the backend never got gives the tip
+/// back to it.
+List<RunRecord> _withTipWhole(List<RunRecord> records, List<RunRecord> read) {
+  final tip = _tipIndexOf(records);
+  if (tip < 0) return records;
+  final held = records[tip];
+  final whole = read.firstWhereOrNull(
+    (run) => run.runId == held.runId && run.input.length > held.input.length,
+  );
+  if (whole != null) records[tip] = held.withInput(whole.input);
+  return records;
+}
+
 /// [records] with each run older than the tip trimmed, except one still live
 /// here: a run that resumes it is sent its whole input.
 List<RunRecord> _trimmed(List<RunRecord> records) {
@@ -459,73 +467,53 @@ List<RunRecord> _trimmed(List<RunRecord> records) {
 
 /// A run being folded here, on [walk], which stands just before its events.
 class _LiveRun {
-  _LiveRun(this.runId, this.walk, this.opened)
-      : fold = opened.fold,
-        pausedIn = opened.fold.streaming;
+  _LiveRun(this.walk, this.fold, {required this.questionId})
+      : opened = fold.conversation;
 
-  final String runId;
   final _Walk walk;
-  final _OpenedRun opened;
+
+  /// The thread as the run was sent it.
+  final Conversation opened;
+
+  /// The id of the message that started the run.
+  final String? questionId;
 
   RunFold fold;
 
-  /// The streaming state before the last event. A terminal event resets it,
-  /// and a run that then waits on a client tool keeps it.
-  StreamingState pausedIn;
+  String get runId => fold.runId;
 
   BaseEvent? apply(DecodeOutcome outcome) {
-    pausedIn = fold.streaming;
     final applied = fold.apply(outcome);
     fold = applied.fold;
     return applied.processed;
   }
 }
 
-/// A run about to be folded. `conversation` is the thread as it was sent it.
-typedef _OpenedRun = ({
-  Conversation conversation,
-  RunFold fold,
-  String? questionId,
-});
+/// The runs of [records] outside the conversation: those older than the tip
+/// whose output it was not sent.
+Set<String> _leftOutOf(List<RunRecord> records) {
+  final tip = _tipIndexOf(records);
+  if (tip < 0) return const {};
+  final given = _idsIn(records[tip].input);
+  return {
+    for (final run in records.take(tip))
+      if (_isLeftOut(run, given)) run.runId,
+  };
+}
 
-/// What a walk needs to know of every record before it takes the first.
-class _Plan {
-  _Plan(List<RunRecord> records) : _leftOut = _leftOutOf(records);
-
-  /// Runs outside the conversation.
-  final Set<String> _leftOut;
-
-  /// Whether a walk by this plan stands under [other] too.
-  bool agreesWith(_Plan other) =>
-      const SetEquality<String>().equals(_leftOut, other._leftOut);
-
-  /// The runs older than the tip whose output it was not sent.
-  static Set<String> _leftOutOf(List<RunRecord> records) {
-    final tip = _tipIndexOf(records);
-    if (tip < 0) return const {};
-    final given = _idsIn(records[tip].input);
-    return {
-      for (final run in records.take(tip))
-        if (_isLeftOut(run, given)) run.runId,
-    };
-  }
-
-  /// Whether the output of [run] is missing from a conversation holding the
-  /// ids [given]. Output with no id to look for is taken to be there, unless
-  /// the run was stopped or cut off here, because such output is never sent.
-  static bool _isLeftOut(RunRecord run, Set<String> given) {
-    final output = _outputIds(run.events);
-    return switch (run.localStatus) {
-      StreamingLocally() || WaitingOnClientTool() => false,
-      StoppedLocally() ||
-      CutOffLocally() when output.isEmpty =>
-        !run.hasTerminal,
-      StoppedLocally() ||
-      CutOffLocally() ||
-      null =>
-        output.isNotEmpty && !output.any(given.contains),
-    };
-  }
+/// Whether the output of [run] is missing from a conversation holding the
+/// ids [given]. Output with no id to look for is taken to be there, unless
+/// the run was stopped or cut off here, because such output is never sent.
+bool _isLeftOut(RunRecord run, Set<String> given) {
+  final output = _outputIds(run.events);
+  return switch (run.localStatus) {
+    StreamingLocally() || WaitingOnClientTool() => false,
+    StoppedLocally() || CutOffLocally() when output.isEmpty => !run.hasTerminal,
+    StoppedLocally() ||
+    CutOffLocally() ||
+    null =>
+      output.isNotEmpty && !output.any(given.contains),
+  };
 }
 
 /// Folds a thread's runs in order, once.
@@ -538,7 +526,7 @@ class _Walk {
   _Walk(
     this._threadId,
     this._base,
-    this.plan, {
+    this._leftOut, {
     required RunFoldObserver? told,
   })  : _told = told,
         _shown = Conversation(
@@ -556,23 +544,12 @@ class _Walk {
         _stateIncomplete = _base.aguiStateIncomplete,
         _warnings = {..._base.storedStateWarnings};
 
-  /// A walk that goes on from where [other] stands without moving it. It tells
-  /// no observer: [other]'s is told of the load it was given for.
-  _Walk.from(_Walk other)
-      : this._goingOn(other, told: null, untoldEnding: other._untoldEnding);
-
-  /// A walk that goes on from where [from] stands and tells [observer] of the
-  /// runs it takes, and of none before them.
-  _Walk.telling(RunFoldObserver observer, {required _Walk from})
-      : this._goingOn(from, told: observer, untoldEnding: null);
-
-  _Walk._goingOn(
-    _Walk other, {
-    required RunFoldObserver? told,
-    required RunEnding? untoldEnding,
-  })  : _threadId = other._threadId,
+  /// A walk that goes on from where [other] stands without moving it, and tells
+  /// [told] of the runs it takes, and of none before them.
+  _Walk.from(_Walk other, {required RunFoldObserver? told})
+      : _threadId = other._threadId,
         _base = other._base,
-        plan = other.plan,
+        _leftOut = other._leftOut,
         _told = told,
         _shown = other._shown,
         _shownQuestions = {...other._shownQuestions},
@@ -583,13 +560,14 @@ class _Walk {
         _warnings = {...other._warnings},
         _incomplete = {...other._incomplete},
         _covered = {...other._covered},
-        _previous = other._previous,
-        _untoldEnding = untoldEnding;
+        _previous = other._previous;
 
   final String _threadId;
   final ThreadHistory _base;
   final RunFoldObserver? _told;
-  _Plan plan;
+
+  /// Runs outside the conversation.
+  final Set<String> _leftOut;
 
   /// What the thread shows so far.
   Conversation _shown;
@@ -608,7 +586,8 @@ class _Walk {
   final Set<ThreadStateWarning> _warnings;
 
   /// Whether the state each run left to send is incomplete, which the state
-  /// sent to a run it is the parent of then is too.
+  /// sent to a run it is the parent of then is too. A run whose parent is not
+  /// here was sent the state of the run before it.
   Map<String, bool> _incomplete = {};
 
   /// How many messages of the transcript each run's usage counts. What a run
@@ -642,13 +621,12 @@ class _Walk {
     if (run.fetchError != null) {
       _showUnread(run);
     } else if (run.wasRead) {
-      final opened = begin(run);
-      final live = _LiveRun(run.runId, this, opened);
+      final live = begin(run);
       for (final outcome in run.events) {
         final processed = live.apply(outcome);
         _told?.eventFolded(live.fold, processed: processed);
       }
-      end(run, opened, live.fold, live.pausedIn);
+      end(run, live);
     } else if (run.wasSent) {
       _showAsked(run);
       _sendAsGiven(run);
@@ -689,7 +667,7 @@ class _Walk {
   }
 
   bool _wasSentIncompleteState(RunRecord run) =>
-      _incomplete[run.parentRunId] ?? _base.aguiStateIncomplete;
+      _incomplete[run.parentRunId] ?? _stateIncomplete;
 
   /// Shows what [run], which could not be read, was asked, and a tile in place
   /// of its reply.
@@ -711,7 +689,7 @@ class _Walk {
 
   /// Shows what [run] was asked, and starts its fold. [end] takes the fold
   /// back once its events are applied.
-  _OpenedRun begin(RunRecord run) {
+  _LiveRun begin(RunRecord run) {
     final waited = _runResumedBy(run);
     final question = _openingQuestion(run);
     _showQuestions(run, question);
@@ -741,20 +719,15 @@ class _Walk {
       _told?.runEnded(waited == null ? ending : RunEnding.waitingOnClientTool);
     }
     _told?.runStarted(fold, continuesTurn: waited != null);
-    return (conversation: opened, fold: fold, questionId: question?.id);
+    return _LiveRun(this, fold, questionId: question?.id);
   }
 
-  /// Takes back [folded], the fold of [run]'s events that [begin] started as
-  /// [opened], and records how the run ended. [pausedIn] is the streaming
-  /// state its terminal event reset.
-  void end(
-    RunRecord run,
-    _OpenedRun opened,
-    RunFold folded,
-    StreamingState pausedIn,
-  ) {
+  /// Takes back [live], the fold of [run]'s events that [begin] started, and
+  /// records how the run ended.
+  void end(RunRecord run, _LiveRun live) {
+    final opened = live.opened;
     final localStatus = run.localStatus;
-    final status = folded.conversation.status;
+    final status = live.fold.conversation.status;
     final hasTerminal = status is! Running;
     _untoldEnding = switch (localStatus) {
       StoppedLocally() => RunEnding.cancelled,
@@ -764,7 +737,7 @@ class _Walk {
       null => _storedEnding(status),
     };
 
-    var fold = folded;
+    var fold = live.fold;
     // A turn's sources resolve against the state its run ended with: a later
     // run clears the searches the turn's figures are read from.
     if (hasTerminal) {
@@ -772,7 +745,7 @@ class _Walk {
       // It ended by waiting on a client tool, and whatever ended the wait is
       // how the run ended.
       if (localStatus != null) {
-        fold = fold.pausedForClientTools(streaming: pausedIn);
+        fold = fold.pausedForClientTools();
       }
     }
     fold = switch (localStatus) {
@@ -796,21 +769,20 @@ class _Walk {
     // The backend sends the state that accounts for what a run streamed just
     // before its terminal event. One that receives a run's results without
     // that state, as haiku.rag does its evidence, can refuse the history.
-    final kept = hasTerminal || localStatus is StreamingLocally
-        ? ended
-        : opened.conversation;
+    final kept =
+        hasTerminal || localStatus is StreamingLocally ? ended : opened;
     _sendNext(
       run,
       transcript: kept.transcript,
       state: kept.aguiState,
       incomplete: kept.aguiStateIncomplete,
     );
-    final leftOut = plan._leftOut.contains(run.runId);
+    final leftOut = _leftOut.contains(run.runId);
     _covered[run.runId] = run.inputLength +
         (leftOut
             ? 0
             : kept.transcript.messages.length -
-                opened.conversation.transcript.messages.length);
+                opened.transcript.messages.length);
     _warnOnState(run, ended.aguiState);
 
     _shown = leftOut
@@ -818,7 +790,7 @@ class _Walk {
         : ended;
     // The fold dates the question from `RUN_STARTED`; a run stored without
     // one leaves it to the run's own time.
-    if ((opened.questionId, run.created) case (final id?, final created?)
+    if ((live.questionId, run.created) case (final id?, final created?)
         when localStatus is! StreamingLocally) {
       _shown = _shown.withMessageTime(id, created);
     }
@@ -826,7 +798,7 @@ class _Walk {
       fold: fold,
       waitsOnClientTool: status is Completed &&
           ended.toolCalls
-              .skip(opened.conversation.toolCalls.length)
+              .skip(opened.toolCalls.length)
               .any((call) => call.status == ToolCallStatus.pending),
     );
   }
@@ -892,8 +864,12 @@ class _Walk {
         },
       );
     }
+    final last = _lastUserMessage(run.input);
     for (final raw in run.input) {
       if (raw is! Map<String, dynamic> || !isUserMessage(raw)) continue;
+      // A message without an id is known by the run that asked it, which
+      // shows it.
+      if (_storedId(raw) == null && !identical(raw, last)) continue;
       final id = _userMessageId(raw, run.runId);
       if (!_shownQuestions.add(id)) continue;
       _shown = _shown.withAppendedMessage(
@@ -916,8 +892,7 @@ class _Walk {
       }
       return null;
     }
-    final id = raw['id'];
-    if (id is! String || id.isEmpty) {
+    if (_storedId(raw) == null) {
       _logger.warning(
         'replay: the user message initiating run ${run.runId} in thread '
         '$_threadId has no usable id; keying it to the run instead.',
@@ -1068,10 +1043,14 @@ Map<String, dynamic>? _lastUserMessage(List<Object?> input) =>
 
 /// The id of [raw], a user message in run [runId]'s input. A missing or blank
 /// one falls back to the run's id, which no two runs share.
-String _userMessageId(Map<String, dynamic> raw, String runId) {
-  final id = raw['id'];
-  return id is String && id.isNotEmpty ? id : 'user-$runId';
-}
+String _userMessageId(Map<String, dynamic> raw, String runId) =>
+    _storedId(raw) ?? 'user-$runId';
+
+/// The id [raw] was stored with, or null when it is missing or blank.
+String? _storedId(Map<String, dynamic> raw) => switch (raw['id']) {
+      final String id when id.isNotEmpty => id,
+      _ => null,
+    };
 
 /// Whether [input] ends with a tool message, as the input of a run that
 /// answers client tools does.

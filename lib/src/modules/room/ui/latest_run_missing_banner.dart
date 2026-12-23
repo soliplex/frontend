@@ -2,15 +2,18 @@ import 'package:flutter/material.dart';
 import 'package:soliplex_design/soliplex_design.dart';
 
 /// Reports that the thread's latest messages could not be loaded, and why.
-/// While a retry may load them, the thread takes no message.
 class LatestRunMissingBanner extends StatefulWidget {
   const LatestRunMissingBanner({
     required this.reason,
+    required this.shutsThread,
     required this.onRetry,
     super.key,
   });
 
   final String reason;
+
+  /// Whether the thread takes no message until a retry.
+  final bool shutsThread;
 
   /// Loads the thread again. Completes when the load ends, whether or not it
   /// succeeded. Null when loading again cannot help.
@@ -52,10 +55,10 @@ class _LatestRunMissingBannerState extends State<LatestRunMissingBanner> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  onRetry == null
-                      ? "Couldn't load the latest messages."
-                      : "Couldn't load the latest messages. Retry to continue "
-                          'this thread.',
+                  widget.shutsThread
+                      ? "Couldn't load the latest messages. Retry to continue "
+                          'this thread.'
+                      : "Couldn't load the latest messages.",
                   style: style,
                 ),
                 Text(widget.reason, style: style),

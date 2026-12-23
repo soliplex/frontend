@@ -291,32 +291,15 @@ class RunOrchestrator {
   void cancelRun() {
     _guardNotDisposed();
     switch (_currentState) {
-      case final RunningState running:
+      case RunningState(:final threadKey, :final runId) ||
+            ToolYieldingState(:final threadKey, :final runId):
+        // While yielding, a pending `_resumeStream` may be awaiting
+        // `_llmProvider.startRun` with the live cancel token. Cancel the token
+        // + cleanup so that await aborts before `_subscribeToStream` fires and
+        // overwrites the CancelledState we set below.
         _cancelToken?.cancel();
         _cleanup();
-        _setState(
-          CancelledState.duringRun(
-            threadKey: running.threadKey,
-            runId: running.runId,
-            conversation: _recordStopped(running.runId),
-          ),
-        );
-      case final ToolYieldingState yielding:
-        // A pending `_resumeStream` may be awaiting `_llmProvider.startRun`
-        // with the live cancel token. Cancel the token + cleanup so that
-        // await aborts before `_subscribeToStream` fires and overwrites
-        // the CancelledState we set below.
-        _cancelToken?.cancel();
-        _cleanup();
-        _setState(
-          CancelledState.duringRun(
-            threadKey: yielding.threadKey,
-            runId: yielding.runId,
-            // A yielding run withdrew its completion candidate; stopping here
-            // ends it for real, so it parks one again as a cancel.
-            conversation: _recordStopped(yielding.runId),
-          ),
-        );
+        _endStopped(threadKey, runId);
       case IdleState():
         // `_initializeStream` wires `_cancelToken` before awaiting
         // `startRun`, so an Idle state with `_runToCompletionActive` and
@@ -420,7 +403,7 @@ class RunOrchestrator {
     _cancelToken = null;
     final ended = _currentState;
     if (ended is ToolYieldingState) {
-      _cancelledFromYielding(ended.threadKey, ended);
+      _endStopped(ended.threadKey, ended.runId);
     } else {
       _completeTerminalOnDispose();
     }
@@ -594,7 +577,7 @@ class RunOrchestrator {
       } on Object catch (e, stackTrace) {
         if (_waitEnded) return _currentState;
         if (e is CancelledException || e is CancellationError) {
-          return _cancelledFromYielding(key, state);
+          return _endStopped(key, state.runId);
         }
         return _failToolExecution(key, state, e, stackTrace);
       }
@@ -663,24 +646,50 @@ class RunOrchestrator {
     _openRun(yielding.threadKey, handle, conversation);
   }
 
-  /// Transitions to [CancelledState] from a tool-yielding context.
+  /// Ends run [runId] as stopped here, in the store and in the state.
   ///
-  /// Mirrors the `_failX` helpers: fires the state through `_setState` so
-  /// `stateChanges` observers see the terminal transition. A no-op
-  /// constructor would leave `_currentState` at `ToolYieldingState`,
-  /// so `AgentSession._completeWith` would never run and `result` would
-  /// hang.
-  CancelledState _cancelledFromYielding(
-    ThreadKey key,
-    ToolYieldingState state,
-  ) {
-    final cancelled = CancelledState.duringRun(
-      threadKey: key,
-      runId: state.runId,
-      conversation: _recordStopped(state.runId),
+  /// Goes through [_setState] so observers of [stateChanges] see the ending;
+  /// without it the session's `result` would hang. A run that waited on a
+  /// client tool withdrew its completion candidate, so this parks one as a
+  /// cancel.
+  RunState _endStopped(ThreadKey key, String runId) {
+    _setState(
+      CancelledState.duringRun(
+        threadKey: key,
+        runId: runId,
+        conversation: _recordStopped(runId),
+      ),
     );
-    _setState(cancelled);
-    return cancelled;
+    return _currentState;
+  }
+
+  /// Ends run [runId] as failed here with [detail], in the store and in the
+  /// state. [connectionLost] says whether a lost connection is why.
+  ///
+  /// Every exit from a wait on a client tool but a resume or a reset ends the
+  /// waiting run and has to say so. A run that ended recording nothing has no
+  /// tile to render the work the user watched it do, and reads to the thread
+  /// as a run still in flight.
+  RunState _endCutOff(
+    ThreadKey key,
+    String runId, {
+    required FailureReason reason,
+    required String detail,
+    bool connectionLost = false,
+  }) {
+    _setState(
+      FailedState.duringRun(
+        threadKey: key,
+        runId: runId,
+        reason: reason,
+        error: detail,
+        conversation: _recordLocalStatus(
+          runId,
+          CutOffLocally(detail, connectionLost: connectionLost),
+        ),
+      ),
+    );
+    return _currentState;
   }
 
   /// Returns a [FailedState] for an error thrown by the tool executor.
@@ -695,16 +704,12 @@ class RunOrchestrator {
       error: error,
       stackTrace: stackTrace,
     );
-    final detail = _messageOf(error);
-    final failed = FailedState.duringRun(
-      threadKey: key,
-      runId: state.runId,
+    return _endCutOff(
+      key,
+      state.runId,
       reason: FailureReason.toolExecutionFailed,
-      error: detail,
-      conversation: _recordCutOff(state.runId, detail),
+      detail: _messageOf(error),
     );
-    _setState(failed);
-    return failed;
   }
 
   /// Returns a [FailedState] for an error thrown while resuming the run
@@ -718,52 +723,26 @@ class RunOrchestrator {
     StackTrace stackTrace,
   ) {
     _logger.error('Resume run failed', error: error, stackTrace: stackTrace);
-    final detail = _messageOf(error);
-    final failed = FailedState.duringRun(
-      threadKey: key,
-      runId: state.runId,
+    return _endCutOff(
+      key,
+      state.runId,
       reason: classifyError(error),
-      error: detail,
-      conversation: _recordCutOff(state.runId, detail),
+      detail: _messageOf(error),
     );
-    _setState(failed);
-    return failed;
   }
 
   /// Returns a [FailedState] when the tool depth limit is exceeded.
-  RunState _failDepthExceeded(ThreadKey key, ToolYieldingState state) {
-    final detail = 'Tool depth limit exceeded ($_maxToolDepth)';
-    final failed = FailedState.duringRun(
-      threadKey: key,
-      runId: state.runId,
-      reason: FailureReason.toolExecutionFailed,
-      error: detail,
-      conversation: _recordCutOff(state.runId, detail),
-    );
-    _setState(failed);
-    return failed;
-  }
+  RunState _failDepthExceeded(ThreadKey key, ToolYieldingState state) =>
+      _endCutOff(
+        key,
+        state.runId,
+        reason: FailureReason.toolExecutionFailed,
+        detail: 'Tool depth limit exceeded ($_maxToolDepth)',
+      );
 
   /// The conversation with a record that run [runId] was stopped here.
   Conversation _recordStopped(String runId) =>
       _recordLocalStatus(runId, StoppedLocally(DateTime.timestamp()));
-
-  /// The conversation with a record that run [runId] failed here with
-  /// [detail], and whether a [connectionLost] is why.
-  ///
-  /// Every exit from a wait on a client tool but a resume or a reset ends the
-  /// waiting run and has to say so. A run that ended recording nothing has no
-  /// tile to render the work the user watched it do, and reads to the thread
-  /// as a run still in flight.
-  Conversation _recordCutOff(
-    String runId,
-    String detail, {
-    bool connectionLost = false,
-  }) =>
-      _recordLocalStatus(
-        runId,
-        CutOffLocally(detail, connectionLost: connectionLost),
-      );
 
   /// The conversation once [localStatus] is what this app did with run
   /// [runId], null when the run's own events say how it ended.
@@ -1099,14 +1078,13 @@ class RunOrchestrator {
       return;
     }
     final runId = running.runId;
-    final pausedIn = _runs.foldOf(runId).streaming;
     final event = _runs.add(runId, outcome);
     _observer?.eventFolded(_runs.foldOf(runId), processed: event);
     if (event == null) {
       _setState(_running(running.threadKey, runId));
       return;
     }
-    _mapEventResult(running, event, pausedIn: pausedIn);
+    _mapEventResult(running, event);
     if (!_baseEventController.isClosed) {
       _baseEventController.add(event);
     }
@@ -1129,16 +1107,10 @@ class RunOrchestrator {
     }
   }
 
-  /// Publishes what [event], just folded in, did to the run. [pausedIn] is
-  /// the streaming state before it, which a run that yields to a client tool
-  /// keeps.
-  void _mapEventResult(
-    RunningState previous,
-    BaseEvent event, {
-    required StreamingState pausedIn,
-  }) {
+  /// Publishes what [event], just folded in, did to the run.
+  void _mapEventResult(RunningState previous, BaseEvent event) {
     if (event is RunFinishedEvent) {
-      _handleRunFinished(previous, pausedIn);
+      _handleRunFinished(previous);
       return;
     }
     if (event is RunErrorEvent) {
@@ -1158,7 +1130,7 @@ class RunOrchestrator {
     _setState(_running(previous.threadKey, previous.runId));
   }
 
-  void _handleRunFinished(RunningState previous, StreamingState pausedIn) {
+  void _handleRunFinished(RunningState previous) {
     _receivedTerminalEvent = true;
     // Leave `_subscription` set so `_subscribeToStream` cancels it on
     // resume. Nulling here would silently leak the prior subscription on
@@ -1170,18 +1142,16 @@ class RunOrchestrator {
         _extractPendingTools(_runs.foldOf(previous.runId).conversation);
     if (pendingTools.isNotEmpty) {
       _runs.setLocalStatus(previous.runId, const WaitingOnClientTool());
+      final paused =
+          _runs.foldOf(previous.runId).resolveTurn().pausedForClientTools();
       _setState(
         ToolYieldingState(
           threadKey: previous.threadKey,
           runId: previous.runId,
-          streaming: pausedIn,
+          streaming: paused.streaming,
           // The run's own, as while it streams: the run that resumes it is
           // sent this, and the thread can hold a newer run from elsewhere.
-          conversation: _runs
-              .foldOf(previous.runId)
-              .resolveTurn()
-              .pausedForClientTools(streaming: pausedIn)
-              .conversation,
+          conversation: paused.conversation,
           pendingToolCalls: pendingTools,
           toolDepth: _toolDepth,
         ),
@@ -1205,15 +1175,11 @@ class RunOrchestrator {
     if (running is! RunningState) return;
     _cleanup();
     _logger.warning('Stream ended without terminal event');
-    final detail = _runs.foldOf(running.runId).cutOffDetail;
-    _setState(
-      FailedState.duringRun(
-        threadKey: running.threadKey,
-        runId: running.runId,
-        reason: FailureReason.streamEndedEarly,
-        error: detail,
-        conversation: _recordCutOff(running.runId, detail),
-      ),
+    _endCutOff(
+      running.threadKey,
+      running.runId,
+      reason: FailureReason.streamEndedEarly,
+      detail: _runs.foldOf(running.runId).cutOffDetail,
     );
   }
 
@@ -1223,29 +1189,16 @@ class RunOrchestrator {
     if (running is! RunningState) return;
     _cleanup();
     if (error is CancelledException || error is CancellationError) {
-      _setState(
-        CancelledState.duringRun(
-          threadKey: running.threadKey,
-          runId: running.runId,
-          conversation: _recordStopped(running.runId),
-        ),
-      );
+      _endStopped(running.threadKey, running.runId);
       return;
     }
-    final reason = classifyError(error);
     _logger.error('Run failed', error: error, stackTrace: stackTrace);
-    _setState(
-      FailedState.duringRun(
-        threadKey: running.threadKey,
-        runId: running.runId,
-        reason: reason,
-        error: _messageOf(error),
-        conversation: _recordCutOff(
-          running.runId,
-          _messageOf(error),
-          connectionLost: error is NetworkException,
-        ),
-      ),
+    _endCutOff(
+      running.threadKey,
+      running.runId,
+      reason: classifyError(error),
+      detail: _messageOf(error),
+      connectionLost: error is NetworkException,
     );
   }
 

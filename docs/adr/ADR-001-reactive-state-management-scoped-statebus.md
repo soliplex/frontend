@@ -221,27 +221,27 @@ flowchart LR
     subgraph CALLERS["External callers"]
         UI["UI 'new thread' button"]
         History["Thread history fetch"]
-        Session["spawn() / _captureThreadHistory()"]
+        Session["AgentSession / RunOrchestrator"]
     end
 
     subgraph RUNTIME["AgentRuntime"]
         States[("_threadStates<br/>Map of ThreadKey to ThreadState")]
-        Seed["seedThreadState(key, ...)<br/>seedThreadHistory(key, ...)"]
+        Seed["seedThreadState(key, ...)"]
     end
 
     subgraph TS["ThreadState (per thread)"]
         Bus["StateBus bus<br/>(survives session boundary)"]
-        Hist["ThreadHistory? history<br/>(messages + aguiState)"]
+        Runs["RunStore runs<br/>(one record per run)"]
     end
 
     UI -- "seedThreadState(key, agui)" --> Seed
-    History -- "seedThreadHistory(key, hist)" --> Seed
-    Session -- "_threadStates[key]?.history" --> States
-    Session -. "captureThreadHistory" .-> States
+    History -- "load(read)" --> TS
+    Session -- "reads the next send, adds events" --> Runs
+    Session -- "setAgentState" --> Bus
 
     Seed --> States
     States --> Bus
-    States --> Hist
+    States --> Runs
 ```
 
 `AgentSession` accesses its thread's bus through a plain (non-cached) getter:
@@ -249,9 +249,6 @@ flowchart LR
 ```dart
 StateBus get bus => _runtime.ensureThreadState(threadKey).bus;
 ```
-
-Late-evaluated — a session that never reads `bus` never causes a `StateBus`
-to be allocated.
 
 ### Layer 3 — Consumption: `StateProjection<S>`
 
@@ -287,29 +284,24 @@ latent multi-room collision bug (two rooms issuing the same `threadId` no
 longer collide) and provides a future-safe foundation for multi-server and
 multi-room runtimes.
 
-### 3.2 `@immutable ThreadState` with a mutable `bus`
+### 3.2 One `ThreadState` per thread
 
 ```dart
-@immutable
 class ThreadState {
-  ThreadState({StateBus? bus, this.history}) : bus = bus ?? StateBus();
+  ThreadState(String threadId) : runs = RunStore(threadId);
 
-  final StateBus bus;
-  final ThreadHistory? history;
-
-  ThreadState withHistory(ThreadHistory? next) =>
-      ThreadState(bus: bus, history: next);
+  final StateBus bus = StateBus();
+  final RunStore runs;
+  String? unusedInitialRunId;
 
   void dispose() => bus.dispose();
 }
 ```
 
-The container is value-typed; the bus inside it is mutable. `withHistory`
-returns a new container with updated history while **preserving the same
-`bus` instance**. This is a load-bearing invariant: any code path that
-constructed a fresh `ThreadState` for an existing key would silently destroy
-all live signal subscriptions. The `@immutable` annotation and
-`withHistory` pattern make the safe update path the only obvious one.
+The bus and the store are created with the container and never replaced. This is
+a load-bearing invariant: any code path that constructed a fresh `ThreadState`
+for an existing key would silently destroy all live signal subscriptions.
+`AgentRuntime.ensureThreadState` is the only place that creates one.
 
 ### 3.3 `ensureThreadState` vs `threadStateOf`
 
@@ -435,9 +427,8 @@ surface, projection, or widget code.**
 and never re-evaluated. `bus` is a plain getter — it resolves through
 `_runtime.ensureThreadState(threadKey).bus` on every call.
 
-In production this is safe because `ThreadState.withHistory` always preserves
-the same `bus` instance — the runtime never replaces a `ThreadState` with a
-fresh one for an existing key. But the safety is contractual, not mechanical.
+In production this is safe because a `ThreadState` keeps one `bus` for life, and
+the runtime never replaces a `ThreadState` with a fresh one for an existing key. But the safety is contractual, not mechanical.
 A future code path that constructed a new `ThreadState` for an existing key
 would silently strand `agentState` on a disposed bus while `_onStateChange`
 writes into the new one, with no compile-time or runtime error at the point
@@ -532,7 +523,7 @@ computed-signal model supports projection composition natively.
 | State write path | `AgentSession._onStateChange` → `_aguiStateOf` → `bus.setAgentState` |
 | Per-session read path | `session.agentState` = `bus.agentState` (direct alias, `late final`) |
 | Transport | `StateBus` (per-thread, owned by `ThreadState`) |
-| Container | `@immutable ThreadState` — value-typed wrapper, mutable bus inside |
+| Container | `ThreadState` — one per thread, holding its bus and its `RunStore` |
 | Bus owner | `AgentRuntime` via `_threadStates: Map<ThreadKey, ThreadState>` |
 | Map key | `ThreadKey` record `(serverId, roomId, threadId)` — value-equality safe |
 | Projection | `StateProjection<S>` (pure, tolerant, idempotent) |
@@ -540,4 +531,4 @@ computed-signal model supports projection composition natively.
 | Disposal contract | `AgentRuntime.dispose()` cascades → `ThreadState.dispose()` → `bus.dispose()` |
 | State correctness guarantee | Exhaustive sealed-class switch in `_aguiStateOf` feeds bus on every transition |
 | Cross-scope composition | Opt-in; caller accepts dual-lifetime risk |
-| RAII substitute | Ownership-based discovery + `@immutable ThreadState.withHistory` invariant |
+| RAII substitute | Ownership-based discovery + one `ThreadState` per thread |

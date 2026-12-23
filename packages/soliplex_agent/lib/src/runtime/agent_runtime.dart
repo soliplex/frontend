@@ -141,7 +141,7 @@ class AgentRuntime {
     Map<String, dynamic> aguiState,
   ) {
     if (aguiState.isEmpty) return;
-    final state = _threadStateFor(key);
+    final state = ensureThreadState(key);
     state.bus.setAgentState(aguiState);
     state.runs.merge(
       RunStore.holding(
@@ -150,12 +150,6 @@ class AgentRuntime {
       ),
     );
   }
-
-  /// Returns the per-thread state for [key], creating a fresh
-  /// [ThreadState] if none has been registered yet. Internal helper —
-  /// callers outside the runtime use [ensureThreadState].
-  ThreadState _threadStateFor(ThreadKey key) =>
-      _threadStates[key] ??= ThreadState(key.threadId);
 
   /// Returns the per-thread state for [key], or `null` if no state has
   /// been registered. Read-only public accessor for consumers that
@@ -166,7 +160,8 @@ class AgentRuntime {
   /// been registered yet. Used by [AgentSession.bus] to ensure a
   /// session always has a bus to write into, even when no prior
   /// `seedThreadState` call has happened.
-  ThreadState ensureThreadState(ThreadKey key) => _threadStateFor(key);
+  ThreadState ensureThreadState(ThreadKey key) =>
+      _threadStates[key] ??= ThreadState(key.threadId);
 
   /// Spawns a new agent session.
   ///
@@ -177,6 +172,9 @@ class AgentRuntime {
   /// When [parent] is provided, the new session is registered as a child
   /// of that parent. Cancelling or disposing the parent will cascade to
   /// all children.
+  ///
+  /// A thread takes one session at a time: one spawned while another runs in
+  /// [threadId] is sent the turn that one has so far.
   ///
   /// With [a2uiUserAction], the session answers what the user did on an A2UI
   /// surface in [threadId], and [prompt] must be empty: see
@@ -203,7 +201,7 @@ class AgentRuntime {
       ephemeral: ephemeral,
       depth: depth,
     );
-    final thread = _threadStateFor(key);
+    final thread = ensureThreadState(key);
     final existingRunId = thread.unusedInitialRunId;
     thread.unusedInitialRunId = null;
     if (existingRunId != null) {
@@ -404,7 +402,7 @@ class AgentRuntime {
       seedThreadState(key, initialAguiState);
     }
     if (threadInfo.hasInitialRun) {
-      _threadStateFor(key).unusedInitialRunId = threadInfo.initialRunId;
+      ensureThreadState(key).unusedInitialRunId = threadInfo.initialRunId;
     }
     return key;
   }
@@ -429,7 +427,7 @@ class AgentRuntime {
       llmProvider: _llmProvider,
       toolRegistry: toolRegistry,
       logger: _logger,
-      runs: ephemeral ? _ephemeralRuns(key) : _threadStateFor(key).runs,
+      runs: ephemeral ? _ephemeralRuns(key) : ensureThreadState(key).runs,
       forwardedProps: _forwardedProps,
     );
     return AgentSession(

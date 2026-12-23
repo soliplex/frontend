@@ -115,23 +115,21 @@ flowchart LR
    - A run that failed, was stopped, or was left out of the conversation
      shows its outcome beside the reply that survives (`eb839986`). `ErrorMessage` is only for a `RUN_ERROR` before the run
      began.
-7. **History is authoritative only for the runs it read, and only once it
-   read the turn's last run.**
-   - On return to a thread, the view restores what the registry holds, then
-     always fetches.
-   - For each run the fetch read, history wins. The view keeps its own copy
-     of runs history has not stored yet (`setAside`).
-   - A turn is taken from history only once the fetch read the turn's last
-     run. A run that waited on a client tool, read without the run that
-     resumed it, would otherwise end the turn early (`0f67979b`).
-   - History reads no run the backend has not finished. It reports the
-     thread's newest run, if still going, sent a message, and not repeating
-     a message the thread already holds (§5, item 5), as
-     `ThreadHistory.runInProgress`, and the view follows it as a live run
+7. **A thread has one record per run, in its `RunStore`.**
+   - `ThreadState` holds the store, which outlives views and sessions. The
+     screen and the next send are both read from it.
+   - On return to a thread, the view shows what the store holds, then always
+     fetches.
+   - A load is merged one run at a time, and the record that says more wins
+     (`RunRecord.rank`): a run live here, then one read to its end, then one
+     stopped or cut off here.
+   - A load reads no events of a run the backend has not finished. The newest
+     run, if still going and sent a message, is
+     `ThreadHistory.runInProgressId`, and the view follows it as a live run
      (`AgentRuntime.follow`): the same fold, states, tile and registry entry,
      from the run's first stored event. It is not followed while a session
-     holds the thread, nor once the view holds how it ended: a run stopped
-     here goes on until the backend finishes it.
+     holds the thread, nor when it was stopped here: a stopped run goes on
+     until the backend finishes it.
 8. **Runs outlive views.** `RunRegistry` holds sessions by `ThreadKey` and
    captures terminal outcomes, "because a view unmounts. A run that fails
    after the user navigates away must still be recorded". Only the cancel
@@ -270,10 +268,10 @@ What was tried, and why it was replaced:
 | **Claimed / unclaimed band** | Keyed by the message that spoke for it, or by `noResponseMessageId(runId)` before one does. "Claim" means only a band being taken. |
 | **Tile** | A `RenderedTile` (message, band, `besideReply`). |
 | **Band-capable** | A tile that may host a band: an assistant text message, a `NoResponseTile`, or a loading tile, provided it is not `besideReply`. |
-| **besideReply** | A failed run's outcome shown after its surviving reply; hosts no band. |
+| **besideReply** | The outcome of a run that failed, was stopped or was left out of the conversation, shown after its surviving reply; hosts no band. |
 | **Drop tile** | `DroppedEventMessage`: a failure recorded at its position in the run. |
 | **Dropped band** | A band `layOutTimeline` could place nowhere; a defect, logged once. |
-| **setAside** | Runs history read while the view keeps its own copy. |
+| **Run record** | A `RunRecord`: what one run was sent and what it streamed, read from the backend or streamed here. |
 
 Retired terms: "orphan" (now "superseded" or "standalone"), "synthesis" and
 the no-response synthesis gate, `runErrorMessageId`, `seedHistorical`, and

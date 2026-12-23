@@ -726,6 +726,26 @@ void main() {
       expect(composerEnabled(tester), isFalse);
     });
 
+    testWidgets('takes a message when the backend failed the load',
+        (tester) async {
+      runtimeManager.getRuntime(entry.connection).ensureThreadState(
+        (
+          serverId: entry.connection.serverId,
+          roomId: 'room-1',
+          threadId: 'thread-1',
+        ),
+      ).load(threadWithFinishedRun(lacking: false), observer: null);
+      api.nextThreadHistoryError =
+          const ApiException(message: 'HTTP 500', statusCode: 500);
+
+      await openThread(tester);
+
+      expect(find.text("Couldn't load the latest messages."), findsOneWidget);
+      expect(find.text('HTTP 500'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(composerEnabled(tester), isTrue);
+    });
+
     testWidgets(
         'says why, and offers no retry, when a retry cannot load the thread',
         (tester) async {
@@ -780,6 +800,47 @@ void main() {
       expect(find.text('From elsewhere'), findsNothing);
 
       api.threadRunsGate!.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.text('From elsewhere'), findsOneWidget);
+      expect(find.byType(UnreadDivider), findsOneWidget);
+    });
+
+    testWidgets(
+        'marks what a retry adds as new after the backend failed the load',
+        (tester) async {
+      SharedPreferences.setMockInitialValues(const {});
+      entry = createTestServerEntry(api: api, auth: authWithIdentity());
+      await ThreadAnchorStorage.saveRoom(
+        serverId: entry.serverId,
+        userId: testUserIdentity,
+        roomId: 'room-1',
+        anchors: const {'thread-1': 'a-1'},
+      );
+      final held = threadWithFinishedRun(lacking: false);
+      runtimeManager.getRuntime(entry.connection).ensureThreadState(
+        (
+          serverId: entry.connection.serverId,
+          roomId: 'room-1',
+          threadId: 'thread-1',
+        ),
+      ).load(held, observer: null);
+      api.nextThreadRuns = RunStore('thread-1', records: [
+        ...held.records,
+        ...threadWithRunInProgress(
+          runId: 'run-2',
+          question: UserMessage(id: 'u-2', content: 'From elsewhere'),
+        ).records,
+      ]);
+      api.nextThreadHistoryError =
+          const ApiException(message: 'HTTP 500', statusCode: 500);
+
+      await openThread(tester);
+      expect(find.text('Hi there'), findsOneWidget);
+      expect(find.text('From elsewhere'), findsNothing);
+
+      api.nextThreadHistoryError = null;
+      await tester.tap(find.text('Retry'));
       await tester.pumpAndSettle();
 
       expect(find.text('From elsewhere'), findsOneWidget);

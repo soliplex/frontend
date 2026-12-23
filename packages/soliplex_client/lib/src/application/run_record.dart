@@ -110,7 +110,7 @@ class RunRecord {
   /// When the backend created it, or null when it does not say.
   final DateTime? created;
 
-  /// Whether the backend finished it.
+  /// Whether the backend had finished it when a load read it.
   final bool finished;
 
   /// What this app did with it, or null when its events say all there is.
@@ -155,9 +155,21 @@ class RunRecord {
         null => finished ? 1 : 0,
       };
 
-  /// This run with its stream open here, from its first event.
-  RunRecord toOpened() =>
-      _copyWith(localStatus: const StreamingLocally(), events: []);
+  /// This run with its stream open here, from its first event. What a load read
+  /// of it is dropped, so a stream that ends early leaves it to be read again.
+  RunRecord toOpened() => RunRecord._(
+        runId: runId,
+        parentRunId: parentRunId,
+        input: input,
+        inputLength: inputLength,
+        state: state,
+        events: List.empty(growable: true),
+        created: created,
+        finished: false,
+        localStatus: const StreamingLocally(),
+        fetchError: null,
+        fetchStackTrace: null,
+      );
 
   /// This run with [localStatus] as what this app did with it.
   RunRecord withLocalStatus(LocalRunStatus? localStatus) =>
@@ -176,6 +188,10 @@ class RunRecord {
     if (own.length == input.length) return this;
     return _copyWith(localStatus: localStatus, input: List.unmodifiable(own));
   }
+
+  /// This run with [input], its whole input.
+  RunRecord withInput(List<Object?> input) =>
+      _copyWith(localStatus: localStatus, input: input);
 
   RunRecord _copyWith({
     required LocalRunStatus? localStatus,

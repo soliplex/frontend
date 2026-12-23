@@ -799,47 +799,69 @@ void main() {
       expect(state.canSend.value, isTrue);
     });
 
-    for (final error in [
-      const NetworkException(message: 'offline'),
-      const ApiException(message: 'HTTP 500', statusCode: 500),
-      const ApiException(message: 'HTTP 429', statusCode: 429),
+    test('takes nothing after a lost connection, until a retry loads it',
+        () async {
+      api.nextThreadHistoryError = const NetworkException(message: 'offline');
+      final state = reopened(api);
+      await pumpEventQueue();
+      expect(state.messages.value, isA<MessagesLoaded>());
+      expect(state.missingLatest.value?.canRetry, isTrue);
+      expect(state.missingLatest.value?.reason, 'offline');
+      expect(state.canSend.value, isFalse);
+
+      api
+        ..nextThreadHistoryError = null
+        ..nextThreadRuns = threadWithFinishedRun(lacking: false);
+      await state.refresh();
+      expect(state.canSend.value, isTrue);
+      expect(state.missingLatest.value, isNull);
+    });
+
+    for (final (error, canRetry) in [
+      (const ApiException(message: 'HTTP 500', statusCode: 500), true),
+      (const ApiException(message: 'HTTP 429', statusCode: 429), true),
+      (
+        const PermissionDeniedException(message: 'Forbidden', statusCode: 403),
+        false,
+      ),
+      (const NotFoundException(message: 'No such room'), false),
+      (const MalformedResponseException(message: 'Bad shape'), false),
     ]) {
-      test('takes nothing after "${error.message}", until a retry loads it',
-          () async {
+      test(
+          'takes messages after "${error.message}", and offers '
+          '${canRetry ? 'a' : 'no'} retry', () async {
         api.nextThreadHistoryError = error;
         final state = reopened(api);
         await pumpEventQueue();
-        expect(state.messages.value, isA<MessagesLoaded>());
-        expect(state.missingLatest.value?.canRetry, isTrue);
-        expect(state.missingLatest.value?.reason, error.message);
-        expect(state.canSend.value, isFalse);
-
-        api
-          ..nextThreadHistoryError = null
-          ..nextThreadRuns = threadWithFinishedRun(lacking: false);
-        await state.refresh();
-        expect(state.canSend.value, isTrue);
-        expect(state.missingLatest.value, isNull);
-      });
-    }
-
-    for (final error in [
-      const PermissionDeniedException(message: 'Forbidden', statusCode: 403),
-      const NotFoundException(message: 'No such room'),
-      const MalformedResponseException(message: 'Bad shape'),
-    ]) {
-      test('takes messages after "${error.message}", which no retry fixes',
-          () async {
-        api.nextThreadHistoryError = error;
-        final state = reopened(api);
-        await pumpEventQueue();
 
         expect(state.messages.value, isA<MessagesLoaded>());
-        expect(state.missingLatest.value?.canRetry, isFalse);
+        expect(state.missingLatest.value?.canRetry, canRetry);
         expect(state.missingLatest.value?.reason, error.message);
         expect(state.canSend.value, isTrue);
       });
     }
+
+    test(
+        'takes nothing when its load lost the connection and the session it '
+        'came back to ended before its run', () async {
+      final session = _FakeAgentSession();
+      registry.register(_threadKey, session);
+      api.nextThreadHistoryError = const NetworkException(message: 'offline');
+      final state = reopened(api);
+      await pumpEventQueue();
+
+      session.emit(
+        const FailedState.preRun(
+          threadKey: _threadKey,
+          reason: FailureReason.networkLost,
+          error: 'offline',
+        ),
+      );
+      await pumpEventQueue();
+
+      expect(state.canSend.value, isFalse);
+      expect(state.missingLatest.value?.canRetry, isTrue);
+    });
   });
 
   test('streamingState and sessionState are null when idle', () async {
@@ -4527,6 +4549,44 @@ void main() {
           expect(state.canSend.value, isTrue);
         });
 
+        for (final error in [
+          const PermissionDeniedException(message: 'No', statusCode: 403),
+          const ApiException(message: 'HTTP 500', statusCode: 500),
+        ]) {
+          test(
+              'gives back a message whose run could not start after a refresh '
+              'ended in "${error.message}"', () async {
+            api.nextThreadHistoryError = error;
+            await state.refresh();
+            expect(state.canSend.value, isTrue);
+
+            // No run can be created, so the send fails before anything is
+            // sent.
+            await state.sendMessage([TextPart('Next')], runtime);
+            await pumpEventQueue();
+
+            expect(state.lastSendError.value?.unsentText, 'Next');
+            expect(state.missingLatest.value?.reason, error.message);
+            expect(state.canSend.value, isTrue);
+          });
+        }
+
+        test(
+            'shows no error when the thread is opened again after a refresh '
+            'read it', () async {
+          api.nextThreadRuns = threadWithFinishedRun(
+            lacking: false,
+            runId: 'run-2',
+          );
+          await state.refresh();
+          state.dispose();
+
+          await open(api.nextThreadRuns!);
+
+          expect(texts(), ['Hello', 'Hi there']);
+          expect(state.lastSendError.value, isNull);
+        });
+
         test('is followed again when a refresh finds it still going', () async {
           unawaited(streams.followed.close());
           streams.followed = StreamController<DecodeOutcome>();
@@ -4721,6 +4781,24 @@ void main() {
       final loaded = state.messages.value as MessagesLoaded;
       expect(loaded.runOutcomes, isNot(contains('run-1')));
       expect(skipped(), [(runId: 'run-1', reason: 'viewClosed')]);
+
+      for (final event in <BaseEvent>[
+        RunStartedEvent(threadId: 'thread-1', runId: 'run-1'),
+        const TextMessageStartEvent(messageId: 'reply'),
+        const TextMessageContentEvent(messageId: 'reply', delta: 'Hello'),
+        const TextMessageEndEvent(messageId: 'reply'),
+        const RunFinishedEvent(threadId: 'thread-1', runId: 'run-1'),
+      ]) {
+        streams.followed.add(DecodedEvent(event, const {}));
+      }
+      await pumpEventQueue();
+      expect(
+        [
+          for (final m in (state.messages.value as MessagesLoaded).messages)
+            if (m is TextMessage) m.text,
+        ],
+        ['Hi', 'Hello'],
+      );
     });
   });
 

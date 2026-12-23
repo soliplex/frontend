@@ -96,8 +96,7 @@ class RoomState {
   final void Function(String? threadId)? onNavigateToThread;
 
   /// Invoked after a thread's history loads, so the host can react to the
-  /// fetched state (e.g. hydrate the document filter). Fires in addition to
-  /// the internal runtime seeding below.
+  /// fetched state (e.g. hydrate the document filter).
   final void Function(String threadId, ThreadHistory history)? onHistoryLoaded;
 
   /// Snapshot of the registry's active keys, to detect active→terminal

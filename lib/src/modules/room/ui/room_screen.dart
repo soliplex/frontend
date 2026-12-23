@@ -3577,7 +3577,8 @@ class _RoomScreenState extends State<RoomScreen> {
                                 messageStates: messageStates,
                                 streamingState: streaming,
                                 unreadBoundary: _anchorTracker.boundary,
-                                mayLackLatest: !takesMessages,
+                                mayLackLatest: !takesMessages ||
+                                    (missingLatest?.canRetry ?? false),
                                 executionTrackers: threadView.executionTrackers,
                                 runOutcomes: runOutcomes,
                                 activeRunId: activeRunId,
@@ -3618,10 +3619,15 @@ class _RoomScreenState extends State<RoomScreen> {
               ),
             ),
             if (missingLatest
-                case MissingLatest(:final reason, :final canRetry))
+                case MissingLatest(
+                  :final reason,
+                  :final canRetry,
+                  :final connectionLost,
+                ))
               LatestRunMissingBanner(
                 key: ObjectKey(threadView),
                 reason: reason,
+                shutsThread: connectionLost,
                 onRetry: canRetry ? threadView.refresh : null,
               ),
             if (sendError != null)

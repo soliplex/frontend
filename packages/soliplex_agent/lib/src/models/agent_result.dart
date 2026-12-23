@@ -33,7 +33,7 @@ class AgentSuccess extends AgentResult {
     required this.runId,
   });
 
-  /// The final output text from the agent.
+  /// The last text of run [runId], or empty when that run wrote none.
   final String output;
 
   /// The backend run ID for this completed run.

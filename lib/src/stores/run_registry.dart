@@ -26,9 +26,12 @@ class CompletedRun extends RunOutcome {
 
 /// The run failed.
 class FailedRun extends RunOutcome {
-  const FailedRun(this.error, {required this.reason});
+  const FailedRun(this.error, {required this.reason, required this.runId});
   final Object error;
   final FailureReason reason;
+
+  /// The run that failed, or null when none had begun or none is known.
+  final String? runId;
 }
 
 /// The run was cancelled.
@@ -379,8 +382,8 @@ class RunRegistry {
   static RunOutcome _outcomeFrom(RunState? state, AgentResult result) {
     return switch (state) {
       CompletedState(:final runId) => CompletedRun(runId: runId),
-      FailedState(:final error, :final reason) =>
-        FailedRun(error, reason: reason),
+      FailedState(:final error, :final reason, :final runId) =>
+        FailedRun(error, reason: reason, runId: runId),
       CancelledState() => const CancelledRun(),
       // No terminal RunState was captured (external dispose ran before
       // any terminal state arrived) — derive the outcome from result.
@@ -388,20 +391,23 @@ class RunRegistry {
           AgentFailure(:final reason) when reason == FailureReason.cancelled =>
             const CancelledRun(),
           AgentFailure(:final error, :final reason) =>
-            FailedRun(error, reason: reason),
+            FailedRun(error, reason: reason, runId: null),
           AgentTimedOut() => FailedRun(
               'Session timed out',
               reason: FailureReason.internalError,
+              runId: null,
             ),
           AgentSuccess() => FailedRun(
               'Completed without terminal state',
               reason: FailureReason.internalError,
+              runId: null,
             ),
         },
       IdleState() || RunningState() || ToolYieldingState() => FailedRun(
           'Session result arrived in non-terminal state '
           '${state.runtimeType}: $result',
           reason: FailureReason.internalError,
+          runId: null,
         ),
     };
   }

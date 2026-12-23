@@ -24,7 +24,6 @@ class ThreadHistory {
     this.transcript = const Transcript(),
     this.latestMeasurement,
     this.runInProgressId,
-    this.lacksLatestRun = false,
   })  : messages = List.unmodifiable(messages),
         aguiState = Map.unmodifiable(aguiState),
         messageStates = Map.unmodifiable(messageStates),
@@ -117,12 +116,4 @@ class ThreadHistory {
   /// [messages] and [transcript] hold what it was asked. Nothing it streamed
   /// is replayed, because its stored events are only what it has sent so far.
   final String? runInProgressId;
-
-  /// Whether a lost connection hid what the newest run streamed, or the end
-  /// of it.
-  ///
-  /// [transcript] then holds what that run was asked and not its reply, and a
-  /// send would leave the reply out of the conversation for good. Load the
-  /// thread again before sending.
-  final bool lacksLatestRun;
 }
