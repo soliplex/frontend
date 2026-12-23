@@ -101,11 +101,6 @@ class AgentRuntime {
   /// session boundaries within the thread's lifetime.
   final Map<ThreadKey, ThreadState> _threadStates = {};
 
-  /// Each thread's initial run while nothing has been sent on it: from its
-  /// seeded history, or from the thread [spawn] created. A send takes it, so
-  /// two sends do not share it, and gives it back unless the send succeeds
-  /// (see [_returnInitialRunUnlessSucceeded]).
-  final Map<ThreadKey, String> _unusedInitialRunIds = {};
   final _spawnQueue = <Completer<void>>[];
   final StreamController<List<AgentSession>> _sessionController =
       StreamController<List<AgentSession>>.broadcast();
@@ -148,38 +143,17 @@ class AgentRuntime {
     if (aguiState.isEmpty) return;
     final state = _threadStateFor(key);
     state.bus.setAgentState(aguiState);
-    state.runs.merge(ThreadHistory(messages: const [], aguiState: aguiState));
-  }
-
-  /// Merges thread history loaded from the server into the thread's runs. A
-  /// run stopped here stays stopped, whatever the server has of it.
-  ///
-  /// Call this when thread history is fetched (e.g. when selecting an
-  /// existing thread) so that the next [spawn] on that thread sends its
-  /// [ThreadHistory.transcript] as the thread's history, with its
-  /// [ThreadHistory.aguiState]. [ThreadHistory.messages] are for display
-  /// and are not sent, so a history built by hand from messages sends none.
-  /// When the history has a [ThreadHistory.unusedInitialRunId], the next
-  /// [spawn] on that thread runs on it instead of creating a run, and a
-  /// [spawn] that does not succeed leaves it to the one after.
-  ///
-  /// Phase 1 step 3a — keyed by full [ThreadKey] (was bare `threadId`).
-  void seedThreadHistory(ThreadKey key, ThreadHistory history) {
-    final state = _threadStateFor(key);
-    state.runs.merge(history);
-    final aguiState = state.runs.conversation.aguiState;
-    if (aguiState.isNotEmpty) state.bus.setAgentState(aguiState);
-    final unusedInitialRunId = history.unusedInitialRunId;
-    if (unusedInitialRunId == null) {
-      _unusedInitialRunIds.remove(key);
-    } else {
-      _unusedInitialRunIds[key] = unusedInitialRunId;
-    }
+    state.runs.merge(
+      RunStore.holding(
+        key.threadId,
+        ThreadHistory(messages: const [], aguiState: aguiState),
+      ),
+    );
   }
 
   /// Returns the per-thread state for [key], creating a fresh
   /// [ThreadState] if none has been registered yet. Internal helper —
-  /// callers outside the runtime should use the seed APIs above.
+  /// callers outside the runtime use [ensureThreadState].
   ThreadState _threadStateFor(ThreadKey key) =>
       _threadStates[key] ??= ThreadState(key.threadId);
 
@@ -229,9 +203,11 @@ class AgentRuntime {
       ephemeral: ephemeral,
       depth: depth,
     );
-    final existingRunId = _unusedInitialRunIds.remove(key);
+    final thread = _threadStateFor(key);
+    final existingRunId = thread.unusedInitialRunId;
+    thread.unusedInitialRunId = null;
     if (existingRunId != null) {
-      _returnInitialRunUnlessSucceeded(session, existingRunId);
+      _returnInitialRunUnlessSucceeded(session, thread, existingRunId);
     }
     return _launch(
       session,
@@ -279,7 +255,7 @@ class AgentRuntime {
   /// new session, as [spawn] starts one: it takes a concurrency slot, and once
   /// it ends, the next [spawn] on the thread sends the conversation it left.
   ///
-  /// Creates no thread and no run; the thread's seeded history lists [run].
+  /// Creates no thread and no run; the thread's loaded runs list [run].
   Future<AgentSession> follow({
     required String roomId,
     required String threadId,
@@ -351,7 +327,6 @@ class AgentRuntime {
       state.dispose();
     }
     _threadStates.clear();
-    _unusedInitialRunIds.clear();
     _sessionsSignal.dispose();
     unawaited(_sessionController.close());
   }
@@ -397,19 +372,22 @@ class AgentRuntime {
   // Thread resolution
   // ---------------------------------------------------------------------------
 
-  /// Gives [runId], the initial run [session] is sent on, back to the
-  /// thread's next send unless [session] succeeds or the thread holds an
-  /// unused initial run again (seeded meanwhile). A seed that reported none
-  /// does not stop it: the id is given back anyway, which costs the next
-  /// send at most a refusal and a re-read. A send that fails or is stopped
-  /// may have
-  /// started the run; the next send on it is then refused, and the provider
-  /// sends it on a run of its own (see `AgUiLlmProvider.startRun`).
-  void _returnInitialRunUnlessSucceeded(AgentSession session, String runId) {
+  /// Gives [runId], the initial run [session] is sent on, back to [thread]'s
+  /// next send unless [session] succeeds or the thread holds an unused initial
+  /// run again (loaded meanwhile). A load that reported none does not stop it:
+  /// the id is given back anyway, which costs the next send at most a refusal
+  /// and a re-read. A send that fails or is stopped may have started the run;
+  /// the next send on it is then refused, and the provider sends it on a run of
+  /// its own (see `AgUiLlmProvider.startRun`).
+  void _returnInitialRunUnlessSucceeded(
+    AgentSession session,
+    ThreadState thread,
+    String runId,
+  ) {
     unawaited(
       session.result.then((result) {
         if (result is AgentSuccess) return;
-        _unusedInitialRunIds[session.threadKey] ??= runId;
+        thread.unusedInitialRunId ??= runId;
       }),
     );
   }
@@ -425,7 +403,7 @@ class AgentRuntime {
       seedThreadState(key, initialAguiState);
     }
     if (threadInfo.hasInitialRun) {
-      _unusedInitialRunIds[key] = threadInfo.initialRunId;
+      _threadStateFor(key).unusedInitialRunId = threadInfo.initialRunId;
     }
     return key;
   }
@@ -469,7 +447,7 @@ class AgentRuntime {
   /// thread holds now: nothing the session does reaches the thread's next send.
   RunStore _ephemeralRuns(ThreadKey key) {
     final runs = RunStore(key.threadId);
-    if (_threadStates[key] case final state?) runs.merge(state.runs.history);
+    if (_threadStates[key] case final state?) runs.merge(state.runs);
     return runs;
   }
 

@@ -20,23 +20,20 @@ sealed class RunOutcome {
 
 /// The run completed successfully.
 class CompletedRun extends RunOutcome {
-  const CompletedRun(this.conversation, {required this.runId});
-  final Conversation conversation;
+  const CompletedRun({required this.runId});
   final String runId;
 }
 
 /// The run failed.
 class FailedRun extends RunOutcome {
-  const FailedRun(this.conversation, this.error, {required this.reason});
-  final Conversation? conversation;
+  const FailedRun(this.error, {required this.reason});
   final Object error;
   final FailureReason reason;
 }
 
 /// The run was cancelled.
 class CancelledRun extends RunOutcome {
-  const CancelledRun(this.conversation);
-  final Conversation? conversation;
+  const CancelledRun();
 }
 
 /// Tracks active agent runs across rooms and threads.
@@ -381,31 +378,27 @@ class RunRegistry {
 
   static RunOutcome _outcomeFrom(RunState? state, AgentResult result) {
     return switch (state) {
-      CompletedState(:final conversation, :final runId) =>
-        CompletedRun(conversation, runId: runId),
-      FailedState(:final conversation, :final error, :final reason) =>
-        FailedRun(conversation, error, reason: reason),
-      CancelledState(:final conversation) => CancelledRun(conversation),
+      CompletedState(:final runId) => CompletedRun(runId: runId),
+      FailedState(:final error, :final reason) =>
+        FailedRun(error, reason: reason),
+      CancelledState() => const CancelledRun(),
       // No terminal RunState was captured (external dispose ran before
       // any terminal state arrived) — derive the outcome from result.
       null => switch (result) {
           AgentFailure(:final reason) when reason == FailureReason.cancelled =>
-            CancelledRun(null),
+            const CancelledRun(),
           AgentFailure(:final error, :final reason) =>
-            FailedRun(null, error, reason: reason),
+            FailedRun(error, reason: reason),
           AgentTimedOut() => FailedRun(
-              null,
               'Session timed out',
               reason: FailureReason.internalError,
             ),
           AgentSuccess() => FailedRun(
-              null,
               'Completed without terminal state',
               reason: FailureReason.internalError,
             ),
         },
       IdleState() || RunningState() || ToolYieldingState() => FailedRun(
-          null,
           'Session result arrived in non-terminal state '
           '${state.runtimeType}: $result',
           reason: FailureReason.internalError,

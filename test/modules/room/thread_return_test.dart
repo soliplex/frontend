@@ -65,6 +65,9 @@ void main() {
   late AuthSession auth;
   late RunRegistry registry;
 
+  /// The thread as the runtime holds it, which outlives each view of it.
+  late ThreadState thread;
+
   setUpAll(registerLiveSessionFallbacks);
 
   setUp(() {
@@ -72,6 +75,7 @@ void main() {
     api = StoredHistoryApi();
     auth = AuthSession(refreshService: FakeTokenRefreshService());
     registry = RunRegistry(servers: emptyServers());
+    thread = ThreadState('thread-1');
   });
 
   tearDown(() => registry.dispose());
@@ -95,6 +99,7 @@ void main() {
       auth: auth,
       roomId: 'room-1',
       threadId: 'thread-1',
+      thread: thread,
       registry: registry,
       followRun: neverFollowed,
       contextWindow: Signal<int?>(null),
@@ -118,7 +123,7 @@ void main() {
     final live = startLiveSession(
       key: _key,
       runId: runId,
-      cachedHistory: await storedHistory(stored),
+      thread: thread,
     );
     registry.register(_key, live.session);
     view.attachSession(live.session);
@@ -150,6 +155,95 @@ void main() {
     return null;
   }
 
+  test(
+      'a reload shows the question once when the stream dropped before the '
+      'run started', () async {
+    final (view, live) = await sendIn(const [], runId: 'run-1', events: []);
+    live.events.addError(const NetworkException(message: 'connection reset'));
+    await _settle();
+    expect(view.sessionState.value, isNull, reason: 'precondition');
+
+    final question = live.sent.single.messages!.single;
+    api.stored = [
+      (
+        runId: 'run-1',
+        userMessageId: question.id!,
+        prompt: 'Q',
+        events: _speaksWorksAnswers('run-1'),
+      ),
+    ];
+    await view.refresh();
+
+    final loaded = view.messages.value as MessagesLoaded;
+    expect(
+      [
+        for (final message in loaded.messages)
+          if (message.user == ChatUser.user) message.id,
+      ],
+      [question.id],
+    );
+    expect(tileOf(view, 'm1'), isNotNull);
+  });
+
+  test('a run stopped here still shows as stopped after a reload', () async {
+    final events = _speaksWorksAnswers('run-1');
+    final (view, live) = await sendIn(
+      const [],
+      runId: 'run-1',
+      events: events.take(events.length - 4).toList(),
+    );
+    live.session.cancel();
+    await _settle();
+
+    api.stored = [
+      (
+        runId: 'run-1',
+        userMessageId: live.sent.single.messages!.single.id!,
+        prompt: 'Q',
+        events: events,
+      ),
+    ];
+    await view.refresh();
+
+    final loaded = view.messages.value as MessagesLoaded;
+    expect(
+      loaded.runOutcomes['run-1']?.reason,
+      TerminalReason.cancelled,
+      reason: 'the next send does not carry the answer the backend finished',
+    );
+    expect(tileOf(view, 'm1'), isNotNull);
+    expect(tileOf(view, 'm2'), isNull);
+  });
+
+  test('a run cut off here shows only the bands of its stored events',
+      () async {
+    final events = _speaksWorksAnswers('run-1');
+    final (view, live) = await sendIn(
+      const [],
+      runId: 'run-1',
+      events: [events.first, ..._reasoning('r1', 'let me look')],
+    );
+    live.events.addError(const NetworkException(message: 'connection reset'));
+    await _settle();
+    expect(
+      view.executionTrackers.keys,
+      [noResponseMessageId('run-1')],
+      reason: 'precondition: nothing has spoken, so the run keys its band',
+    );
+
+    api.stored = [
+      (
+        runId: 'run-1',
+        userMessageId: live.sent.single.messages!.single.id!,
+        prompt: 'Q',
+        events: events,
+      ),
+    ];
+    await view.refresh();
+
+    expect(view.executionTrackers.keys, ['m1', 'm2']);
+  });
+
   test('a finished run keeps every band after navigating back', () async {
     final events = _speaksWorksAnswers('run-1');
     final (view, live) = await sendIn(
@@ -180,8 +274,9 @@ void main() {
     );
   });
 
-  test('a run stopped before it spoke shows the answer the backend stored',
-      () async {
+  test(
+      'a run stopped before it spoke stays stopped when the backend stores '
+      'its answer', () async {
     final (view, live) = await sendIn(
       const [],
       runId: 'run-1',
@@ -218,14 +313,16 @@ void main() {
     final back = open();
     await _settle();
 
-    final tiles = tilesOf(back);
     expect(
-      tiles.map((t) => t.message).whereType<NoResponseTile>(),
-      isEmpty,
-      reason: 'the stopped tile outlived the answer the backend stored',
+      tilesOf(back).map((t) => t.message).whereType<NoResponseTile>().single,
+      isA<NoResponseTile>().having(
+        (tile) => tile.reason,
+        'reason',
+        TerminalReason.cancelled,
+      ),
     );
-    expect(tileOf(back, 'm1')?.band, isNotNull,
-        reason: 'the stored answer shows with its band');
+    expect(tileOf(back, 'm1'), isNull,
+        reason: 'the next send does not carry the stored answer');
   });
 
   test('a run still in flight keeps its turn when history lacks it', () async {

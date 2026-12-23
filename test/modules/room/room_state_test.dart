@@ -192,7 +192,7 @@ void main() {
     );
     api.nextRoom = Room(id: 'room-1', name: 'Test');
     api.nextThreads = [];
-    api.nextThreadHistory = threadWithRunInProgress(
+    api.nextThreadRuns = threadWithRunInProgress(
       RunInProgress(
         runId: 'run-1',
         userMessage: TextMessage.create(

@@ -15,6 +15,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:soliplex_a2ui/soliplex_a2ui.dart';
 import 'package:soliplex_agent/soliplex_agent.dart';
 import 'package:soliplex_client/soliplex_client.dart' show appendUserMessage;
+import 'package:soliplex_client/src/application/run_store.dart'
+    show ThreadListing;
 import 'package:soliplex_frontend/src/modules/room/ui/context_gauge.dart';
 import 'package:soliplex_design/soliplex_design.dart';
 import 'package:soliplex_logging/soliplex_logging.dart';
@@ -660,21 +662,25 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
-    await tester.pumpWidget(MaterialApp(
-      home: RoomScreen(
-        appName: 'Test App',
-        serverEntry: entry,
-        roomId: 'room-1',
-        threadId: threadId,
-        runtimeManager: runtimeManager,
-        registry: registry,
-        uploadRegistry: uploadRegistry,
-        downloadRegistry: downloadRegistry,
-        fileSort: fileSort,
-        threadSidebarHidden: threadSidebarHidden,
-        documentSelections: DocumentSelections(),
-      ),
-    ));
+    await tester.pumpWidget(ProviderScope(
+        overrides: [
+          messageExpansionsProvider.overrideWithValue(MessageExpansions()),
+        ],
+        child: MaterialApp(
+          home: RoomScreen(
+            appName: 'Test App',
+            serverEntry: entry,
+            roomId: 'room-1',
+            threadId: threadId,
+            runtimeManager: runtimeManager,
+            registry: registry,
+            uploadRegistry: uploadRegistry,
+            downloadRegistry: downloadRegistry,
+            fileSort: fileSort,
+            threadSidebarHidden: threadSidebarHidden,
+            documentSelections: DocumentSelections(),
+          ),
+        )));
     await tester.pumpAndSettle();
   }
 
@@ -908,6 +914,37 @@ void main() {
       // fewer messages than the restored run's, so the ended run's count is
       // the one read.
       measure(window: 32768, tokens: 1);
+      List<DecodeOutcome> replied(String runId) => [
+            for (final event in [
+              RunStartedEvent(threadId: 'thread-1', runId: runId),
+              TextMessageStartEvent(messageId: 'a-$runId'),
+              TextMessageContentEvent(messageId: 'a-$runId', delta: 'Reply'),
+              TextMessageEndEvent(messageId: 'a-$runId'),
+              RunFinishedEvent(threadId: 'thread-1', runId: runId),
+            ])
+              DecodedEvent(event, const {}),
+          ];
+      api.nextThreadRuns = RunStore(
+        'thread-1',
+        listing: ThreadListing(
+          documentFilter: null,
+          databaseSources: null,
+          scopeWarnings: const {},
+          latestUsage: RunUsage(runId: 'run-1', finalInputTokens: 1),
+          unusedInitialRunId: null,
+        ),
+        records: [
+          RunRecord(
+            runId: 'run-1',
+            parentRunId: null,
+            input: const [],
+            state: const {},
+            events: replied('run-1'),
+            created: DateTime.utc(2026),
+            finished: true,
+          ),
+        ],
+      );
       api.nextRunUsage = RunUsage(
         runId: 'run-restored',
         finalInputTokens: 27000,
@@ -917,18 +954,27 @@ void main() {
         roomId: 'room-1',
         threadId: 'thread-1',
       );
+      final question =
+          UserMessage(id: 'u-restored', content: 'the restored question');
+      final runs = runtimeManager
+          .getRuntime(entry.connection)
+          .ensureThreadState(key)
+          .runs
+        ..open(
+          runId: 'run-restored',
+          parentRunId: null,
+          messages: [question],
+          state: const {},
+        );
+      for (final outcome in replied('run-restored')) {
+        runs.add('run-restored', outcome);
+      }
+      runs.setLocalStatus('run-restored', null);
       final session = ManualAgentSession(key);
       registry.register(key, session);
       session.completeAsCompleted(
         runId: 'run-restored',
-        conversation: appendUserMessage(
-          Conversation.empty(threadId: 'thread-1'),
-          TextMessage.create(
-            id: 'u-restored',
-            user: ChatUser.user,
-            text: 'the restored question',
-          ),
-        ),
+        conversation: Conversation.empty(threadId: 'thread-1'),
       );
       await tester.pump();
 

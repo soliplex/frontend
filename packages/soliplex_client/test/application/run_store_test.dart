@@ -45,8 +45,8 @@ RunRecord _stored(
       fetchError: fetchError,
     );
 
-ThreadHistory _read(List<RunRecord> records) =>
-    RunStore(_threadId, records: records).read(observer: null);
+RunStore _read(List<RunRecord> records) =>
+    RunStore(_threadId, records: records);
 
 void _open(RunStore store, String runId, List<BaseEvent> events) {
   store.open(
@@ -203,6 +203,51 @@ void main() {
     expect(store.records.first.localStatus, isNull);
   });
 
+  group('RunStore.read tells its observer', () {
+    List<RunEnding> endingsOf(LocalRunStatus status, List<BaseEvent> events) {
+      final told = _RunsTold();
+      _open(store, 'run-1', events);
+      store
+        ..setLocalStatus('run-1', status)
+        ..read(observer: told);
+      return told.endings;
+    }
+
+    final stopped = StoppedLocally(DateTime.utc(2026));
+
+    test('a run stopped here was cancelled', () {
+      expect(
+        endingsOf(stopped, _reply('run-1', ends: false)),
+        [RunEnding.cancelled],
+      );
+    });
+
+    test('a run stopped at its client tool was cancelled', () {
+      expect(endingsOf(stopped, _call('run-1')), [RunEnding.cancelled]);
+    });
+
+    test('a run cut off at its client tool failed', () {
+      expect(
+        endingsOf(const CutOffLocally('x'), _call('run-1')),
+        [RunEnding.failed],
+      );
+    });
+
+    test('a run waiting on its client tool has not ended its turn', () {
+      expect(
+        endingsOf(const WaitingOnClientTool(), _call('run-1')),
+        [RunEnding.waitingOnClientTool],
+      );
+    });
+
+    test('a run streaming here has not ended', () {
+      expect(
+        endingsOf(const StreamingLocally(), _reply('run-1', ends: false)),
+        isEmpty,
+      );
+    });
+  });
+
   group('RunStore.release', () {
     test('leaves a run that was streaming for a reload to read', () {
       _open(store, 'run-1', _reply('run-1', ends: false));
@@ -229,7 +274,12 @@ void main() {
   test("a load that lists only the unused run keeps the thread's first state",
       () {
     store
-      ..merge(ThreadHistory(messages: const [], aguiState: const {'k': 'v'}))
+      ..merge(
+        RunStore.holding(
+          _threadId,
+          ThreadHistory(messages: const [], aguiState: const {'k': 'v'}),
+        ),
+      )
       ..merge(
         _read([
           RunRecord(
@@ -276,8 +326,7 @@ void main() {
         {},
       ),
     ];
-    ThreadHistory load({
-      RunFoldObserver? observer,
+    RunStore load({
       RunUsage? latestUsage,
       Set<ThreadStateWarning> scopeWarnings = const {},
     }) =>
@@ -301,10 +350,12 @@ void main() {
               finished: true,
             ),
           ],
-        ).read(observer: observer);
+        );
 
-    test('is folded once, by the load', () {
-      store.merge(load());
+    test('is folded once, by the read after the merge', () {
+      store
+        ..merge(load())
+        ..read(observer: null);
 
       expect(_shown(store.history), contains('u-run-1'));
       expect(store.conversation.messages, isNotEmpty);
@@ -312,32 +363,34 @@ void main() {
       expect(timesFolded(), 1);
     });
 
-    test('is not folded again by the store when the thread is loaded again',
-        () {
+    test('is not folded again by a merge that changes no run', () {
       store
         ..merge(load())
+        ..read(observer: null)
         ..merge(load());
 
       expect(store.conversation.messages, isNotEmpty);
-      expect(timesFolded(), 2, reason: 'once by each load');
+      expect(timesFolded(), 1);
     });
 
     test('a load leaves the fold of a run streaming here as it is', () {
       store.merge(load());
       _open(store, 'run-2', _reply('run-2', ends: false));
       store.add('run-2', dropped);
-      final before = timesFolded();
-      final again = load();
+      final streaming = store.foldOf('run-2');
 
-      store.merge(again);
+      store
+        ..merge(load())
+        ..read(observer: null);
 
-      expect(store.foldOf('run-2').conversation.messages, isNotEmpty);
-      expect(timesFolded(), before + 1, reason: 'the load folds run-1');
+      expect(store.foldOf('run-2'), same(streaming));
     });
 
     test('the observer of a load is not told of runs streamed here', () {
       final told = _RunsTold();
-      store.merge(load(observer: told));
+      store
+        ..merge(load())
+        ..read(observer: told);
 
       _open(store, 'run-2', _reply('run-2'));
 
@@ -373,9 +426,10 @@ void main() {
   });
 }
 
-/// The runs a fold observer is told of.
+/// The runs a fold observer is told of, and how each ended.
 class _RunsTold implements RunFoldObserver {
   final runIds = <String>[];
+  final endings = <RunEnding>[];
 
   @override
   void runStarted(RunFold fold, {required bool continuesTurn}) =>
@@ -385,5 +439,5 @@ class _RunsTold implements RunFoldObserver {
   void eventFolded(RunFold fold, {required BaseEvent? processed}) {}
 
   @override
-  void runEnded(RunEnding ending) {}
+  void runEnded(RunEnding ending) => endings.add(ending);
 }

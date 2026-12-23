@@ -63,7 +63,7 @@ DecodeOutcome overTheWire(Map<String, dynamic> event) =>
 /// streams whatever is added to `events`, each event the JSON the backend
 /// sends. Yield once before adding any.
 ///
-/// [cachedHistory] is the thread as the runtime last loaded it, which a real
+/// [thread] is the state the runtime holds of the thread, whose runs a real
 /// send builds its conversation on. [toolRegistry] holds the client tools the
 /// session runs itself; each run that resumes after them is answered by the
 /// next of [laterRuns]. [foldObserver], when given, observes the session's run
@@ -72,7 +72,7 @@ LiveSession startLiveSession({
   required ThreadKey key,
   required String runId,
   String prompt = 'Q',
-  ThreadHistory? cachedHistory,
+  ThreadState? thread,
   ToolRegistry toolRegistry = const ToolRegistry(),
   List<({String runId, List<Map<String, dynamic>> events})> laterRuns =
       const [],
@@ -111,18 +111,16 @@ LiveSession startLiveSession({
     return streams.removeAt(0).map(overTheWire);
   });
 
-  final runs = RunStore(key.threadId);
-  if (cachedHistory != null) runs.merge(cachedHistory);
+  final threadState = thread ?? ThreadState(key.threadId);
   final orchestrator = RunOrchestrator(
-    runs: runs,
+    runs: threadState.runs,
     llmProvider: AgUiLlmProvider(api: api, agUiStreamClient: streamClient),
     toolRegistry: toolRegistry,
     logger: testLogger('orchestrator'),
   );
   final trackers = ExecutionTrackerExtension(logger: testLogger('ext'));
   final runtime = _MockRuntime();
-  when(() => runtime.ensureThreadState(any()))
-      .thenReturn(ThreadState('thread-1'));
+  when(() => runtime.ensureThreadState(any())).thenReturn(threadState);
   // Built directly rather than through `AgentRuntime.spawn`: every mock
   // between the events and the room's inputs is fidelity these tests exist to
   // avoid spending.
@@ -188,8 +186,18 @@ Future<ThreadHistory> storedHistory(
   List<StoredRun> runs, {
   RunFoldObserver? observer,
   void Function(StoredRunJson run)? onServed,
+}) async {
+  final read = await storedRuns(runs, onServed: onServed);
+  return read.read(observer: observer);
+}
+
+/// [runs] as [storedHistory] serves them, read by the real client and not yet
+/// folded.
+Future<RunStore> storedRuns(
+  List<StoredRun> runs, {
+  void Function(StoredRunJson run)? onServed,
 }) =>
-    storedHistoryFromJson(observer: observer, onServed: onServed, [
+    storedRunsFromJson(onServed: onServed, [
       for (final (index, run) in runs.indexed)
         (
           runId: run.runId,
@@ -317,6 +325,16 @@ Future<ThreadHistory> storedHistoryFromJson(
   RunFoldObserver? observer,
   void Function(StoredRunJson run)? onServed,
 }) async {
+  final read = await storedRunsFromJson(runs, onServed: onServed);
+  return read.read(observer: observer);
+}
+
+/// [runs] as [storedHistoryFromJson] serves them, read by the real client and
+/// not yet folded.
+Future<RunStore> storedRunsFromJson(
+  List<StoredRunJson> runs, {
+  void Function(StoredRunJson run)? onServed,
+}) async {
   final transport = _MockHttpTransport();
   final api = SoliplexApi(
     transport: transport,
@@ -366,32 +384,24 @@ Future<ThreadHistory> storedHistoryFromJson(
     onServed?.call(run);
   }
 
-  return api.getThreadHistory('r', 't', observer: observer);
+  return api.getThreadRuns('r', 't');
 }
 
-/// A backend whose thread history is [stored], served through the real
-/// client on every request, so each request's observer is told each step of
-/// its replay, as a real fetch tells it. Until [stored] is set it serves
-/// [nextThreadHistory] as [FakeSoliplexApi] does.
+/// A backend whose thread is [stored], served through the real client on every
+/// request. Until [stored] is set it serves what [FakeSoliplexApi] does.
 class StoredHistoryApi extends FakeSoliplexApi {
   List<StoredRun>? stored;
 
   @override
-  Future<ThreadHistory> getThreadHistory(
+  Future<RunStore> getThreadRuns(
     String roomId,
     String threadId, {
     CancelToken? cancelToken,
-    RunFoldObserver? observer,
   }) async {
     final runs = stored;
     if (nextThreadHistoryError != null || runs == null) {
-      return super.getThreadHistory(
-        roomId,
-        threadId,
-        cancelToken: cancelToken,
-        observer: observer,
-      );
+      return super.getThreadRuns(roomId, threadId, cancelToken: cancelToken);
     }
-    return storedHistory(runs, observer: observer);
+    return storedRuns(runs);
   }
 }

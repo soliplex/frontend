@@ -1,6 +1,5 @@
 import 'package:meta/meta.dart';
 
-import 'package:soliplex_client/src/application/run_store.dart';
 import 'package:soliplex_client/src/domain/chat_message.dart';
 import 'package:soliplex_client/src/domain/message_state.dart';
 import 'package:soliplex_client/src/domain/run_usage.dart';
@@ -27,7 +26,6 @@ class ThreadHistory {
     this.latestMeasurement,
     this.runInProgress,
     this.unusedInitialRunId,
-    this.store,
   })  : messages = List.unmodifiable(messages),
         aguiState = Map.unmodifiable(aguiState),
         messageStates = Map.unmodifiable(messageStates),
@@ -36,10 +34,6 @@ class ThreadHistory {
         databaseSources =
             databaseSources == null ? null : List.unmodifiable(databaseSources),
         storedStateWarnings = Set.unmodifiable(storedStateWarnings);
-
-  /// The runs this history was read from. Null for one that no store read,
-  /// such as the state a thread is created with.
-  final RunStore? store;
 
   /// Messages in the thread, ordered chronologically, for display. A run
   /// sends [transcript], not these.

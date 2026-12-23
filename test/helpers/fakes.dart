@@ -440,6 +440,11 @@ class FakeSoliplexApi extends SoliplexApi {
 
   /// How many times [getRoomsStats] was invoked, for coalesce assertions.
   int getRoomsStatsCallCount = 0;
+
+  /// What the next loads read. Null reads [nextThreadHistory] instead.
+  RunStore? nextThreadRuns;
+
+  /// What the thread holds when it has no runs.
   ThreadHistory? nextThreadHistory;
   Exception? nextThreadHistoryError;
   (ThreadInfo, Map<String, dynamic>)? nextCreateThread;
@@ -677,16 +682,18 @@ class FakeSoliplexApi extends SoliplexApi {
   }
 
   @override
-  Future<ThreadHistory> getThreadHistory(
+  Future<RunStore> getThreadRuns(
     String roomId,
     String threadId, {
     CancelToken? cancelToken,
-    RunFoldObserver? observer,
   }) async {
     if (nextThreadHistoryError != null) throw nextThreadHistoryError!;
-    if (nextThreadHistory != null) return nextThreadHistory!;
-    throw StateError(
-        'FakeSoliplexApi: set nextThreadHistory or nextThreadHistoryError');
+    if (nextThreadRuns case final runs?) return runs;
+    if (nextThreadHistory case final history?) {
+      return RunStore.holding(threadId, history);
+    }
+    throw StateError('FakeSoliplexApi: set nextThreadRuns, nextThreadHistory '
+        'or nextThreadHistoryError');
   }
 
   /// The profiles [getSseDeliveryProfiles] answers with.
@@ -1023,26 +1030,22 @@ class RecordingAgUiStreamClient extends FakeAgUiStreamClient {
 
 /// A thread whose only run is [run], still going on the backend, as the API
 /// reads it.
-ThreadHistory threadWithRunInProgress(RunInProgress run) => ThreadHistory(
-      messages: const [],
-      runInProgress: run,
-      store: RunStore(
-        'thread-1',
-        records: [
-          RunRecord(
-            runId: run.runId,
-            parentRunId: null,
-            input: [
-              UserMessage(id: run.userMessage.id, content: run.userMessage.text)
-                  .toJson(),
-            ],
-            state: const {},
-            events: const [],
-            created: DateTime.utc(2026),
-            finished: false,
-          ),
-        ],
-      ),
+RunStore threadWithRunInProgress(RunInProgress run) => RunStore(
+      'thread-1',
+      records: [
+        RunRecord(
+          runId: run.runId,
+          parentRunId: null,
+          input: [
+            UserMessage(id: run.userMessage.id, content: run.userMessage.text)
+                .toJson(),
+          ],
+          state: const {},
+          events: const [],
+          created: DateTime.utc(2026),
+          finished: false,
+        ),
+      ],
     );
 
 /// Stream client for a thread with a run still going on the backend: the

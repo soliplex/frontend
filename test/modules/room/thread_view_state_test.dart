@@ -9,6 +9,8 @@ import 'package:soliplex_agent/soliplex_agent.dart';
 import 'package:soliplex_client/soliplex_client.dart' show appendUserMessage;
 import 'package:soliplex_logging/soliplex_logging.dart';
 
+import 'package:soliplex_client/src/application/run_store.dart'
+    show ThreadListing;
 import 'package:soliplex_frontend/src/modules/auth/auth_session.dart';
 import 'package:soliplex_frontend/src/modules/auth/auth_tokens.dart';
 import 'package:soliplex_frontend/src/modules/auth/return_to_storage.dart';
@@ -44,36 +46,29 @@ Map<String, dynamic> _legacyRagState() => {
       },
     };
 
-/// FakeSoliplexApi variant that holds getThreadHistory open until the
+const _threadKey =
+    (serverId: 'test-server', roomId: 'room-1', threadId: 'thread-1');
+
+/// FakeSoliplexApi variant that holds getThreadRuns open until the
 /// test resolves it. Used to assert observable behavior on an in-flight
 /// request (notably cancel-token cancellation on auth flip).
 class _PendingHistoryApi extends FakeSoliplexApi {
-  Completer<ThreadHistory>? _pending;
+  Completer<RunStore>? _pending;
   CancelToken? capturedToken;
-  RunFoldObserver? _observer;
 
   @override
-  Future<ThreadHistory> getThreadHistory(
+  Future<RunStore> getThreadRuns(
     String roomId,
     String threadId, {
     CancelToken? cancelToken,
-    RunFoldObserver? observer,
   }) {
     capturedToken = cancelToken;
-    _observer = observer;
-    _pending ??= Completer<ThreadHistory>();
+    _pending ??= Completer<RunStore>();
     return _pending!.future;
   }
 
-  /// Answers the request with [history], having first replayed [stored] to
-  /// the request's observer as the real client replays the runs it reads.
-  Future<void> completeWith(
-    ThreadHistory history, {
-    List<StoredRun> stored = const [],
-  }) async {
-    if (stored.isNotEmpty) await storedHistory(stored, observer: _observer);
-    _pending?.complete(history);
-  }
+  /// Answers the request with [read].
+  void completeWith(RunStore read) => _pending?.complete(read);
 }
 
 /// AgentRuntime whose [spawn] always errors with [error], as a spawn that
@@ -311,6 +306,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: ThreadState('thread-1'),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -464,6 +460,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: ThreadState('thread-1'),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -521,6 +518,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: ThreadState('thread-1'),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -540,6 +538,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: ThreadState('thread-1'),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -565,6 +564,7 @@ void main() {
       auth: auth,
       roomId: 'room-1',
       threadId: 'thread-1',
+      thread: ThreadState('thread-1'),
       registry: registry,
       followRun: neverFollowed,
       contextWindow: Signal<int?>(null),
@@ -605,6 +605,7 @@ void main() {
       auth: auth,
       roomId: 'room-1',
       threadId: 'thread-1',
+      thread: ThreadState('thread-1'),
       registry: registry,
       followRun: neverFollowed,
       contextWindow: Signal<int?>(null),
@@ -630,6 +631,7 @@ void main() {
       auth: auth,
       roomId: 'room-1',
       threadId: 'thread-1',
+      thread: ThreadState('thread-1'),
       registry: registry,
       followRun: neverFollowed,
       contextWindow: Signal<int?>(null),
@@ -657,6 +659,7 @@ void main() {
       auth: auth,
       roomId: 'room-1',
       threadId: 'thread-1',
+      thread: ThreadState('thread-1'),
       registry: registry,
       followRun: neverFollowed,
       contextWindow: Signal<int?>(null),
@@ -688,6 +691,7 @@ void main() {
       auth: auth,
       roomId: 'room-1',
       threadId: 'thread-1',
+      thread: ThreadState('thread-1'),
       registry: registry,
       followRun: neverFollowed,
       contextWindow: Signal<int?>(null),
@@ -720,6 +724,7 @@ void main() {
       auth: auth,
       roomId: 'room-1',
       threadId: 'thread-1',
+      thread: ThreadState('thread-1'),
       registry: registry,
       followRun: neverFollowed,
       contextWindow: Signal<int?>(null),
@@ -742,6 +747,7 @@ void main() {
       auth: auth,
       roomId: 'room-1',
       threadId: 'thread-1',
+      thread: ThreadState('thread-1'),
       registry: registry,
       followRun: neverFollowed,
       contextWindow: Signal<int?>(null),
@@ -813,298 +819,94 @@ void main() {
     state.dispose();
   });
 
-  test('keeps a restored run the server has not recorded yet', () async {
-    final threadKey = (
-      serverId: 'test-server',
-      roomId: 'room-1',
-      threadId: 'thread-1',
-    );
-
-    // Simulate a completed run: register a session and complete it.
-    final userMessage = TextMessage(
-      id: 'user-1',
-      user: ChatUser.user,
-      createdAt: DateTime(2026, 3, 1),
-      text: 'Hello',
-      runId: 'run-1',
-    );
-    final assistantMessage = TextMessage(
-      id: 'assistant-1',
-      user: ChatUser.assistant,
-      createdAt: DateTime(2026, 3, 1),
-      text: 'I can help with that',
-      runId: 'run-1',
-    );
-    final conversation = Conversation(
-      threadId: 'thread-1',
-      messages: [userMessage, assistantMessage],
-    );
-
-    final session = _FakeAgentSession();
-    registry.register(threadKey, session);
-    session.emit(CompletedState(
-      threadKey: threadKey,
-      runId: 'run-1',
-      conversation: conversation,
-    ));
-    session.complete(AgentSuccess(
-      threadKey: threadKey,
-      output: 'done',
-      runId: 'run-1',
-    ));
-    await Future<void>.delayed(Duration.zero);
-
-    // The server has not recorded run-1 yet, so its history does not read it.
-    api.nextThreadHistory = ThreadHistory(messages: const []);
-
-    // Now create a new ThreadViewState (simulates navigating back).
-    final state = ThreadViewState(
-      connection: connection,
-      auth: auth,
-      roomId: 'room-1',
-      threadId: 'thread-1',
-      registry: registry,
-      followRun: neverFollowed,
-      contextWindow: Signal<int?>(null),
-    );
-
-    // Registry outcome should be applied synchronously.
-    final loaded = state.messages.value as MessagesLoaded;
-    expect(loaded.messages.length, 2, reason: 'should have both messages');
-    expect(loaded.messages.first.id, 'user-1');
-
-    // History replaces only the runs it read, and it read none.
-    await Future<void>.delayed(Duration.zero);
-
-    final afterFetch = state.messages.value as MessagesLoaded;
-    expect(afterFetch.messages.length, 2,
-        reason: 'the fetch must not drop a run history has not recorded');
-    expect(afterFetch.messages.first.id, 'user-1');
-
-    state.dispose();
-  });
-
-  test('shows a restored client-tool turn once when history read it', () async {
-    // The run that waited on the tool records no outcome of its own, live or
-    // replayed; history still read it, so what the view held of it goes.
-    final threadKey = (
-      serverId: 'test-server',
-      roomId: 'room-1',
-      threadId: 'thread-1',
-    );
-    final messages = <ChatMessage>[
-      TextMessage(
-        id: 'user-1',
-        user: ChatUser.user,
-        createdAt: DateTime(2026, 3, 1),
-        text: 'Where am I?',
-        runId: 'run-waits',
-      ),
-      ToolCallMessage.fromExecuted(
-        runId: 'run-waits',
-        createdAt: null,
-        toolCalls: const [
-          ToolCallInfo(
-            id: 'call-1',
-            name: 'locate',
-            status: ToolCallStatus.completed,
-            result: 'Paris',
-          ),
-        ],
-      ),
-      TextMessage(
-        id: 'assistant-1',
-        user: ChatUser.assistant,
-        createdAt: DateTime(2026, 3, 1),
-        text: 'You are in Paris',
-        runId: 'run-continues',
-      ),
-    ];
-    final session = _FakeAgentSession();
-    registry.register(threadKey, session);
-    session.emit(CompletedState(
-      threadKey: threadKey,
-      runId: 'run-continues',
-      conversation: Conversation(threadId: 'thread-1', messages: messages),
-    ));
-    session.complete(AgentSuccess(
-      threadKey: threadKey,
-      output: 'done',
-      runId: 'run-continues',
-    ));
-    await Future<void>.delayed(Duration.zero);
-    api.nextThreadHistory = ThreadHistory(
-      messages: messages,
-      runOutcomes: {
-        'run-continues': NoResponseTile.finished(
-          runId: 'run-continues',
-          thinkingText: '',
-        ),
-      },
-      runs: [
-        const RunEventBundle(runId: 'run-waits'),
-        const RunEventBundle(runId: 'run-continues'),
-      ],
-    );
-
-    final state = ThreadViewState(
-      connection: connection,
-      auth: auth,
-      roomId: 'room-1',
-      threadId: 'thread-1',
-      registry: registry,
-      followRun: neverFollowed,
-      contextWindow: Signal<int?>(null),
-    );
-    addTearDown(state.dispose);
-    await Future<void>.delayed(Duration.zero);
-
-    expect(
-      (state.messages.value as MessagesLoaded).messages.map((m) => m.id),
-      ['user-1', 'tool-result-run-waits', 'assistant-1'],
-    );
-  });
-
-  group('a client-tool turn whose history read only the run that waited', () {
-    // Opened while a client tool runs: the backend has stored the run that
-    // waited, not the one that resumes the turn. Read alone, that run looks
-    // like a turn that ended in silence, with its tool's call still pending.
-    const threadKey = (
-      serverId: 'test-server',
-      roomId: 'room-1',
-      threadId: 'thread-1',
-    );
-    const user = TextMessage(
-      id: 'user-1',
-      user: ChatUser.user,
-      createdAt: null,
-      text: 'Where am I?',
-      runId: 'run-waits',
-    );
-    const said = TextMessage(
-      id: 'said-1',
-      user: ChatUser.assistant,
-      createdAt: null,
-      text: 'Let me look',
-      runId: 'run-waits',
-    );
-    const call = ToolCallInfo(id: 'c1', name: 'search');
-    final executed = ToolCallMessage.fromExecuted(
-      runId: 'run-waits',
-      createdAt: null,
-      toolCalls: [
-        call.copyWith(status: ToolCallStatus.completed, result: 'Paris'),
-      ],
-    );
-    const reply = TextMessage(
-      id: 'reply-1',
-      user: ChatUser.assistant,
-      createdAt: null,
-      text: 'You are in Paris',
-      runId: 'run-continues',
-    );
-    MessageState stateOfTurn(String runId) => MessageState(
-          userMessageId: user.id,
-          sourceReferences: const [],
-          runId: runId,
-        );
-    late _FakeAgentSession session;
+  group('a run that streamed here', () {
+    const question = 'Where am I?';
+    const said = 'said-1';
+    late ThreadState thread;
+    late LiveSession live;
     late _PendingHistoryApi historyApi;
     late ThreadViewState state;
-    late List<ChatMessage> beforeTool;
-    late ThreadHistory history;
 
-    /// The run that waited as the backend stored it, which replay reads.
-    late List<StoredRun> stored;
+    /// Answers the client tool the turn waits on.
+    late Completer<String> tool;
 
-    /// Leaves the run that waited waiting on its tool, having said [said]
-    /// before the call when [speaksFirst].
-    Future<void> waitOnTool({bool speaksFirst = false}) async {
-      final ext = ExecutionTrackerExtension(logger: testLogger());
-      addTearDown(ext.onDispose);
-      session = _FakeAgentSession(extensions: [ext]);
-      await ext.onAttach(session);
-      registry.register(threadKey, session);
-      beforeTool = [user, if (speaksFirst) said];
-      final waiting = Conversation(
-        threadId: 'thread-1',
-        messages: beforeTool,
-        messageStates: {user.id: stateOfTurn('run-waits')},
-      );
-      if (speaksFirst) {
-        session.emit(RunningState(
-          threadKey: threadKey,
-          runId: 'run-waits',
-          conversation: waiting,
-          streaming: TextStreaming(
-            messageId: said.id,
-            user: ChatUser.assistant,
-            text: said.text,
+    setUp(() {
+      thread = ThreadState('thread-1');
+      tool = Completer<String>();
+    });
+
+    List<BaseEvent> says(String id, String text) => [
+          TextMessageStartEvent(messageId: id),
+          TextMessageContentEvent(messageId: id, delta: text),
+          TextMessageEndEvent(messageId: id),
+        ];
+
+    /// Run `run-continues`, which answers after the tool when [replies].
+    List<BaseEvent> resumedRun({required bool replies}) => [
+          RunStartedEvent(threadId: 'thread-1', runId: 'run-continues'),
+          if (replies) ...says('reply-1', 'You are in Paris'),
+          const RunFinishedEvent(
+            threadId: 'thread-1',
+            runId: 'run-continues',
           ),
-        ));
-      }
-      session.emit(RunningState(
-        threadKey: threadKey,
-        runId: 'run-waits',
-        conversation: waiting,
-        streaming: const AwaitingText(),
-      ));
-      history = ThreadHistory(
-        messages: [
-          ...beforeTool,
-          ToolCallMessage(
-            id: 'call-message',
-            createdAt: null,
-            toolCalls: const [call],
-            runId: 'run-waits',
+        ];
+
+    /// Sends [question] and streams [events] into its run, [runId].
+    Future<void> stream(
+      String runId,
+      List<BaseEvent> events, {
+      List<BaseEvent>? resumedBy,
+    }) async {
+      live = startLiveSession(
+        key: _threadKey,
+        runId: runId,
+        prompt: question,
+        thread: thread,
+        toolRegistry: const ToolRegistry().register(
+          ClientTool(
+            definition: const Tool(name: 'search', description: 'Searches'),
+            executor: (_, __) => tool.future,
           ),
-        ],
-        messageStates: {user.id: stateOfTurn('run-waits')},
-        runOutcomes: {
-          if (!speaksFirst)
-            'run-waits': NoResponseTile.finished(
-              runId: 'run-waits',
-              thinkingText: '',
-            ),
-        },
-        runs: const [
-          RunEventBundle(runId: 'run-waits'),
-        ],
-      );
-      stored = [
-        (
-          runId: 'run-waits',
-          userMessageId: user.id,
-          prompt: user.text,
-          events: [
-            RunStartedEvent(threadId: 'thread-1', runId: 'run-waits'),
-            if (speaksFirst) ...[
-              TextMessageStartEvent(messageId: said.id),
-              TextMessageContentEvent(messageId: said.id, delta: said.text),
-              TextMessageEndEvent(messageId: said.id),
-            ],
-            const ToolCallStartEvent(
-              toolCallId: 'c1',
-              toolCallName: 'search',
-            ),
-            const ToolCallEndEvent(toolCallId: 'c1'),
-            const RunFinishedEvent(threadId: 'thread-1', runId: 'run-waits'),
-          ],
         ),
-      ];
-      // The band is fed the run as it streamed, which is what was stored.
-      session
-        ..foldStart('run-waits')
-        ..foldEvents(stored.single.events)
-        ..foldEnd(RunEnding.waitingOnClientTool)
-        ..emit(ToolYieldingState(
-          threadKey: threadKey,
-          runId: 'run-waits',
-          conversation: waiting,
-          streaming: const AwaitingText(),
-          pendingToolCalls: const [call],
-          toolDepth: 0,
-        ));
+        laterRuns: [
+          if (resumedBy != null)
+            (
+              runId: 'run-continues',
+              events: [for (final event in resumedBy) event.toJson()],
+            ),
+        ],
+      );
+      registry.register(_threadKey, live.session);
+      await pumpEventQueue();
+      for (final event in events) {
+        live.events.add(event.toJson());
+      }
+      await pumpEventQueue();
+    }
+
+    /// What the run that waits streams, having said [said] before its call when
+    /// [speaksFirst].
+    List<BaseEvent> waitingRun({bool speaksFirst = false}) => [
+          RunStartedEvent(threadId: 'thread-1', runId: 'run-waits'),
+          if (speaksFirst) ...says(said, 'Let me look'),
+          const ToolCallStartEvent(toolCallId: 'c1', toolCallName: 'search'),
+          const ToolCallEndEvent(toolCallId: 'c1'),
+          const RunFinishedEvent(threadId: 'thread-1', runId: 'run-waits'),
+        ];
+
+    Future<void> waitOnTool({
+      bool speaksFirst = false,
+      bool replies = true,
+    }) =>
+        stream(
+          'run-waits',
+          waitingRun(speaksFirst: speaksFirst),
+          resumedBy: resumedRun(replies: replies),
+        );
+
+    Future<void> resume() async {
+      tool.complete('Paris');
+      await pumpEventQueue();
     }
 
     void openView() {
@@ -1114,6 +916,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: thread,
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -1121,40 +924,33 @@ void main() {
       addTearDown(state.dispose);
     }
 
-    Future<void> historyLands() async {
-      await historyApi.completeWith(history, stored: stored);
-      await Future<void>.delayed(Duration.zero);
+    /// Answers the view's load with [runs], each as it was sent from here.
+    Future<void> backendReads(Map<String, List<BaseEvent>> runs) async {
+      final read = await storedRunsFromJson([
+        for (final (index, MapEntry(key: runId, value: events))
+            in runs.entries.indexed)
+          (
+            runId: runId,
+            parentRunId: live.parents[index],
+            runInput: live.sent[index].toJson(),
+            events: [for (final event in events) event.toJson()],
+          ),
+      ]);
+      historyApi.completeWith(read);
+      await pumpEventQueue();
     }
 
-    /// The conversation the run resuming the turn carries: the executed
-    /// tool, then [withReply].
-    Conversation resumed({required bool withReply}) => Conversation(
-          threadId: 'thread-1',
-          messages: [...beforeTool, executed, if (withReply) reply],
-          messageStates: {user.id: stateOfTurn('run-continues')},
-        );
-
-    void resume() => session
-      ..foldStart('run-continues', continuesTurn: true)
-      ..emit(RunningState(
-        threadKey: threadKey,
-        runId: 'run-continues',
-        conversation: resumed(withReply: false),
-        streaming: const AwaitingText(),
-      ));
-
-    void complete() => session
-      ..foldEvents(
-        [const RunFinishedEvent(threadId: 'thread-1', runId: 'run-continues')],
-      )
-      ..foldEnd(RunEnding.completed)
-      ..emit(CompletedState(
-        threadKey: threadKey,
-        runId: 'run-continues',
-        conversation: resumed(withReply: true),
-      ));
-
     MessagesLoaded loaded() => state.messages.value as MessagesLoaded;
+
+    /// The rows shown: a message's text, or a client tool's result.
+    List<String> shown() => [
+          for (final message in loaded().messages)
+            switch (message) {
+              TextMessage(:final text) => text,
+              ToolCallMessage(:final toolCalls) => toolCalls.single.result,
+              _ => '${message.runtimeType}',
+            },
+        ];
 
     void expectNoTurnEndedAtTheWait() {
       expect(
@@ -1164,95 +960,233 @@ void main() {
       expect(loaded().runOutcomes.keys, isNot(contains('run-waits')));
     }
 
-    test('shows the turn as the session holds it when it lands during the wait',
-        () async {
-      await waitOnTool();
-      openView();
-      await historyLands();
-      expect(loaded().messages, beforeTool);
-      expect(
-        state.executionTrackers.keys,
-        [noResponseMessageId('run-waits')],
-      );
-      expect(loaded().runOutcomes, isEmpty);
-      final waitingWork =
-          state.executionTrackers[noResponseMessageId('run-waits')];
-      expect(
-        layOutTimeline(
-          messages: loaded().messages,
-          bands: state.executionTrackers,
-          outcomes: loaded().runOutcomes,
-          streaming: state.streamingState.value,
-          activeRunId: state.activeRunId.value,
-        ).tiles.where((tile) => identical(tile.band, waitingWork)),
-        hasLength(1),
-        reason: 'the work of the turn waiting on its tool has a tile',
-      );
+    test('stays when the server has not recorded it yet', () async {
+      await stream('run-1', [
+        RunStartedEvent(threadId: 'thread-1', runId: 'run-1'),
+        ...says('reply-1', 'I can help with that'),
+        const RunFinishedEvent(threadId: 'thread-1', runId: 'run-1'),
+      ]);
 
-      resume();
-      expect(loaded().messages, [...beforeTool, executed]);
-      expect(
-        state.executionTrackers.keys,
-        [noResponseMessageId('run-continues')],
-      );
-      expectNoTurnEndedAtTheWait();
+      openView();
+
+      expect(shown(), [question, 'I can help with that'],
+          reason: 'the thread shows before its fetch answers');
+
+      await backendReads({});
+
+      expect(shown(), [question, 'I can help with that']);
     });
 
-    test('keeps the turn as the session ended it when it lands after',
-        () async {
+    test('shows a client-tool turn once when history read it', () async {
       await waitOnTool();
+      await resume();
       openView();
-      resume();
-      complete();
-      await historyLands();
+      await backendReads({
+        'run-waits': waitingRun(),
+        'run-continues': resumedRun(replies: true),
+      });
 
-      expect(loaded().messages, [...beforeTool, executed, reply]);
-      expect(loaded().messageStates[user.id]?.runId, 'run-continues');
-      expect(
-        state.executionTrackers.keys,
-        [noResponseMessageId('run-continues')],
-      );
-      expectNoTurnEndedAtTheWait();
+      expect(shown(), [question, 'Paris', 'You are in Paris']);
     });
 
-    test('keeps the work of what the waiting run said, opened after it ended',
+    test('stays stopped, with its work, when the backend stored its answer',
         () async {
-      // Opened after the session ended, the view holds no work of the turn,
-      // so history's is all there is of what the waiting run said.
-      await waitOnTool(speaksFirst: true);
-      resume();
-      complete();
-      session.complete(AgentSuccess(
-        threadKey: threadKey,
-        output: reply.text,
-        runId: 'run-continues',
-      ));
-      await Future<void>.delayed(Duration.zero);
+      // Stop closes the connection and the backend completes the run anyway.
+      // The next send does not carry that answer, so the thread does not show
+      // it.
+      await stream('run-0', [
+        RunStartedEvent(threadId: 'thread-1', runId: 'run-0'),
+        const ToolCallStartEvent(toolCallId: 'c1', toolCallName: 'search'),
+      ]);
       openView();
-      await historyLands();
+      state.cancelRun();
+      await pumpEventQueue();
+      await backendReads({
+        'run-0': [
+          RunStartedEvent(threadId: 'thread-1', runId: 'run-0'),
+          const ToolCallStartEvent(toolCallId: 'c1', toolCallName: 'search'),
+          const ToolCallEndEvent(toolCallId: 'c1'),
+          ToolCallResultEvent(
+            messageId: 'tr-c1',
+            toolCallId: 'c1',
+            content: 'ok',
+          ),
+          ...says('m1', 'Found it.'),
+          const RunFinishedEvent(threadId: 'thread-1', runId: 'run-0'),
+        ],
+      });
 
-      expect(state.executionTrackers.keys, [said.id]);
+      final layout = layOutTimeline(
+        messages: loaded().messages,
+        bands: state.executionTrackers,
+        outcomes: loaded().runOutcomes,
+        streaming: null,
+        activeRunId: null,
+      );
+      expect(shown(), [question]);
+      expect(
+        layout.tiles.last.message,
+        isA<NoResponseTile>().having(
+          (tile) => tile.reason,
+          'reason',
+          TerminalReason.cancelled,
+        ),
+      );
+      expect(layout.tiles.last.band, isNotNull);
+      expect(layout.dropped, isEmpty);
     });
 
-    test('says how the run ended when the wait was stopped', () async {
-      // The stop ends the turn at the run that waited, so history read the
-      // whole turn and says how it ended, as it does after a reload.
-      await waitOnTool();
+    test('follows the runs the backend recorded, when it has not yet',
+        () async {
+      // It ended after every run the history holds, and the order is what
+      // places a run that committed nothing.
+      await stream('run-1', [
+        RunStartedEvent(threadId: 'thread-1', runId: 'run-1'),
+      ]);
       openView();
-      session
-        ..foldEnd(RunEnding.cancelled)
-        ..emit(CancelledState.duringRun(
-          threadKey: threadKey,
-          runId: 'run-waits',
-          conversation:
-              Conversation(threadId: 'thread-1', messages: beforeTool),
-        ));
-      await historyLands();
-
-      expect(
-        loaded().runOutcomes['run-waits'],
-        same(history.runOutcomes['run-waits']),
+      state.cancelRun();
+      await pumpEventQueue();
+      historyApi.completeWith(
+        await storedRuns([
+          (
+            runId: 'run-0',
+            userMessageId: 'u0',
+            prompt: 'first',
+            events: [
+              RunStartedEvent(threadId: 'thread-1', runId: 'run-0'),
+              const RunFinishedEvent(threadId: 'thread-1', runId: 'run-0'),
+            ],
+          ),
+        ]),
       );
+      await pumpEventQueue();
+
+      expect(loaded().runOutcomes.keys, ['run-0', 'run-1']);
+      expect(
+        loaded().runOutcomes['run-1']!.reason,
+        TerminalReason.cancelled,
+      );
+    });
+
+    test('still says how it ended once a later run did', () async {
+      await stream('run-0', [
+        RunStartedEvent(threadId: 'thread-1', runId: 'run-0'),
+      ]);
+      openView();
+      state.cancelRun();
+      await pumpEventQueue();
+
+      await stream('run-1', [
+        RunStartedEvent(threadId: 'thread-1', runId: 'run-1'),
+        const RunFinishedEvent(threadId: 'thread-1', runId: 'run-1'),
+      ]);
+      state.attachSession(live.session);
+      await pumpEventQueue();
+
+      // Ordered: `layOutTimeline` reads this as the order the runs ended,
+      // which is the only record of when a run that committed nothing happened.
+      expect(loaded().runOutcomes.keys, ['run-0', 'run-1']);
+    });
+
+    test('is still reported as stopped after navigating back', () async {
+      await stream('run-0', [
+        RunStartedEvent(threadId: 'thread-1', runId: 'run-0'),
+        const ReasoningMessageStartEvent(messageId: 'r1'),
+        const ReasoningMessageContentEvent(
+          messageId: 'r1',
+          delta: 'weighing it',
+        ),
+      ]);
+      live.session.cancel();
+      await pumpEventQueue();
+
+      openView();
+
+      final stopped = loaded().runOutcomes['run-0']!;
+      expect(stopped.reason, TerminalReason.cancelled);
+      expect(stopped.thinkingText, 'weighing it');
+    });
+
+    // The backend has stored the run that waited, not the one that resumes the
+    // turn. Read alone, that run looks like a turn that ended in silence, with
+    // its tool's call still pending.
+    group('and waits on a client tool, when history read only that run', () {
+      test('shows the turn as it stands during the wait', () async {
+        await waitOnTool(replies: false);
+        openView();
+        await backendReads({'run-waits': waitingRun()});
+
+        expect(shown(), [question]);
+        expect(
+          state.executionTrackers.keys,
+          [noResponseMessageId('run-waits')],
+        );
+        expect(loaded().runOutcomes, isEmpty);
+        final waitingWork =
+            state.executionTrackers[noResponseMessageId('run-waits')];
+        expect(
+          layOutTimeline(
+            messages: loaded().messages,
+            bands: state.executionTrackers,
+            outcomes: loaded().runOutcomes,
+            streaming: state.streamingState.value,
+            activeRunId: state.activeRunId.value,
+          ).tiles.where((tile) => identical(tile.band, waitingWork)),
+          hasLength(1),
+          reason: 'the work of the turn waiting on its tool has a tile',
+        );
+
+        await resume();
+
+        expect(shown(), [question, 'Paris']);
+        expect(
+          state.executionTrackers.keys,
+          [noResponseMessageId('run-continues')],
+        );
+        expectNoTurnEndedAtTheWait();
+      });
+
+      test('keeps the turn as it ended when the load lands after', () async {
+        await waitOnTool(replies: false);
+        openView();
+        await resume();
+        await backendReads({'run-waits': waitingRun()});
+
+        expect(shown(), [question, 'Paris']);
+        expect(
+          loaded().messageStates.values.single.runId,
+          'run-continues',
+        );
+        expect(
+          state.executionTrackers.keys,
+          [noResponseMessageId('run-continues')],
+        );
+        expectNoTurnEndedAtTheWait();
+      });
+
+      test('keeps the work of what it said, opened after the turn ended',
+          () async {
+        await waitOnTool(speaksFirst: true);
+        await resume();
+        openView();
+        await backendReads({'run-waits': waitingRun(speaksFirst: true)});
+
+        expect(state.executionTrackers.keys, contains(said));
+        expectNoTurnEndedAtTheWait();
+      });
+
+      test('says it was stopped when the wait was', () async {
+        await waitOnTool();
+        openView();
+        live.session.cancel();
+        await pumpEventQueue();
+        await backendReads({'run-waits': waitingRun()});
+
+        expect(
+          loaded().runOutcomes['run-waits']?.reason,
+          TerminalReason.cancelled,
+        );
+      });
     });
   });
 
@@ -1286,12 +1220,12 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: runtime.ensureThreadState(_threadKey),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
       );
       await Future<void>.delayed(Duration.zero);
-      runtime.seedThreadHistory(state.threadKey, legacy);
       state.dismissStateWarnings();
 
       await state.sendMessage([TextPart('Hello')], runtime);
@@ -1319,12 +1253,12 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: runtime.ensureThreadState(_threadKey),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
       );
       await Future<void>.delayed(Duration.zero);
-      runtime.seedThreadHistory(state.threadKey, legacy);
       state.dispose();
 
       final printed = await _printsOf(() async {
@@ -1349,6 +1283,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: runtime.ensureThreadState(_threadKey),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -1379,20 +1314,18 @@ void main() {
     });
 
     test('a send that lands before the first load keeps its warning', () async {
-      api.nextThreadHistory = ThreadHistory(messages: const []);
+      api.nextThreadRuns = RunStore('thread-1');
       final state = ThreadViewState(
         connection: connection,
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: runtime.ensureThreadState(_threadKey),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
       );
-      runtime.seedThreadHistory(
-        state.threadKey,
-        ThreadHistory(messages: const [], aguiState: _legacyRagState()),
-      );
+      runtime.seedThreadState(state.threadKey, _legacyRagState());
 
       // Sent before the constructor's history fetch has completed.
       final send = state.sendMessage([TextPart('Hello')], runtime);
@@ -1424,13 +1357,13 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: runtime.ensureThreadState(_threadKey),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
       );
       await Future<void>.delayed(Duration.zero);
       expect(state.stateWarnings.value, {ThreadStateWarning.legacyCitations});
-      runtime.seedThreadHistory(state.threadKey, continued);
       state.dismissStateWarnings();
 
       await state.sendMessage([TextPart('Hello')], runtime);
@@ -1450,6 +1383,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: runtime.ensureThreadState(_threadKey),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -1477,6 +1411,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: runtime.ensureThreadState(_threadKey),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -1504,6 +1439,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: runtime.ensureThreadState(_threadKey),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -1544,6 +1480,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: runtime.ensureThreadState(_threadKey),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -1582,6 +1519,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: runtime.ensureThreadState(_threadKey),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -1620,6 +1558,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: runtime.ensureThreadState(_threadKey),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -1647,6 +1586,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: runtime.ensureThreadState(_threadKey),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -1675,6 +1615,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: runtime.ensureThreadState(_threadKey),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -1712,6 +1653,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: runtime.ensureThreadState(_threadKey),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -1736,6 +1678,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: runtime.ensureThreadState(_threadKey),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -1763,6 +1706,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: runtime.ensureThreadState(_threadKey),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -1804,6 +1748,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: runtime.ensureThreadState(_threadKey),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -1831,6 +1776,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: runtime.ensureThreadState(_threadKey),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -1862,6 +1808,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: runtime.ensureThreadState(_threadKey),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -1881,6 +1828,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: runtime.ensureThreadState(_threadKey),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -1950,6 +1898,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: runtime.ensureThreadState(_threadKey),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -2036,6 +1985,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: runtime.ensureThreadState(_threadKey),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -2075,6 +2025,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: runtime.ensureThreadState(_threadKey),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -2090,13 +2041,15 @@ void main() {
         conversation: Conversation(threadId: 'thread-1', messages: [sent]),
         streaming: const AwaitingText(),
       ));
-      await historyApi.completeWith(ThreadHistory(messages: [
-        TextMessage.create(
-          id: 'stored-1',
-          user: ChatUser.assistant,
-          text: 'stored',
-        ),
-      ]));
+      historyApi.completeWith(RunStore.holding(
+          'thread-1',
+          ThreadHistory(messages: [
+            TextMessage.create(
+              id: 'stored-1',
+              user: ChatUser.assistant,
+              text: 'stored',
+            ),
+          ])));
       await Future<void>.delayed(Duration.zero);
 
       final loaded = state.messages.value as MessagesLoaded;
@@ -2111,6 +2064,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: runtime.ensureThreadState(_threadKey),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -2151,6 +2105,7 @@ void main() {
           auth: auth,
           roomId: 'room-1',
           threadId: 'thread-1',
+          thread: runtime.ensureThreadState(_threadKey),
           registry: registry,
           followRun: neverFollowed,
           contextWindow: Signal<int?>(null),
@@ -2273,6 +2228,7 @@ void main() {
           auth: auth,
           roomId: 'room-1',
           threadId: 'thread-1',
+          thread: runtime.ensureThreadState(_threadKey),
           registry: registry,
           followRun: neverFollowed,
           contextWindow: Signal<int?>(8192),
@@ -2387,9 +2343,22 @@ void main() {
       // Registers a session, drives it to its outcome, and waits one tick so
       // the registry files that outcome; the view then restores it instead of
       // attaching to a live session.
+      // [ended], when given, is how the run ended in the thread's own store,
+      // where the backend's run-1 was measured before it.
       Future<ThreadViewState> restored(
-        void Function(ManualAgentSession session) finish,
-      ) async {
+        void Function(ManualAgentSession session) finish, {
+        LocalRunStatus? ended,
+      }) async {
+        if (ended != null) {
+          runtime.ensureThreadState(key).runs
+            ..open(
+              runId: 'run-restored',
+              parentRunId: null,
+              messages: asked(['restored']).transcript.messages,
+              state: const {},
+            )
+            ..setLocalStatus('run-restored', ended);
+        }
         final session = ManualAgentSession(key);
         registry.register(key, session);
         finish(session);
@@ -2399,6 +2368,7 @@ void main() {
           auth: auth,
           roomId: 'room-1',
           threadId: 'thread-1',
+          thread: runtime.ensureThreadState(_threadKey),
           registry: registry,
           followRun: neverFollowed,
           contextWindow: Signal<int?>(8192),
@@ -2409,12 +2379,26 @@ void main() {
         return state;
       }
 
-      ThreadHistory measuredAt1000() => ThreadHistory(
-            messages: const [],
-            latestMeasurement: MeasuredRun(
-              usage: measuredRun('run-1', 1000),
-              coveredMessages: 0,
+      RunStore measuredAt1000() => RunStore(
+            'thread-1',
+            listing: ThreadListing(
+              documentFilter: null,
+              databaseSources: null,
+              scopeWarnings: const {},
+              latestUsage: measuredRun('run-1', 1000),
+              unusedInitialRunId: null,
             ),
+            records: [
+              RunRecord(
+                runId: 'run-1',
+                parentRunId: null,
+                input: const [],
+                state: const {},
+                events: const [],
+                created: DateTime.utc(2026),
+                finished: true,
+              ),
+            ],
           );
 
       test('reads a run restored from the registry by its id', () async {
@@ -2436,7 +2420,7 @@ void main() {
 
       test('a restored failed run keeps what it carried, unread', () async {
         api
-          ..nextThreadHistory = measuredAt1000()
+          ..nextThreadRuns = measuredAt1000()
           ..nextRunUsage = measuredRun('run-restored', 5000);
 
         final state = await restored((session) {
@@ -2445,10 +2429,9 @@ void main() {
             runId: 'run-restored',
             reason: FailureReason.networkLost,
             error: 'connection lost',
-            conversation: asked(['restored']),
           ));
           session.completeWithoutTransition();
-        });
+        }, ended: const CutOffLocally('connection lost'));
 
         expect(state.contextUsage.usage.value.measuredTokens, 1000);
         expect(
@@ -2459,17 +2442,16 @@ void main() {
 
       test('a restored cancelled run keeps what it carried, unread', () async {
         api
-          ..nextThreadHistory = measuredAt1000()
+          ..nextThreadRuns = measuredAt1000()
           ..nextRunUsage = measuredRun('run-restored', 5000);
 
         final state = await restored((session) {
           session.emit(CancelledState.duringRun(
             threadKey: key,
             runId: 'run-restored',
-            conversation: asked(['restored']),
           ));
           session.completeWithoutTransition();
-        });
+        }, ended: StoppedLocally(DateTime.utc(2026)));
 
         expect(state.contextUsage.usage.value.measuredTokens, 1000);
         expect(
@@ -2488,6 +2470,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: ThreadState('thread-1'),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -2506,6 +2489,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: ThreadState('thread-1'),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -2534,6 +2518,7 @@ void main() {
           auth: auth,
           roomId: 'room-1',
           threadId: 'thread-1',
+          thread: ThreadState('thread-1'),
           registry: registry,
           followRun: neverFollowed,
           contextWindow: Signal<int?>(null),
@@ -2574,6 +2559,7 @@ void main() {
           auth: auth,
           roomId: 'room-1',
           threadId: 'thread-1',
+          thread: ThreadState('thread-1'),
           registry: registry,
           followRun: neverFollowed,
           contextWindow: Signal<int?>(null),
@@ -2613,6 +2599,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: ThreadState('thread-1'),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -2653,6 +2640,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: ThreadState('thread-1'),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -2691,6 +2679,7 @@ void main() {
           auth: auth,
           roomId: 'room-1',
           threadId: 'thread-1',
+          thread: ThreadState('thread-1'),
           registry: registry,
           followRun: neverFollowed,
           contextWindow: Signal<int?>(null),
@@ -2731,6 +2720,7 @@ void main() {
           auth: auth,
           roomId: 'room-1',
           threadId: 'thread-1',
+          thread: ThreadState('thread-1'),
           registry: registry,
           followRun: neverFollowed,
           contextWindow: Signal<int?>(null),
@@ -2766,6 +2756,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: ThreadState('thread-1'),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -2816,6 +2807,7 @@ void main() {
             auth: auth,
             roomId: 'room-1',
             threadId: 'thread-1',
+            thread: ThreadState('thread-1'),
             registry: registry,
             followRun: neverFollowed,
             contextWindow: Signal<int?>(null),
@@ -2881,6 +2873,7 @@ void main() {
           auth: auth,
           roomId: 'room-1',
           threadId: 'thread-1',
+          thread: ThreadState('thread-1'),
           registry: registry,
           followRun: neverFollowed,
           contextWindow: Signal<int?>(null),
@@ -2896,7 +2889,7 @@ void main() {
         expect(inFlightToken.isCancelled, isTrue);
         expect(inFlightToken.reason, 'auth expired');
 
-        pendingApi.completeWith(ThreadHistory(messages: const []));
+        pendingApi.completeWith(RunStore('thread-1'));
         await Future<void>.delayed(Duration.zero);
 
         state.dispose();
@@ -2924,6 +2917,7 @@ void main() {
           auth: auth,
           roomId: 'room-1',
           threadId: 'thread-1',
+          thread: ThreadState('thread-1'),
           registry: registry,
           followRun: neverFollowed,
           contextWindow: Signal<int?>(null),
@@ -2969,6 +2963,7 @@ void main() {
           auth: auth,
           roomId: 'room-1',
           threadId: 'thread-1',
+          thread: ThreadState('thread-1'),
           registry: registry,
           followRun: neverFollowed,
           contextWindow: Signal<int?>(null),
@@ -3025,6 +3020,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: ThreadState('thread-1'),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -3071,6 +3067,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: ThreadState('thread-1'),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -3110,6 +3107,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: ThreadState('thread-1'),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -3144,6 +3142,7 @@ void main() {
           auth: auth,
           roomId: 'room-1',
           threadId: 'thread-1',
+          thread: ThreadState('thread-1'),
           registry: registry,
           followRun: neverFollowed,
           contextWindow: Signal<int?>(null),
@@ -3175,6 +3174,7 @@ void main() {
           auth: auth,
           roomId: 'room-1',
           threadId: 'thread-1',
+          thread: ThreadState('thread-1'),
           registry: registry,
           followRun: neverFollowed,
           contextWindow: Signal<int?>(null),
@@ -3229,6 +3229,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: ThreadState('thread-1'),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -3633,6 +3634,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: ThreadState('thread-1'),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -3658,6 +3660,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: ThreadState('thread-1'),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -3697,6 +3700,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: ThreadState('thread-1'),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -3755,6 +3759,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: ThreadState('thread-1'),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -3790,6 +3795,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: ThreadState('thread-1'),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -3812,6 +3818,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: ThreadState('thread-1'),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -3854,6 +3861,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: ThreadState('thread-1'),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -3893,6 +3901,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: ThreadState('thread-1'),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -3977,161 +3986,6 @@ void main() {
           thinkingText: 'weighing it',
         );
 
-    test('a refresh shows how the backend finished a run the user stopped',
-        () async {
-      // Stop closes the connection and the backend completes the run anyway,
-      // so the stored run carries the answer the user did not wait for. What
-      // the view held for it — a stopped tile and part of the work — is only
-      // what it saw before it looked away.
-      const key = (
-        serverId: 'test-server',
-        roomId: 'room-1',
-        threadId: 'thread-1',
-      );
-      api.nextThreadHistory = ThreadHistory(messages: const []);
-      final state = ThreadViewState(
-        connection: connection,
-        auth: auth,
-        roomId: 'room-1',
-        threadId: 'thread-1',
-        registry: registry,
-        followRun: neverFollowed,
-        contextWindow: Signal<int?>(null),
-      );
-      addTearDown(state.dispose);
-      await Future<void>.delayed(Duration.zero);
-
-      final ext = ExecutionTrackerExtension(logger: testLogger());
-      addTearDown(ext.onDispose);
-      final session = _FakeAgentSession(extensions: [ext]);
-      await ext.onAttach(session);
-      registry.register(key, session);
-      state.attachSession(session);
-      session
-        ..foldStart('run-0')
-        ..emit(
-          RunningState(
-            threadKey: key,
-            runId: 'run-0',
-            conversation: Conversation(threadId: 'thread-1'),
-            streaming: const AwaitingText(),
-          ),
-        )
-        ..foldEvents([
-          RunStartedEvent(threadId: 'thread-1', runId: 'run-0'),
-          const ToolCallStartEvent(toolCallId: 'c1', toolCallName: 'search'),
-        ])
-        ..foldEnd(RunEnding.cancelled);
-      session.emit(
-        CancelledState.duringRun(
-          threadKey: key,
-          runId: 'run-0',
-          conversation: Conversation(
-            threadId: 'thread-1',
-            runOutcomes: {'run-0': parked('run-0')},
-          ),
-        ),
-      );
-      await Future<void>.delayed(Duration.zero);
-
-      api.stored = [
-        (
-          runId: 'run-0',
-          userMessageId: 'u0',
-          prompt: 'ask',
-          events: [
-            RunStartedEvent(threadId: 'thread-1', runId: 'run-0'),
-            const TextMessageStartEvent(messageId: 'm1'),
-            const TextMessageContentEvent(
-              messageId: 'm1',
-              delta: 'Found it.',
-            ),
-            const TextMessageEndEvent(messageId: 'm1'),
-            const ToolCallStartEvent(
-              toolCallId: 'c1',
-              toolCallName: 'search',
-              parentMessageId: 'm1',
-            ),
-            const ToolCallEndEvent(toolCallId: 'c1'),
-            ToolCallResultEvent(
-              messageId: 'tr-c1',
-              toolCallId: 'c1',
-              content: 'ok',
-            ),
-            RunFinishedEvent(threadId: 'thread-1', runId: 'run-0'),
-          ],
-        ),
-      ];
-      await state.refresh();
-
-      final loaded = state.messages.value as MessagesLoaded;
-      final layout = layOutTimeline(
-        messages: loaded.messages,
-        bands: state.executionTrackers,
-        outcomes: loaded.runOutcomes,
-        streaming: null,
-        activeRunId: null,
-      );
-      expect(
-        [for (final tile in layout.tiles) tile.message.id],
-        equals(['u0', 'm1']),
-        reason: 'the answer stands for the run; no stopped tile beside it',
-      );
-      expect(layout.tiles.last.band, isNotNull);
-      expect(layout.dropped, isEmpty);
-    });
-
-    test('a refresh keeps, after the runs it recorded, a run it has not',
-        () async {
-      // A run the backend has not finished is not in its history yet, so the
-      // view's record is the only one. It ended after every run the history
-      // holds, and the order is what places a run that committed nothing.
-      const key = (
-        serverId: 'test-server',
-        roomId: 'room-1',
-        threadId: 'thread-1',
-      );
-      api.nextThreadHistory = ThreadHistory(messages: const []);
-      final state = ThreadViewState(
-        connection: connection,
-        auth: auth,
-        roomId: 'room-1',
-        threadId: 'thread-1',
-        registry: registry,
-        followRun: neverFollowed,
-        contextWindow: Signal<int?>(null),
-      );
-      addTearDown(state.dispose);
-      await Future<void>.delayed(Duration.zero);
-
-      final session = _FakeAgentSession();
-      registry.register(key, session);
-      state.attachSession(session);
-      session.emit(
-        CancelledState.duringRun(
-          threadKey: key,
-          runId: 'run-1',
-          conversation: Conversation(
-            threadId: 'thread-1',
-            runOutcomes: {'run-1': parked('run-1')},
-          ),
-        ),
-      );
-      await Future<void>.delayed(Duration.zero);
-
-      api.nextThreadHistory = ThreadHistory(
-        messages: const [],
-        runOutcomes: {
-          'run-0': NoResponseTile.finished(runId: 'run-0', thinkingText: ''),
-        },
-      );
-      await state.refresh();
-
-      final loaded = state.messages.value as MessagesLoaded;
-      expect(loaded.runOutcomes.keys, equals(['run-0', 'run-1']));
-      expect(loaded.runOutcomes['run-1']!.reason, TerminalReason.cancelled);
-    });
-
     test('a reloaded thread carries how its stored runs ended', () async {
       // The backend replays a run that ended saying nothing as an outcome and
       // nothing else, so if the load drops it that run's work has no tile.
@@ -4145,6 +3999,7 @@ void main() {
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: ThreadState('thread-1'),
         registry: registry,
         followRun: neverFollowed,
         contextWindow: Signal<int?>(null),
@@ -4155,66 +4010,6 @@ void main() {
       final loaded = state.messages.value as MessagesLoaded;
       expect(loaded.runOutcomes['run-0'], isNotNull);
       expect(loaded.runOutcomes['run-0']!.thinkingText, equals('weighing it'));
-    });
-
-    test('a later run does not erase how an earlier one ended', () async {
-      // A locally cancelled run is recorded nowhere the backend can replay. A
-      // send that follows builds its conversation afresh, so the view is the
-      // last thing holding the earlier record and must merge rather than
-      // replace.
-      const key = (
-        serverId: 'test-server',
-        roomId: 'room-1',
-        threadId: 'thread-1',
-      );
-      final state = ThreadViewState(
-        connection: connection,
-        auth: auth,
-        roomId: 'room-1',
-        threadId: 'thread-1',
-        registry: registry,
-        followRun: neverFollowed,
-        contextWindow: Signal<int?>(null),
-      );
-      addTearDown(state.dispose);
-      await Future<void>.delayed(Duration.zero);
-
-      // Each send is its own session, and the second builds its conversation
-      // from scratch — so it carries only its own run.
-      final first = _FakeAgentSession();
-      registry.register(key, first);
-      state.attachSession(first);
-      first.emit(
-        CancelledState.duringRun(
-          threadKey: key,
-          runId: 'run-0',
-          conversation: Conversation(
-            threadId: 'thread-1',
-            runOutcomes: {'run-0': parked('run-0')},
-          ),
-        ),
-      );
-      await Future<void>.delayed(Duration.zero);
-
-      final second = _FakeAgentSession();
-      registry.register(key, second);
-      state.attachSession(second);
-      second.emit(
-        CompletedState(
-          threadKey: key,
-          runId: 'run-1',
-          conversation: Conversation(
-            threadId: 'thread-1',
-            runOutcomes: {'run-1': parked('run-1')},
-          ),
-        ),
-      );
-      await Future<void>.delayed(Duration.zero);
-
-      final loaded = state.messages.value as MessagesLoaded;
-      // Ordered: `layOutTimeline` reads this as the order the runs ended,
-      // which is the only record of when a run that committed nothing happened.
-      expect(loaded.runOutcomes.keys, equals(['run-0', 'run-1']));
     });
 
     test('two states differing only in outcomes are not equal', () {
@@ -4233,55 +4028,6 @@ void main() {
           ),
         ),
       );
-    });
-  });
-
-  group('outcomes surviving a trip away from the thread', () {
-    test('a run that ended is still reported after navigating back', () async {
-      // Navigating away disposes the view; coming back builds a new one from
-      // the registry. A run the backend cannot replay — a local cancel — lives
-      // only in what the registry kept, so losing it here loses it for good.
-      const key = (
-        serverId: 'test-server',
-        roomId: 'room-1',
-        threadId: 'thread-1',
-      );
-      final parked = NoResponseTile.cancelled(
-        runId: 'run-0',
-        thinkingText: 'weighing it',
-      );
-
-      final session = _FakeAgentSession();
-      registry.register(key, session);
-      session.emit(
-        CancelledState.duringRun(
-          threadKey: key,
-          runId: 'run-0',
-          conversation: Conversation(
-            threadId: 'thread-1',
-            runOutcomes: {'run-0': parked},
-          ),
-        ),
-      );
-      session.complete(
-        const AgentSuccess(threadKey: key, output: '', runId: 'run-0'),
-      );
-      await Future<void>.delayed(Duration.zero);
-
-      final restored = ThreadViewState(
-        connection: connection,
-        auth: auth,
-        roomId: 'room-1',
-        threadId: 'thread-1',
-        registry: registry,
-        followRun: neverFollowed,
-        contextWindow: Signal<int?>(null),
-      );
-      addTearDown(restored.dispose);
-      await Future<void>.delayed(Duration.zero);
-
-      final loaded = restored.messages.value as MessagesLoaded;
-      expect(loaded.runOutcomes['run-0'], same(parked));
     });
   });
 
@@ -4319,18 +4065,17 @@ void main() {
         servers: emptyServers(),
       );
       runtime = runtimeManager.getRuntime(connection);
-      api.nextThreadHistory = threadWithRunInProgress(runInProgress);
+      api.nextThreadRuns = threadWithRunInProgress(runInProgress);
       state = ThreadViewState(
         connection: connection,
         auth: auth,
         roomId: 'room-1',
         threadId: 'thread-1',
+        thread: runtime.ensureThreadState(_threadKey),
         registry: registry,
         followRun: (run) =>
             runtime.follow(roomId: 'room-1', threadId: 'thread-1', run: run),
         contextWindow: Signal<int?>(null),
-        onHistoryLoaded: (_, history) =>
-            runtime.seedThreadHistory(state.threadKey, history),
       );
       await pumpEventQueue();
       feed(RunStartedEvent(threadId: 'thread-1', runId: 'run-2'));
@@ -4422,7 +4167,7 @@ void main() {
 
       expect(registry.activeSession(state.threadKey), isNull);
       expect(state.sessionState.value, isNull);
-      expect(skipped(), [(runId: 'run-2', reason: 'outcomeHeld')]);
+      expect(skipped(), isEmpty);
       expect(ended(), [(runId: 'run-2', result: 'cancelled')]);
     });
   });
@@ -4452,6 +4197,7 @@ void main() {
       auth: auth,
       roomId: 'room-1',
       threadId: 'thread-1',
+      thread: ThreadState('thread-1'),
       registry: registry,
       followRun: (run) async => ManualAgentSession(running.threadKey),
       contextWindow: Signal<int?>(null),
@@ -4491,6 +4237,7 @@ void main() {
           auth: auth,
           roomId: 'room-1',
           threadId: 'thread-1',
+          thread: runtime.ensureThreadState(_threadKey),
           registry: registry,
           followRun: (run) async {
             final gate = Completer<void>();
@@ -4504,10 +4251,6 @@ void main() {
             );
           },
           contextWindow: Signal<int?>(null),
-          onHistoryLoaded: (id, history) => runtime.seedThreadHistory(
-            (serverId: 'test-server', roomId: 'room-1', threadId: id),
-            history,
-          ),
         );
 
     setUp(() async {
@@ -4527,7 +4270,7 @@ void main() {
       runtime = runtimeManager.getRuntime(connection);
       setups = [];
       setupFails = false;
-      api.nextThreadHistory = threadWithRunInProgress(runInProgress);
+      api.nextThreadRuns = threadWithRunInProgress(runInProgress);
       state = openView();
       await pumpEventQueue();
     });
@@ -4618,6 +4361,7 @@ void main() {
       auth: auth,
       roomId: 'room-1',
       threadId: 'thread-1',
+      thread: ThreadState('thread-1'),
       registry: registry,
       followRun: (_) async => throw StateError('runtime disposed'),
       contextWindow: Signal<int?>(null),

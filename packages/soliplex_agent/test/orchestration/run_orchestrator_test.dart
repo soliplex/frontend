@@ -902,9 +902,12 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       final first = orchestrator.currentState as CompletedState;
       runs.merge(
-        ThreadHistory(
-          messages: first.conversation.messages,
-          transcript: first.conversation.transcript,
+        RunStore.holding(
+          _key.threadId,
+          ThreadHistory(
+            messages: first.conversation.messages,
+            transcript: first.conversation.transcript,
+          ),
         ),
       );
       await orchestrator.startRun(
@@ -938,7 +941,7 @@ void main() {
         ],
       );
 
-      runs.merge(history);
+      runs.merge(RunStore.holding(_key.threadId, history));
       await orchestrator.startRun(
         key: _key,
         userMessage: [const TextPart('Follow-up')],
@@ -1004,7 +1007,7 @@ void main() {
         aguiState: const {'key': 'value'},
       );
 
-      runs.merge(history);
+      runs.merge(RunStore.holding(_key.threadId, history));
       await orchestrator.startRun(
         key: _key,
         userMessage: [const TextPart('More')],
@@ -1034,7 +1037,7 @@ void main() {
         ],
       );
 
-      runs.merge(history);
+      runs.merge(RunStore.holding(_key.threadId, history));
       final result = await orchestrator.runToCompletion(
         key: _key,
         userMessage: [const TextPart('Turn 2')],
@@ -1096,7 +1099,7 @@ void main() {
         },
       );
 
-      runs.merge(history);
+      runs.merge(RunStore.holding(_key.threadId, history));
       final result = await orchestrator.runToCompletion(
         key: _key,
         userMessage: [const TextPart('test')],
@@ -1128,7 +1131,7 @@ void main() {
         },
       );
 
-      runs.merge(history);
+      runs.merge(RunStore.holding(_key.threadId, history));
       final result = await orchestrator.runToCompletion(
         key: _key,
         userMessage: [const TextPart('test')],
@@ -1154,7 +1157,7 @@ void main() {
         },
       );
 
-      runs.merge(history);
+      runs.merge(RunStore.holding(_key.threadId, history));
       final result = await orchestrator.runToCompletion(
         key: _key,
         userMessage: [const TextPart('test')],
@@ -1182,7 +1185,7 @@ void main() {
         },
       );
 
-      runs.merge(history);
+      runs.merge(RunStore.holding(_key.threadId, history));
       final result = await orchestrator.runToCompletion(
         key: _key,
         userMessage: [const TextPart('test')],
@@ -1215,7 +1218,7 @@ void main() {
         },
       );
 
-      runs.merge(history);
+      runs.merge(RunStore.holding(_key.threadId, history));
       final result = await orchestrator.runToCompletion(
         key: _key,
         userMessage: [const TextPart('test')],
@@ -1246,7 +1249,7 @@ void main() {
         },
       );
 
-      runs.merge(history);
+      runs.merge(RunStore.holding(_key.threadId, history));
       final result = await orchestrator.runToCompletion(
         key: _key,
         userMessage: [const TextPart('test')],
@@ -1275,7 +1278,7 @@ void main() {
         },
       );
 
-      runs.merge(history);
+      runs.merge(RunStore.holding(_key.threadId, history));
       final result = await orchestrator.runToCompletion(
         key: _key,
         userMessage: [const TextPart('test')],
@@ -1306,7 +1309,7 @@ void main() {
         },
       );
 
-      runs.merge(history);
+      runs.merge(RunStore.holding(_key.threadId, history));
       final result = await orchestrator.runToCompletion(
         key: _key,
         userMessage: [const TextPart('test')],
@@ -1336,7 +1339,7 @@ void main() {
         },
       );
 
-      runs.merge(history);
+      runs.merge(RunStore.holding(_key.threadId, history));
       final result = await orchestrator.runToCompletion(
         key: _key,
         userMessage: [const TextPart('test')],
@@ -1656,9 +1659,12 @@ void main() {
       stubRunAgent(stream: Stream.fromIterable(_happyPathEvents()));
 
       runs.merge(
-        ThreadHistory(
-          messages: const [],
-          runOutcomes: {'run-earlier': parked},
+        RunStore.holding(
+          _key.threadId,
+          ThreadHistory(
+            messages: const [],
+            runOutcomes: {'run-earlier': parked},
+          ),
         ),
       );
       await orchestrator.startRun(
@@ -2902,7 +2908,7 @@ void main() {
         aguiState: const {'filter': 'docs', 'citations': <String>[]},
       );
 
-      runs.merge(history);
+      runs.merge(RunStore.holding(_key.threadId, history));
       await orchestrator.startRun(
         key: _key,
         userMessage: [const TextPart('More')],
@@ -2984,7 +2990,7 @@ void main() {
         },
       );
 
-      runs.merge(history);
+      runs.merge(RunStore.holding(_key.threadId, history));
       await orchestrator.startRun(
         key: _key,
         userMessage: [const TextPart('More')],

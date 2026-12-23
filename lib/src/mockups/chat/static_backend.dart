@@ -159,13 +159,15 @@ class StaticSoliplexApi extends SoliplexApi {
       List.of(threads[roomId] ?? const []);
 
   @override
-  Future<ThreadHistory> getThreadHistory(
+  Future<RunStore> getThreadRuns(
     String roomId,
     String threadId, {
     CancelToken? cancelToken,
-    RunFoldObserver? observer,
   }) async =>
-      histories[threadId] ?? ThreadHistory(messages: const []);
+      switch (histories[threadId]) {
+        final history? => RunStore.holding(threadId, history),
+        null => RunStore(threadId),
+      };
 
   @override
   Future<List<RagDocument>> getDocuments(

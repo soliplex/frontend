@@ -2,12 +2,10 @@ import 'package:soliplex_client/src/api/mappers.dart';
 import 'package:soliplex_client/src/application/decode_outcome.dart';
 import 'package:soliplex_client/src/application/rag_snapshot.dart'
     show ragSourcesKey, ragStateKey;
-import 'package:soliplex_client/src/application/run_fold_observer.dart';
 import 'package:soliplex_client/src/application/run_record.dart';
 import 'package:soliplex_client/src/application/run_store.dart';
 import 'package:soliplex_client/src/domain/rag_document.dart';
 import 'package:soliplex_client/src/domain/run_usage.dart';
-import 'package:soliplex_client/src/domain/thread_history.dart';
 import 'package:soliplex_client/src/domain/thread_state_warning.dart';
 import 'package:soliplex_client/src/errors/exceptions.dart';
 import 'package:soliplex_logging/soliplex_logging.dart';
@@ -22,21 +20,19 @@ typedef FetchedRun = ({
   StackTrace? fetchStackTrace,
 });
 
-/// Builds the history of thread [threadId] from its listing, [thread],
-/// fetching each finished run's events through [fetchRun]. No unfinished run
-/// is fetched; the newest may be reported as [ThreadHistory.runInProgress],
-/// read from the listing alone.
+/// Reads the runs of thread [threadId] from its listing, [thread], fetching
+/// each finished run's events through [fetchRun]. No unfinished run is fetched:
+/// its record is what the listing says of it.
 ///
 /// Throws [MalformedResponseException] when the listing's `runs` has an
-/// unexpected shape. Whatever [fetchRun] throws fails the whole history; a
+/// unexpected shape. Whatever [fetchRun] throws fails the whole load; a
 /// run becomes a drop tile only when [fetchRun] returns its failure as the
 /// [FetchedRun]'s `fetchError`.
-Future<ThreadHistory> assembleThreadHistory(
+Future<RunStore> readThreadRuns(
   Map<String, dynamic> thread,
   String threadId,
-  Future<FetchedRun> Function(String runId) fetchRun, {
-  required RunFoldObserver? observer,
-}) async {
+  Future<FetchedRun> Function(String runId) fetchRun,
+) async {
   // Envelope-level shape drift (`runs` arrives as a list/scalar instead
   // of a map) is a backend bug — retry can't fix it. Throw so the UI
   // surfaces a non-retryable error rather than rendering an empty
@@ -51,7 +47,7 @@ Future<ThreadHistory> assembleThreadHistory(
   }
   final runs =
       rawRuns is Map<String, dynamic> ? rawRuns : const <String, dynamic>{};
-  if (runs.isEmpty) return ThreadHistory(messages: const []);
+  if (runs.isEmpty) return RunStore(threadId);
   final newest = runs.entries.last;
   final listing = ThreadListing(
     documentFilter: _extractLatestDocumentFilter(runs),
@@ -77,8 +73,7 @@ Future<ThreadHistory> assembleThreadHistory(
     for (final run in listed)
       if (run.wasRead) _read(run, fetchRun) else Future.value(run),
   ]);
-  return RunStore(threadId, listing: listing, records: records)
-      .read(observer: observer);
+  return RunStore(threadId, listing: listing, records: records);
 }
 
 /// [listed] with the events [fetchRun] reads for it, or the failure that kept

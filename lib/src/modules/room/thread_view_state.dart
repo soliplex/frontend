@@ -73,8 +73,8 @@ class MessagesFailed extends ThreadViewStatus {
 
 /// Callback invoked when thread history is loaded from the server.
 ///
-/// Provides the thread ID and the full loaded history so callers can
-/// seed the runtime's thread history cache with messages and AG-UI state.
+/// Provides the thread ID and what the thread's runs come to, so the screen can
+/// restore the thread's selections.
 typedef HistoryLoadedCallback = void Function(
   String threadId,
   ThreadHistory history,
@@ -86,6 +86,7 @@ class ThreadViewState {
     required AuthSession auth,
     required String roomId,
     required this.threadId,
+    required ThreadState thread,
     required RunRegistry registry,
     required Future<AgentSession> Function(RunInProgress run) followRun,
     required ReadonlySignal<int?> contextWindow,
@@ -93,6 +94,7 @@ class ThreadViewState {
   })  : _connection = connection,
         _auth = auth,
         _roomId = roomId,
+        _thread = thread,
         _registry = registry,
         _followRun = followRun,
         contextUsage = ContextUsageController(
@@ -102,10 +104,9 @@ class ThreadViewState {
           contextWindow: contextWindow,
         ) {
     _authUnsub = _auth.session.subscribe(_onAuthChanged);
-    // What the registry holds shows at once. It is only what this app saw of
-    // the thread's last run, so the fetch still runs, and replaces every run
-    // the backend has recorded since.
-    _restoreFromRegistry();
+    // What this app holds of the thread shows at once. The fetch still runs,
+    // for what the backend has recorded since.
+    _restore();
     unawaited(_fetch());
   }
 
@@ -113,6 +114,9 @@ class ThreadViewState {
   final AuthSession _auth;
   final String _roomId;
   final String threadId;
+
+  /// The thread's runs, which this shows and the next send carries.
+  final ThreadState _thread;
   final HistoryLoadedCallback? onHistoryLoaded;
   final RunRegistry _registry;
 
@@ -442,9 +446,8 @@ class ThreadViewState {
     // The next run is sent the state the newest run left, with its run-scoped
     // keys emptied. So once a run has emptied a thread's citations, a send
     // from it triggers nothing.
-    final cached = runtime.threadStateOf(threadKey)?.runs.history;
-    if (cached != null && !_isDisposed) {
-      final triggered = outgoingStateWarnings(cached);
+    if (!_isDisposed) {
+      final triggered = outgoingStateWarnings(_thread.runs.history);
       if (triggered.isNotEmpty) {
         _logger.info(
           'Thread state warnings raised by a send',
@@ -669,24 +672,17 @@ class ThreadViewState {
     }
   }
 
-  MessagesLoaded _messagesLoaded(Conversation conversation) {
-    final existing = switch (_messages.value) {
-      MessagesLoaded(:final messageStates) => messageStates,
-      _ => const <String, MessageState>{},
-    };
-    final merged = {...existing, ...conversation.messageStates};
-    final existingOutcomes = switch (_messages.value) {
-      MessagesLoaded(:final runOutcomes) => runOutcomes,
-      _ => const <String, NoResponseTile>{},
-    };
-    return MessagesLoaded(
-      messages: conversation.messages,
-      messageStates: merged,
-      // A locally cancelled or failed run is recorded nowhere else, so a
-      // conversation that no longer carries it must not erase what does.
-      runOutcomes: {...existingOutcomes, ...conversation.runOutcomes},
-    );
-  }
+  MessagesLoaded _messagesLoaded(Conversation conversation) => MessagesLoaded(
+        messages: conversation.messages,
+        messageStates: conversation.messageStates,
+        runOutcomes: conversation.runOutcomes,
+      );
+
+  void _showHistory(ThreadHistory history) => _messages.value = MessagesLoaded(
+        messages: history.messages,
+        messageStates: history.messageStates,
+        runOutcomes: history.runOutcomes,
+      );
 
   void _detachSession() {
     // Absorb live trackers from the extension before clearing the session
@@ -747,36 +743,30 @@ class ThreadViewState {
         'you can send your message again.';
   }
 
-  void _restoreFromRegistry() {
+  void _restore() {
+    if (_thread.runs.records.isNotEmpty) _showHistory(_thread.runs.history);
     final session = _registry.activeSession(threadKey);
     if (session != null) {
       _attachSession(session);
       return;
     }
-    final outcome = _registry.completedOutcome(threadKey);
-    if (outcome != null) _applyOutcome(outcome);
-  }
-
-  void _applyOutcome(RunOutcome outcome) {
-    switch (outcome) {
-      case CompletedRun(:final conversation, :final runId):
-        _messages.value = _messagesLoaded(conversation);
-        unawaited(contextUsage.runCompleted(runId, conversation.transcript));
-      case FailedRun(:final conversation, :final error, :final reason):
+    switch (_registry.completedOutcome(threadKey)) {
+      case CompletedRun(:final runId):
+        unawaited(contextUsage.runCompleted(runId, _transcript));
+      case FailedRun(:final error, :final reason):
         // Apply friendly copy on re-attach, same as the live FailedState arm.
         _lastSendError.value =
             SendError(_friendlyMessage(reason, error.toString()));
-        if (conversation != null) {
-          _messages.value = _messagesLoaded(conversation);
-        }
-        contextUsage.sendEnded(conversation?.transcript);
-      case CancelledRun(:final conversation):
-        if (conversation != null) {
-          _messages.value = _messagesLoaded(conversation);
-        }
-        contextUsage.sendEnded(conversation?.transcript);
+        contextUsage.sendEnded(_transcript);
+      case CancelledRun():
+        contextUsage.sendEnded(_transcript);
+      case null:
+        break;
     }
   }
+
+  /// What the thread's next send carries.
+  Transcript get _transcript => _thread.runs.conversation.transcript;
 
   Future<void> _fetch() async {
     if (_isDisposed) return;
@@ -789,112 +779,18 @@ class ThreadViewState {
     }
 
     try {
-      final replay = ExecutionBands.replayed();
-      final history = await _connection.api.getThreadHistory(
+      final read = await _connection.api.getThreadRuns(
         _roomId,
         threadId,
         cancelToken: token,
-        observer: replay,
       );
-      // Outside the run fold guard; why that holds is on `finish`.
-      final replayedBands = replay.finish();
       if (token.isCancelled) return;
       _cancelToken = null;
-      // The history is authoritative for every run it read, and what the view
-      // holds only fills the runs it has not: the ones the backend has yet to
-      // finish. A run the user stopped or whose stream dropped is still
-      // completed and stored by the backend, so what the view saw of it is
-      // replaced by how it actually ended. History carries a bundle for every
-      // run whose events it read — a run a client tool's continuation resumed
-      // included, though it keeps no outcome of its own — and none for a run
-      // it could not fetch.
-      //
-      // History has read a turn only once it has read the turn's latest run:
-      // it can hold the run that waited on a client tool without the one
-      // that resumed it, and read alone that run ends the turn, with its call
-      // pending. The view knows a turn's latest run from the session still
-      // running it, or from the turn's state once it ended. For a turn history
-      // has not read, the view's copy stands: history's copy of every run of
-      // a turn a session is still running is set aside, and of a turn that
-      // ended, the run it read last; it read the earlier ones resumed. A band
-      // a message claimed is keyed by that message on both paths, so only the
-      // one no message claimed is set aside with its run.
-      final stored = {for (final run in history.runs) run.runId};
-      final (heldMessages, heldStates, heldOutcomes) =
-          switch (_messages.value) {
-        MessagesLoaded(
-          :final messages,
-          :final messageStates,
-          :final runOutcomes
-        ) =>
-          (
-            messages,
-            messageStates,
-            runOutcomes,
-          ),
-        _ => (
-            const <ChatMessage>[],
-            const <String, MessageState>{},
-            const <String, NoResponseTile>{},
-          ),
-      };
-      final setAside = {
-        ...?_activeSession.value
-            ?.getExtension<ExecutionTrackerExtension>()
-            ?.runs,
-        for (final MapEntry(key: userMessageId, value: held)
-            in heldStates.entries)
-          if (held.runId case final latest? when !stored.contains(latest))
-            if (history.messageStates[userMessageId]?.runId
-                case final readLast?)
-              readLast,
-      };
-      final read = stored.difference(setAside);
-      final runOfHeldMessage = {
-        for (final message in heldMessages)
-          if (message.runId case final runId?) message.id: runId,
-      };
-      final keysOfStoredRuns = {
-        for (final runId in stored) noResponseMessageId(runId)
-      };
-      _historicalTrackers
-        ..removeWhere(
-          (key, _) =>
-              keysOfStoredRuns.contains(key) ||
-              stored.contains(runOfHeldMessage[key]),
-        )
-        ..addAll({
-          for (final MapEntry(:key, :value) in replayedBands.entries)
-            if (!setAside.any((runId) => key == noResponseMessageId(runId)))
-              key: value,
-        });
-      _messages.value = MessagesLoaded(
-        // The view's own messages keep a run history has not read, and a turn
-        // whose run has not started yet. Both are later than anything history
-        // holds, so they follow it.
-        messages: [
-          for (final message in history.messages)
-            if (!setAside.contains(message.runId)) message,
-          for (final message in heldMessages)
-            if (!read.contains(message.runId)) message,
-        ],
-        messageStates: {
-          ...history.messageStates,
-          for (final MapEntry(:key, :value) in heldStates.entries)
-            if (value.runId case final runId? when !read.contains(runId))
-              key: value,
-        },
-        // In the order the runs ended: the history's first, then the view's
-        // own, which ended after every run the backend has finished.
-        runOutcomes: {
-          for (final MapEntry(key: runId, value: outcome)
-              in history.runOutcomes.entries)
-            if (!setAside.contains(runId)) runId: outcome,
-          for (final MapEntry(key: runId, value: outcome)
-              in heldOutcomes.entries)
-            if (!read.contains(runId)) runId: outcome,
-        },
-      );
+      final replay = ExecutionBands.replayed();
+      final history = _thread.load(read, observer: replay);
+      // Outside the run fold guard; why that holds is on `finish`.
+      _replaceBands(replay.finish(), history);
+      _showHistory(history);
       if (!_loadWarningsShown) {
         _loadWarningsShown = true;
         final warnings = threadStateWarnings(history);
@@ -951,24 +847,38 @@ class ThreadViewState {
     }
   }
 
+  /// Holds [bands], rebuilt from the runs [history] comes to, but those of the
+  /// turn a session still runs: that turn's bands are the session's own, which
+  /// can still move to other keys.
+  void _replaceBands(
+    Map<String, ExecutionTracker> bands,
+    ThreadHistory history,
+  ) {
+    final live = {
+      ...?_activeSession.value?.getExtension<ExecutionTrackerExtension>()?.runs,
+    };
+    final liveKeys = {
+      for (final runId in live) noResponseMessageId(runId),
+      for (final message in history.messages)
+        if (live.contains(message.runId)) message.id,
+    };
+    _historicalTrackers
+      ..clear()
+      ..addAll({
+        for (final MapEntry(:key, :value) in bands.entries)
+          if (!liveKeys.contains(key)) key: value,
+      });
+  }
+
   /// Follows [run], which history reports still going on the backend, as the
   /// view's live session: it renders, blocks a send and can be stopped as a
   /// run sent from here does.
   ///
-  /// Not when a session already holds the thread (a send, a run already
-  /// followed, or one restored from the registry), nor when the view already
-  /// holds how [run] ended: a run stopped here goes on until the backend
-  /// finishes it, and following it again would undo the stop.
+  /// Not when a session already holds the thread: a send, a run already
+  /// followed, or one restored from the registry.
   Future<void> _follow(RunInProgress run) async {
-    final skipReason = switch (_messages.value) {
-      _ when _sessionState.value != null => 'sessionHoldsThread',
-      MessagesLoaded(:final runOutcomes)
-          when runOutcomes.containsKey(run.runId) =>
-        'outcomeHeld',
-      _ => null,
-    };
-    if (skipReason != null) {
-      _logSkippedFollow(run, skipReason);
+    if (_sessionState.value != null) {
+      _logSkippedFollow(run, 'sessionHoldsThread');
       return;
     }
     _sessionState.value = AgentSessionState.spawning;
@@ -978,8 +888,8 @@ class ThreadViewState {
       if (_isDisposed) {
         // Nothing shows this follow, and the next view of the thread follows
         // the run itself; registering this one too would make one of the two
-        // cancel the other. Disposed rather than cancelled, so the runtime
-        // takes no history from a run still going.
+        // cancel the other. Disposed rather than cancelled, so the run is left
+        // to the backend.
         session.dispose();
         _logSkippedFollow(run, 'viewClosed');
         return;

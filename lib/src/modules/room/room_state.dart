@@ -233,21 +233,16 @@ class RoomState {
       auth: _auth,
       roomId: _roomId,
       threadId: threadId,
+      thread: runtime.ensureThreadState((
+        serverId: _connection.serverId,
+        roomId: _roomId,
+        threadId: threadId,
+      )),
       registry: _registry,
       followRun: (run) =>
           runtime.follow(roomId: _roomId, threadId: threadId, run: run),
       contextWindow: _contextWindow,
-      onHistoryLoaded: (id, history) {
-        runtime.seedThreadHistory(
-          (
-            serverId: _connection.serverId,
-            roomId: _roomId,
-            threadId: id,
-          ),
-          history,
-        );
-        onHistoryLoaded?.call(id, history);
-      },
+      onHistoryLoaded: onHistoryLoaded,
     );
     // Thread switch → force a refresh for the same reasons as room
     // entry. Reselecting the same thread is a no-op earlier in the

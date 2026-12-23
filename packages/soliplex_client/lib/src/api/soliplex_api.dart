@@ -3,8 +3,8 @@ import 'dart:typed_data';
 
 import 'package:soliplex_client/src/api/mappers.dart';
 import 'package:soliplex_client/src/application/decode_outcome.dart';
-import 'package:soliplex_client/src/application/run_fold_observer.dart';
 import 'package:soliplex_client/src/application/run_record.dart';
+import 'package:soliplex_client/src/application/run_store.dart';
 import 'package:soliplex_client/src/application/thread_history_replay.dart';
 import 'package:soliplex_client/src/domain/backend_version_info.dart';
 import 'package:soliplex_client/src/domain/chunk_visualization.dart';
@@ -21,7 +21,6 @@ import 'package:soliplex_client/src/domain/run_feedback.dart';
 import 'package:soliplex_client/src/domain/run_info.dart';
 import 'package:soliplex_client/src/domain/run_usage.dart';
 import 'package:soliplex_client/src/domain/sse_delivery_profile.dart';
-import 'package:soliplex_client/src/domain/thread_history.dart';
 import 'package:soliplex_client/src/domain/thread_info.dart';
 import 'package:soliplex_client/src/domain/thread_label.dart';
 import 'package:soliplex_client/src/domain/thread_page.dart';
@@ -1094,13 +1093,12 @@ class SoliplexApi {
   /// - [roomId]: The room ID (must not be empty)
   /// - [threadId]: The thread ID (must not be empty)
   ///
-  /// Returns [ThreadHistory] containing messages and AG-UI state reconstructed
-  /// from stored events. Messages are ordered chronologically (oldest first)
-  /// based on run creation time.
+  /// Returns the thread's runs, oldest first, with what each was sent and the
+  /// events it streamed. Nothing is folded: what the runs come to is
+  /// [RunStore.read].
   ///
-  /// This method fetches events from individual run endpoints in parallel,
-  /// caches them (completed runs are immutable), and replays them to
-  /// reconstruct the thread history including citations and other AG-UI state.
+  /// Each finished run's events come from its own endpoint, in parallel, and
+  /// are cached, because a finished run does not change.
   ///
   /// Throws:
   /// - [ArgumentError] if [roomId] or [threadId] is empty
@@ -1111,16 +1109,10 @@ class SoliplexApi {
   /// - [MalformedResponseException] if the thread, its `runs`, or a run's
   ///   payload has an unexpected shape
   /// - [CancelledException] if cancelled via [cancelToken]
-  ///
-  /// [observer] is told each run whose events were read, each of its events,
-  /// and how it ended, as the replay folds them. How a run ended is told once
-  /// the next run whose events were read starts, or the history ends: only
-  /// then is it known whether it waited on a client tool.
-  Future<ThreadHistory> getThreadHistory(
+  Future<RunStore> getThreadRuns(
     String roomId,
     String threadId, {
     CancelToken? cancelToken,
-    RunFoldObserver? observer,
   }) async {
     _requireNonEmpty(roomId, 'roomId');
     _requireNonEmpty(threadId, 'threadId');
@@ -1171,12 +1163,7 @@ class SoliplexApi {
       );
     }
 
-    return assembleThreadHistory(
-      response,
-      threadId,
-      fetch,
-      observer: observer,
-    );
+    return readThreadRuns(response, threadId, fetch);
   }
 
   /// Fetches events for a single run, using cache for completed runs.

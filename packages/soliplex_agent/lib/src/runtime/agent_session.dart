@@ -153,8 +153,8 @@ class AgentSession implements ToolExecutionContext {
   /// lifetime.
   ///
   /// Resolves through `runtime.ensureThreadState(threadKey).bus`,
-  /// creating a fresh `ThreadState` if no prior `seedThreadState` /
-  /// `seedThreadHistory` call registered one. Late-evaluated, so a
+  /// creating a fresh `ThreadState` if the runtime holds none for
+  /// the thread. Late-evaluated, so a
   /// session that never reads `bus` never causes a `StateBus` to be
   /// constructed.
   StateBus get bus => _runtime.ensureThreadState(threadKey).bus;

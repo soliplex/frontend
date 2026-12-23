@@ -296,16 +296,14 @@ void main() {
     // state (e.g. external dispose mid-run, or the synthetic flow here),
     // the registry has no live RunState to read — the outcome is
     // derived from AgentResult alone. AgentFailure(cancelled) becomes
-    // CancelledRun(null) since no conversation snapshot is available.
+    // CancelledRun.
     final session = ManualAgentSession(_key);
     registry.register(_key, session);
 
     session.completeWithoutTransition();
     await Future<void>.delayed(Duration.zero);
 
-    final outcome = registry.completedOutcome(_key);
-    expect(outcome, isA<CancelledRun>());
-    expect((outcome! as CancelledRun).conversation, isNull);
+    expect(registry.completedOutcome(_key), isA<CancelledRun>());
   });
 
   test('dispose is idempotent', () async {

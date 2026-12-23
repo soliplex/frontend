@@ -116,7 +116,7 @@ naturally:
 - `_registry.register` runs (session enters registry).
 - `_isDisposed` check prevents `_attachSession`.
 - Session runs in the background. Registry holds it.
-- User navigates back → new `ThreadViewState` → `_restoreFromRegistry` finds it.
+- User navigates back → new `ThreadViewState` → `_restore` finds it.
 
 ### `RoomState.dispose` (leave room)
 

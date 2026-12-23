@@ -125,6 +125,12 @@ ToolRegistry _weatherRegistry() {
   );
 }
 
+extension on AgentRuntime {
+  /// Loads [read] into thread [key], as opening the thread does.
+  void loadRuns(ThreadKey key, RunStore read) =>
+      ensureThreadState(key).load(read, observer: null);
+}
+
 void main() {
   setUpAll(() {
     registerFallbackValue(_FakeSimpleRunAgentInput());
@@ -337,45 +343,34 @@ void main() {
 
       final question = sent.single.messages!.single;
       const answered = {'from': 'the full answer'};
-      runtime.seedThreadHistory(
+      runtime.loadRuns(
         key,
-        ThreadHistory(
-          messages: const [],
-          aguiState: answered,
-          transcript: Transcript.sent(
-            [
-              question,
-              const AssistantMessage(id: 'reply-1', content: 'Paris'),
-            ],
-            _runId,
-          ),
-          store: RunStore(
-            _threadId,
-            records: [
-              RunRecord(
-                runId: _runId,
-                parentRunId: null,
-                input: [question.toJson()],
-                state: const {},
-                events: [
-                  for (final event in <BaseEvent>[
-                    RunStartedEvent(threadId: _threadId, runId: _runId),
-                    const TextMessageStartEvent(messageId: 'reply-1'),
-                    const TextMessageContentEvent(
-                      messageId: 'reply-1',
-                      delta: 'Paris',
-                    ),
-                    const TextMessageEndEvent(messageId: 'reply-1'),
-                    const StateSnapshotEvent(snapshot: answered),
-                    const RunFinishedEvent(threadId: _threadId, runId: _runId),
-                  ])
-                    DecodedEvent(event, const {}),
-                ],
-                created: DateTime.utc(2026),
-                finished: true,
-              ),
-            ],
-          ),
+        RunStore(
+          _threadId,
+          records: [
+            RunRecord(
+              runId: _runId,
+              parentRunId: null,
+              input: [question.toJson()],
+              state: const {},
+              events: [
+                for (final event in <BaseEvent>[
+                  RunStartedEvent(threadId: _threadId, runId: _runId),
+                  const TextMessageStartEvent(messageId: 'reply-1'),
+                  const TextMessageContentEvent(
+                    messageId: 'reply-1',
+                    delta: 'Paris',
+                  ),
+                  const TextMessageEndEvent(messageId: 'reply-1'),
+                  const StateSnapshotEvent(snapshot: answered),
+                  const RunFinishedEvent(threadId: _threadId, runId: _runId),
+                ])
+                  DecodedEvent(event, const {}),
+              ],
+              created: DateTime.utc(2026),
+              finished: true,
+            ),
+          ],
         ),
       );
       final second = await runtime.spawn(
@@ -599,6 +594,20 @@ void main() {
     });
   });
 
+  test("a load puts the state its runs left on the thread's bus", () {
+    const key = (serverId: 'default', roomId: _roomId, threadId: _threadId);
+
+    runtime.loadRuns(
+      key,
+      RunStore.holding(
+        _threadId,
+        ThreadHistory(messages: const [], aguiState: const {'k': 'v'}),
+      ),
+    );
+
+    expect(runtime.ensureThreadState(key).bus.agentState.value, {'k': 'v'});
+  });
+
   group('follow', () {
     test(
         'a run followed to its end is in the history the next send on the '
@@ -614,26 +623,23 @@ void main() {
         (_) =>
             _wrap(Stream.fromIterable(_happyPathEvents(runId: 'run-followed'))),
       );
-      runtime.seedThreadHistory(
+      runtime.loadRuns(
         (serverId: 'default', roomId: _roomId, threadId: _threadId),
-        ThreadHistory(
-          messages: const [],
-          store: RunStore(
-            _threadId,
-            records: [
-              RunRecord(
-                runId: 'run-followed',
-                parentRunId: null,
-                input: [
-                  UserMessage(id: 'user-stored', content: 'Hi there').toJson(),
-                ],
-                state: const {},
-                events: const [],
-                created: DateTime.utc(2026),
-                finished: false,
-              ),
-            ],
-          ),
+        RunStore(
+          _threadId,
+          records: [
+            RunRecord(
+              runId: 'run-followed',
+              parentRunId: null,
+              input: [
+                UserMessage(id: 'user-stored', content: 'Hi there').toJson(),
+              ],
+              state: const {},
+              events: const [],
+              created: DateTime.utc(2026),
+              finished: false,
+            ),
+          ],
         ),
       );
       final followed = await runtime.follow(
@@ -736,9 +742,15 @@ void main() {
       const key = (serverId: 'default', roomId: _roomId, threadId: _threadId);
 
       setUp(() {
-        runtime.seedThreadHistory(
+        runtime.loadRuns(
           key,
-          ThreadHistory(messages: const [], unusedInitialRunId: 'run-initial'),
+          RunStore.holding(
+            _threadId,
+            ThreadHistory(
+              messages: const [],
+              unusedInitialRunId: 'run-initial',
+            ),
+          ),
         );
         stubCreateRun();
         stubDeleteThread();
@@ -788,13 +800,12 @@ void main() {
       /// The thread as the backend reports it when the run is re-read.
       void threadReadsAs(ThreadHistory history) {
         when(
-          () => api.getThreadHistory(
+          () => api.getThreadRuns(
             _roomId,
             _threadId,
             cancelToken: any(named: 'cancelToken'),
-            observer: any(named: 'observer'),
           ),
-        ).thenAnswer((_) async => history);
+        ).thenAnswer((_) async => RunStore.holding(_threadId, history));
       }
 
       Future<AgentResult> send(String text) async {
@@ -828,7 +839,7 @@ void main() {
       test('a later history without it leaves the next send a run of its own',
           () async {
         final sent = answerRuns(answered);
-        runtime.seedThreadHistory(key, ThreadHistory(messages: const []));
+        runtime.loadRuns(key, RunStore(_threadId));
 
         await send('First');
 
@@ -869,11 +880,14 @@ void main() {
             if (resolves++ == 0) throw StateError('tools unavailable');
             return const ToolRegistry();
           },
-        )..seedThreadHistory(
+        )..loadRuns(
             key,
-            ThreadHistory(
-              messages: const [],
-              unusedInitialRunId: 'run-initial',
+            RunStore.holding(
+              _threadId,
+              ThreadHistory(
+                messages: const [],
+                unusedInitialRunId: 'run-initial',
+              ),
             ),
           );
         final sent = answerRuns(answered);
@@ -1011,11 +1025,10 @@ void main() {
           'reports the refusal, and keeps it for the next send, when the '
           'thread cannot be re-read', () async {
         when(
-          () => api.getThreadHistory(
+          () => api.getThreadRuns(
             _roomId,
             _threadId,
             cancelToken: any(named: 'cancelToken'),
-            observer: any(named: 'observer'),
           ),
         ).thenThrow(const NetworkException(message: 'Connection lost'));
         final sent = answerRuns(
@@ -1046,11 +1059,10 @@ void main() {
           'records a re-read failure that may echo what users wrote by its '
           'shape alone', () async {
         when(
-          () => api.getThreadHistory(
+          () => api.getThreadRuns(
             _roomId,
             _threadId,
             cancelToken: any(named: 'cancelToken'),
-            observer: any(named: 'observer'),
           ),
         ).thenThrow(const FormatException('bad', 'secret user text'));
         answerRuns((_, __, ___) => Stream.error(alreadyStarted()));
@@ -1076,11 +1088,10 @@ void main() {
       test('reports a Stop during the re-read as a stop', () async {
         final rereading = Completer<void>();
         when(
-          () => api.getThreadHistory(
+          () => api.getThreadRuns(
             _roomId,
             _threadId,
             cancelToken: any(named: 'cancelToken'),
-            observer: any(named: 'observer'),
           ),
         ).thenAnswer((invocation) async {
           final token = invocation.namedArguments[#cancelToken] as CancelToken;
@@ -1184,7 +1195,7 @@ void main() {
             createdAt: DateTime(2026),
           ),
         );
-        runtime.seedThreadHistory(key, ThreadHistory(messages: const []));
+        runtime.loadRuns(key, RunStore(_threadId));
         final sent = answerRuns(
           (runId, index, token) => index == 0
               ? Stream.error(
@@ -1236,11 +1247,14 @@ void main() {
           'own, and gives the next send a run of its own', () async {
         await runtime.dispose();
         runtime = createRuntime(resolver: (_) async => _weatherRegistry())
-          ..seedThreadHistory(
+          ..loadRuns(
             key,
-            ThreadHistory(
-              messages: const [],
-              unusedInitialRunId: 'run-initial',
+            RunStore.holding(
+              _threadId,
+              ThreadHistory(
+                messages: const [],
+                unusedInitialRunId: 'run-initial',
+              ),
             ),
           );
         final sent = answerRuns(

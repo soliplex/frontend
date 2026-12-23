@@ -117,19 +117,20 @@ final s2 = await runtime.spawn(
 final r2 = await s2.result;
 ```
 
-To continue a thread stored on the server, load it with
-`SoliplexApi.getThreadHistory` and pass it to `runtime.seedThreadHistory`
-before spawning on that thread.
+To continue a thread stored on the server, read its runs with
+`SoliplexApi.getThreadRuns` and pass them to the thread's `ThreadState.load`
+before spawning on that thread. `load` merges them with the runs this app
+streamed and returns what they come to. A run stopped here stays stopped,
+whatever the server has of it.
 
-`ThreadHistory` is defined in `soliplex_client` and contains:
+`load` returns a `ThreadHistory`, defined in `soliplex_client`. It contains:
 
 - `transcript` -- the AG-UI messages a run sends as the thread's history,
   built from the thread's events
 - `messages` -- prior `ChatMessage`s in chronological order, for display
 - `aguiState` -- AG-UI state (e.g. citation history) to restore
 - `messageStates` -- per-message metadata (sources/citations)
-- `runs` -- the decoded events of each run that was read, in run order, for
-  replaying each run's work (steps, tool calls, activities)
+- `runs` -- the id of each run whose events are held, in run order
 - `runOutcomes` -- how each run that ended ended, keyed by run id
 - `runInProgress` -- the thread's newest run when the backend is still
   going on it, with the message that started it; null when there is none a
@@ -140,10 +141,13 @@ before it restarted) can be followed to its end with `runtime.follow`. The
 session renders and ends as one `spawn` starts, without creating a run, and
 once it ends the next `spawn` on the thread sends its turn.
 
+Pass a `RunFoldObserver` to `load` to be told each step of each run, for
+rebuilding its work (steps, tool calls, activities).
+
 ```dart
-final history = await api.getThreadHistory('chat', threadId);
+final read = await api.getThreadRuns('chat', threadId);
 final key = (serverId: runtime.serverId, roomId: 'chat', threadId: threadId);
-runtime.seedThreadHistory(key, history);
+final history = runtime.ensureThreadState(key).load(read, observer: null);
 if (history.runInProgress case final run?) {
   final session = await runtime.follow(
     roomId: 'chat',

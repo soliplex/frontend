@@ -80,6 +80,13 @@ class RunStore {
   })  : _listing = listing,
         _records = _trimmed(records);
 
+  /// Holds [before], what thread [threadId] holds before its first run, such as
+  /// the state it was created with.
+  RunStore.holding(this.threadId, ThreadHistory before)
+      : _listing = const ThreadListing.none(),
+        _records = const [],
+        _base = before;
+
   /// The thread whose runs these are.
   final String threadId;
 
@@ -90,8 +97,16 @@ class RunStore {
 
   ThreadListing _listing;
 
+  /// See [ThreadHistory.unusedInitialRunId].
+  String? get unusedInitialRunId => _records.isEmpty
+      ? _base?.unusedInitialRunId
+      : _listing.unusedInitialRunId;
+
   /// What the thread holds before its first run.
-  ThreadHistory _base = ThreadHistory(messages: const []);
+  /// Null until something is held.
+  ThreadHistory? _base;
+
+  ThreadHistory get _before => _base ?? ThreadHistory(messages: const []);
 
   /// The run opened last, while nothing but it has changed since.
   _LiveRun? _live;
@@ -102,15 +117,17 @@ class RunStore {
   ThreadHistory? _history;
 
   /// What the thread shows, and what its next send carries.
-  ThreadHistory get history =>
-      _history ??= _historyOf(_walkAll(), loading: false);
+  ThreadHistory get history => _records.isEmpty
+      ? _before
+      : _history ??= _historyOf(_walkAll(), loading: false);
 
   /// The [history], folded anew with [observer] told each run that was read.
   /// What the stored runs lack is logged here, once per load.
   ThreadHistory read({required RunFoldObserver? observer}) {
+    if (_records.isEmpty) return _before;
     final walk = _Walk(
       threadId,
-      _base,
+      _before,
       _Plan(_records),
       told: observer == null
           ? null
@@ -140,35 +157,24 @@ class RunStore {
     return _walkAll().conversation;
   }
 
-  /// Takes [read], a newer history of the thread, one run at a time: of two
-  /// records of a run the higher [RunRecord.rank] stays, and the held one on a
-  /// tie. A held run that [read] does not list stays.
+  /// Takes [read], the thread's runs as a load read them, one run at a time: of
+  /// two records of a run the higher [RunRecord.rank] stays, and the held one
+  /// on a tie. A held run that [read] does not list stays.
   ///
-  /// A walk stands for as long as the records it passed are the same ones, so
-  /// a run is folded again only when the merge mixes both.
-  ///
-  /// Until a run is held, a history that no store read, such as the state a
-  /// thread is created with, is what the thread holds before its first run. An
-  /// empty one adds nothing.
-  void merge(ThreadHistory read) {
-    final from = read.store;
-    if (from == null) {
-      final isEmpty = read.messages.isEmpty &&
-          read.transcript.messages.isEmpty &&
-          read.aguiState.isEmpty &&
-          read.runOutcomes.isEmpty;
-      if (_records.isEmpty && !isEmpty) {
-        _base = read;
-        _dropWalks();
-      }
-      return;
+  /// A merge that changes no record keeps what was folded of them, a live
+  /// stream included.
+  void merge(RunStore read) {
+    if (_records.isEmpty && read._base != null) {
+      _base = read._base;
+      _dropWalks();
     }
-    _listing = from._listing;
+    if (read._records.isEmpty) return;
+    _listing = read._listing;
     _history = null;
     final held = {for (final run in _records) run.runId: run};
-    final listed = {for (final run in from._records) run.runId};
+    final listed = {for (final run in read._records) run.runId};
     final merged = _trimmed([
-      for (final run in from._records)
+      for (final run in read._records)
         if (held[run.runId] case final mine? when mine.rank >= run.rank)
           mine
         else
@@ -179,13 +185,6 @@ class RunStore {
     if (_areSame(merged, _records)) return;
     _dropWalks();
     _records = merged;
-    // Until a run was sent something, what the thread sends is this store's
-    // own base.
-    if (from._walked case final walked?
-        when merged.any((run) => run.wasSent) &&
-            _areSame(merged, from._records)) {
-      _walked = _Walk.from(walked);
-    }
   }
 
   /// Adds run [runId], whose stream opens here. The model was given
@@ -288,7 +287,7 @@ class RunStore {
 
   /// A walk past the first [count] records.
   _Walk _walkTo(int count, _Plan plan) {
-    final walk = _Walk(threadId, _base, plan, told: null);
+    final walk = _Walk(threadId, _before, plan, told: null);
     for (final run in _records.take(count)) {
       walk.take(run);
     }
@@ -329,7 +328,6 @@ class RunStore {
       latestMeasurement: _measurement(walk, loading: loading),
       runInProgress: _runInProgress(walk, loading: loading),
       unusedInitialRunId: _listing.unusedInitialRunId,
-      store: this,
     );
   }
 
@@ -698,7 +696,13 @@ class _Walk {
     final localStatus = run.localStatus;
     final status = folded.conversation.status;
     final hasTerminal = status is! Running;
-    _untoldEnding = _storedEnding(status);
+    _untoldEnding = switch (localStatus) {
+      StoppedLocally() => RunEnding.cancelled,
+      CutOffLocally() => RunEnding.failed,
+      WaitingOnClientTool() => RunEnding.waitingOnClientTool,
+      StreamingLocally() => null,
+      null => _storedEnding(status),
+    };
 
     var fold = folded;
     // A turn's sources resolve against the state its run ended with: a later
