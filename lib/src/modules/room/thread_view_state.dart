@@ -307,6 +307,12 @@ class ThreadViewState {
   late final ReadonlySignal<bool> canSend =
       computed(() => _sessionState.value == null && takesMessages.value);
 
+  bool _hasSent = false;
+
+  /// Whether a run sent from this view has begun. Nothing the thread shows
+  /// from then on is new to the user.
+  bool get hasSent => _hasSent;
+
   /// Mirror of the active session's reconnect lifecycle. `null` means
   /// no reconnect activity. UI surfaces this for [Reconnecting] and
   /// [Reconnected] only — [ReconnectFailed] flows through
@@ -643,6 +649,7 @@ class ThreadViewState {
               :final streaming,
               :final runId,
             ):
+        if (_attachedPrompt != null) _hasSent = true;
         final current = _messages.value;
         if (current is! MessagesLoaded ||
             !identical(current.messages, conversation.messages)) {

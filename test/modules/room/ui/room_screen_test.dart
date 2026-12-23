@@ -847,6 +847,88 @@ void main() {
       expect(find.byType(UnreadDivider), findsOneWidget);
     });
 
+    /// Opens a thread read to its end before, whose load the backend fails.
+    Future<void> openReadThreadFailing(
+      WidgetTester tester,
+      FakeAgUiStreamClient stream,
+    ) async {
+      SharedPreferences.setMockInitialValues(const {});
+      entry = createTestServerEntry(
+        api: api,
+        auth: authWithIdentity(),
+        agUiStreamClient: stream,
+      );
+      await ThreadAnchorStorage.saveRoom(
+        serverId: entry.serverId,
+        userId: testUserIdentity,
+        roomId: 'room-1',
+        anchors: const {'thread-1': 'a-1'},
+      );
+      runtimeManager.getRuntime(entry.connection).ensureThreadState(
+        (
+          serverId: entry.connection.serverId,
+          roomId: 'room-1',
+          threadId: 'thread-1',
+        ),
+      ).load(threadWithFinishedRun(lacking: false), observer: null);
+      api.nextThreadHistoryError =
+          const ApiException(message: 'HTTP 500', statusCode: 500);
+      await openThread(tester);
+      expect(find.text('Retry'), findsOneWidget);
+    }
+
+    testWidgets('does not mark a message sent instead of a retry as new',
+        (tester) async {
+      final stream = _HeldAgUiStreamClient();
+      addTearDown(stream.events.close);
+      await openReadThreadFailing(tester, stream);
+      api.nextCreateRun = RunInfo(
+        id: 'run-2',
+        threadId: 'thread-1',
+        createdAt: DateTime.utc(2026),
+      );
+
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(ChatInput),
+          matching: find.byType(TextField),
+        ),
+        'A question',
+      );
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(stream.inputs, hasLength(1));
+      expect(find.text('A question'), findsOneWidget);
+      expect(find.byType(UnreadDivider), findsNothing);
+    });
+
+    testWidgets('marks a run that a retry finds going, and follows, as new',
+        (tester) async {
+      final stream = FollowableAgUiStreamClient();
+      addTearDown(stream.followed.close);
+      await openReadThreadFailing(tester, stream);
+
+      api
+        ..nextThreadHistoryError = null
+        ..nextThreadRuns = RunStore('thread-1', records: [
+          ...threadWithFinishedRun(lacking: false).records,
+          ...threadWithRunInProgress(
+            runId: 'run-2',
+            question: UserMessage(id: 'u-2', content: 'From elsewhere'),
+          ).records,
+        ]);
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(stream.followed.hasListener, isTrue);
+      expect(find.text('From elsewhere'), findsOneWidget);
+      expect(find.byType(UnreadDivider), findsOneWidget);
+    });
+
     testWidgets('takes no suggestion until a retry loads it', (tester) async {
       api.nextRoom = const Room(
         id: 'room-1',

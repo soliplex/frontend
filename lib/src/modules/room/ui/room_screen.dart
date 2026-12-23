@@ -3576,7 +3576,9 @@ class _RoomScreenState extends State<RoomScreen> {
                                 messages: messages,
                                 messageStates: messageStates,
                                 streamingState: streaming,
-                                unreadBoundary: _anchorTracker.boundary,
+                                unreadBoundary: threadView.hasSent
+                                    ? const BoundaryResolved(null)
+                                    : _anchorTracker.boundary,
                                 mayLackLatest: !takesMessages ||
                                     (missingLatest?.canRetry ?? false),
                                 executionTrackers: threadView.executionTrackers,
