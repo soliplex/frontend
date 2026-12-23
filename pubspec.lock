@@ -13,18 +13,18 @@ packages:
     dependency: transitive
     description:
       name: a2ui_core
-      sha256: "5eb67023359fd8f2662ee2cf44778018223e43991d107e1b5c131245e42f1e92"
+      sha256: "1c9a39716dedc8e964f6e5e792894e28166985737fe93621499953f8a40467bc"
       url: "https://pub.dev"
     source: hosted
-    version: "0.9.0"
+    version: "0.11.0"
   a2ui_flutter:
     dependency: transitive
     description:
       name: a2ui_flutter
-      sha256: "3936ca1acd56e7a05f72eb647b95969acc750b8e45229a8c22785fda7ca87fc7"
+      sha256: f1cd1fb27eb677603a26e3a47cf4599b146247d94c220acc086cbdd835e31124
       url: "https://pub.dev"
     source: hosted
-    version: "0.5.0"
+    version: "0.7.0"
   ag_ui:
     dependency: transitive
     description:
