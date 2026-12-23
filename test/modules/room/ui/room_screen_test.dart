@@ -23,6 +23,7 @@ import 'package:soliplex_logging/soliplex_logging.dart';
 
 import 'package:soliplex_frontend/src/stores/lobby_read_markers.dart';
 import 'package:soliplex_frontend/src/shared/unread_dot.dart';
+import 'package:soliplex_frontend/src/modules/room/ui/unread_divider.dart';
 import 'package:soliplex_frontend/src/modules/room/agent_runtime_manager.dart';
 import 'package:soliplex_frontend/src/stores/document_selections.dart';
 import 'package:soliplex_frontend/src/modules/room/message_expansions.dart';
@@ -723,6 +724,66 @@ void main() {
       expect(find.text('Hi there'), findsOneWidget);
       expect(find.text(notice), findsOneWidget);
       expect(composerEnabled(tester), isFalse);
+    });
+
+    testWidgets(
+        'says why, and offers no retry, when a retry cannot load the thread',
+        (tester) async {
+      runtimeManager.getRuntime(entry.connection).ensureThreadState(
+        (
+          serverId: entry.connection.serverId,
+          roomId: 'room-1',
+          threadId: 'thread-1',
+        ),
+      ).load(threadWithFinishedRun(lacking: false), observer: null);
+      api.nextThreadHistoryError =
+          const NotFoundException(message: 'No such room');
+
+      await openThread(tester);
+
+      expect(find.text('Hi there'), findsOneWidget);
+      expect(find.text("Couldn't load the latest messages."), findsOneWidget);
+      expect(find.text('No such room'), findsOneWidget);
+      expect(find.text('Retry'), findsNothing);
+      expect(composerEnabled(tester), isTrue);
+    });
+
+    testWidgets('marks what the load adds to the messages held as new',
+        (tester) async {
+      SharedPreferences.setMockInitialValues(const {});
+      entry = createTestServerEntry(api: api, auth: authWithIdentity());
+      await ThreadAnchorStorage.saveRoom(
+        serverId: entry.serverId,
+        userId: testUserIdentity,
+        roomId: 'room-1',
+        anchors: const {'thread-1': 'a-1'},
+      );
+      final held = threadWithFinishedRun(lacking: false);
+      runtimeManager.getRuntime(entry.connection).ensureThreadState(
+        (
+          serverId: entry.connection.serverId,
+          roomId: 'room-1',
+          threadId: 'thread-1',
+        ),
+      ).load(held, observer: null);
+      api.nextThreadRuns = RunStore('thread-1', records: [
+        ...held.records,
+        ...threadWithRunInProgress(
+          runId: 'run-2',
+          question: UserMessage(id: 'u-2', content: 'From elsewhere'),
+        ).records,
+      ]);
+      api.threadRunsGate = Completer<void>();
+
+      await openThread(tester);
+      expect(find.text('Hi there'), findsOneWidget);
+      expect(find.text('From elsewhere'), findsNothing);
+
+      api.threadRunsGate!.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.text('From elsewhere'), findsOneWidget);
+      expect(find.byType(UnreadDivider), findsOneWidget);
     });
 
     testWidgets('takes no suggestion until a retry loads it', (tester) async {

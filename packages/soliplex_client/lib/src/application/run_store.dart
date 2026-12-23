@@ -53,7 +53,10 @@ class ThreadListing {
   /// The usage of the newest run that measured the context.
   final RunUsage? latestUsage;
 
-  /// See [ThreadHistory.unusedInitialRunId].
+  /// The thread's initial run while nothing has been sent on it: the
+  /// thread's only run, never sent input and never finished. Null
+  /// otherwise. As the backend reported it when the listing was read; the
+  /// run may have been started since.
   final String? unusedInitialRunId;
 
   /// These facts once a send has cleared what was wrong with the selection.
@@ -92,8 +95,8 @@ class RunStore {
   /// The thread whose runs these are.
   final String threadId;
 
-  /// The runs, oldest first. Only the newest that was sent something keeps
-  /// its whole input.
+  /// The runs, oldest first. Only the newest that was sent something, and one
+  /// live here, keep their whole input.
   List<RunRecord> get records => _records;
   List<RunRecord> _records;
 
@@ -102,10 +105,8 @@ class RunStore {
   /// The newest run, when a lost connection hid its events from the load.
   String? _lostRunId;
 
-  /// See [ThreadHistory.unusedInitialRunId].
-  String? get unusedInitialRunId => _records.isEmpty
-      ? _base?.unusedInitialRunId
-      : _listing.unusedInitialRunId;
+  /// See [ThreadListing.unusedInitialRunId].
+  String? get unusedInitialRunId => _listing.unusedInitialRunId;
 
   /// What the thread holds before its first run.
   /// Null until something is held.
@@ -127,7 +128,7 @@ class RunStore {
       : _history ??= _historyOf(_walkAll(), loading: false);
 
   /// The [history], folded anew with [observer] told each run that was read.
-  /// What the stored runs lack is logged here, once per load.
+  /// A gap in the measured run is logged here, once per load.
   ThreadHistory read({required RunFoldObserver? observer}) {
     if (_records.isEmpty) return _before;
     final walk = _Walk(
@@ -328,8 +329,8 @@ class RunStore {
     return _walked = _walkTo(_records.length, _Plan(_records));
   }
 
-  /// What [walk], past every record, comes to. When [loading], what the stored
-  /// runs lack is logged.
+  /// What [walk], past every record, comes to. When [loading], a gap in the
+  /// measured run is logged.
   ThreadHistory _historyOf(_Walk walk, {required bool loading}) {
     final conversation = walk.conversation;
     return ThreadHistory(
@@ -337,13 +338,6 @@ class RunStore {
       aguiState: conversation.aguiState,
       aguiStateIncomplete: conversation.aguiStateIncomplete,
       messageStates: conversation.messageStates,
-      runs: [
-        for (final run in _records)
-          if (run.wasRead &&
-              run.localStatus is! StreamingLocally &&
-              run.localStatus is! WaitingOnClientTool)
-            RunEventBundle(runId: run.runId),
-      ],
       runOutcomes: conversation.runOutcomes,
       documentFilter: _listing.documentFilter,
       databaseSources: _listing.databaseSources,
@@ -351,7 +345,6 @@ class RunStore {
       transcript: conversation.transcript,
       latestMeasurement: _measurement(walk, loading: loading),
       runInProgressId: _runInProgressId,
-      unusedInitialRunId: _listing.unusedInitialRunId,
       lacksLatestRun: _lacksLatestRun,
     );
   }
@@ -435,7 +428,8 @@ bool _isCutOffByConnection(RunRecord run) => switch (run.localStatus) {
     };
 
 /// Which of [held] and [read], two records of one run, says more: the higher
-/// [RunRecord.rank], and [held] on a tie.
+/// [RunRecord.rank]. On a tie [held], or [read] when [held] has no events to
+/// keep and so says only what an older listing said.
 ///
 /// Of a run a lost connection cut off here, the backend's record is taken while
 /// the run goes on there, to be followed. When the backend has no more of the
@@ -448,15 +442,18 @@ RunRecord _merged(RunRecord held, RunRecord read) {
       return held.withLocalStatus(CutOffLocally(detail));
     }
   }
-  return held.rank >= read.rank ? held : read;
+  return held.rank > read.rank || held.rank == read.rank && held.wasRead
+      ? held
+      : read;
 }
 
-/// [records] with each run older than the tip trimmed.
+/// [records] with each run older than the tip trimmed, except one still live
+/// here: a run that resumes it is sent its whole input.
 List<RunRecord> _trimmed(List<RunRecord> records) {
   final tip = _tipIndexOf(records);
   return List.unmodifiable([
     for (final (index, run) in records.indexed)
-      if (index < tip) run.toTrimmed() else run,
+      if (index < tip && !run.isLiveHere) run.toTrimmed() else run,
   ]);
 }
 
@@ -697,11 +694,6 @@ class _Walk {
   /// Shows what [run], which could not be read, was asked, and a tile in place
   /// of its reply.
   void _showUnread(RunRecord run) {
-    _logger.error(
-      'replay: run ${run.runId} in thread $_threadId could not be fetched.',
-      error: run.fetchError,
-      stackTrace: run.fetchStackTrace,
-    );
     _previous = null;
     _showAsked(run);
     _shown = _shown.withAppendedMessage(

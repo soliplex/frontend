@@ -441,9 +441,13 @@ void main() {
           ),
         ).thenThrow(const NetworkException(message: 'Connection failed'));
 
-        final history = await api.loadThread('room-123', 'thread-456');
+        final runs = await api.getThreadRuns('room-123', 'thread-456');
 
-        expect(history.transcript.lastRunId, 'run-1');
+        expect(runs.history.transcript.lastRunId, 'run-1');
+        // The records are folded again on every reopen and follow.
+        runs
+          ..read(observer: null)
+          ..read(observer: null);
         expect(fetchFailures().single.message, contains('run-2'));
       });
     });
@@ -6355,7 +6359,7 @@ void main() {
         ]);
       });
 
-      test('runs is empty when no completed runs exist', () async {
+      test('a thread with no runs holds no record', () async {
         when(
           () => mockTransport.request<Map<String, dynamic>>(
             'GET',
@@ -6376,9 +6380,9 @@ void main() {
           },
         );
 
-        final history = await api.loadThread('room-123', 'thread-456');
+        final runs = await api.getThreadRuns('room-123', 'thread-456');
 
-        expect(history.runs, isEmpty);
+        expect(runs.records, isEmpty);
       });
     });
 
@@ -6678,7 +6682,6 @@ void main() {
           [for (final m in history.messages) m.id],
           ['user-1', 'msg-1', 'user-2'],
         );
-        expect([for (final r in history.runs) r.runId], ['run-1']);
         expect(history.runOutcomes.keys, ['run-1']);
         expect(
           [for (final m in history.transcript.messages) m.id],
@@ -6860,9 +6863,9 @@ void main() {
           },
         });
 
-        final history = await api.loadThread('room-123', 'thread-456');
+        final runs = await api.getThreadRuns('room-123', 'thread-456');
 
-        expect(history.unusedInitialRunId, 'run-1');
+        expect(runs.unusedInitialRunId, 'run-1');
       });
 
       test(
@@ -6877,9 +6880,9 @@ void main() {
           },
         });
 
-        final history = await api.loadThread('room-123', 'thread-456');
+        final runs = await api.getThreadRuns('room-123', 'thread-456');
 
-        expect(history.unusedInitialRunId, isNull);
+        expect(runs.unusedInitialRunId, isNull);
         expect(warnings().single.level, LogLevel.warning);
         expect(warnings().single.attributes['runId'], 'run-1');
       });
@@ -6895,9 +6898,9 @@ void main() {
         });
         stubRun('run-1');
 
-        final history = await api.loadThread('room-123', 'thread-456');
+        final runs = await api.getThreadRuns('room-123', 'thread-456');
 
-        expect(history.unusedInitialRunId, isNull);
+        expect(runs.unusedInitialRunId, isNull);
       });
 
       test('does not report a sole run that was sent a message', () async {
@@ -6913,9 +6916,9 @@ void main() {
           },
         });
 
-        final history = await api.loadThread('room-123', 'thread-456');
+        final runs = await api.getThreadRuns('room-123', 'thread-456');
 
-        expect(history.unusedInitialRunId, isNull);
+        expect(runs.unusedInitialRunId, isNull);
       });
 
       test('does not report an unused run in a thread with more than one run',
@@ -6942,9 +6945,9 @@ void main() {
           },
         });
 
-        final history = await api.loadThread('room-123', 'thread-456');
+        final runs = await api.getThreadRuns('room-123', 'thread-456');
 
-        expect(history.unusedInitialRunId, isNull);
+        expect(runs.unusedInitialRunId, isNull);
       });
     });
 

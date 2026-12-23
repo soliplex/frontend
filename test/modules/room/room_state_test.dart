@@ -377,7 +377,7 @@ void main() {
 
   test(
       'a first message the backend refuses on the new thread goes back to '
-      'the composer', () async {
+      'the composer, which takes another', () async {
     final refusing = _fakeServerEntry(
       ServerConnection(
         serverId: 'test-server',
@@ -411,6 +411,7 @@ void main() {
     await pumpEventQueue();
 
     expect(state.activeThreadView!.lastSendError.value?.unsentText, 'Hello');
+    expect(state.activeThreadView!.canSend.value, isTrue);
   });
 
   test('sendToNewThread adds thread to list locally', () async {
@@ -598,10 +599,7 @@ void main() {
       ),
       <String, dynamic>{},
     );
-    api.nextThreadHistory = ThreadHistory(
-      messages: const [],
-      unusedInitialRunId: 'run-initial',
-    );
+    api.nextThreadRuns = threadWithUnusedRun('new-thread', 'run-initial');
     final state = RoomState(
       serverEntry: recording,
       roomId: 'room-1',

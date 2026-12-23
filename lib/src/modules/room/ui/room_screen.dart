@@ -3495,7 +3495,8 @@ class _RoomScreenState extends State<RoomScreen> {
     final reconnectStatus = threadView.reconnectStatus.watch(context);
     final stateWarnings = threadView.stateWarnings.watch(context);
     final urlNotOpened = threadView.a2uiUrlNotOpened.watch(context);
-    final lacksLatestMessages = threadView.lacksLatestMessages.watch(context);
+    final missingLatest = threadView.missingLatest.watch(context);
+    final takesMessages = threadView.takesMessages.watch(context);
     final canSend = threadView.canSend.watch(context);
     _restoreUnsentText(sendError?.unsentText);
 
@@ -3526,11 +3527,8 @@ class _RoomScreenState extends State<RoomScreen> {
                             ? "Couldn't display thread history"
                             : 'Failed to load messages',
                         error: error,
-                        // Shape-drift is a backend bug — retry won't help, so
-                        // hide the button rather than misleading the user.
-                        onRetry: error is MalformedResponseException
-                            ? null
-                            : threadView.refresh,
+                        onRetry:
+                            retryCanLoad(error) ? threadView.refresh : null,
                         onReauthenticate: _onReauthenticate,
                       ),
                     MessagesLoaded(
@@ -3579,6 +3577,7 @@ class _RoomScreenState extends State<RoomScreen> {
                                 messageStates: messageStates,
                                 streamingState: streaming,
                                 unreadBoundary: _anchorTracker.boundary,
+                                mayLackLatest: !takesMessages,
                                 executionTrackers: threadView.executionTrackers,
                                 runOutcomes: runOutcomes,
                                 activeRunId: activeRunId,
@@ -3618,10 +3617,12 @@ class _RoomScreenState extends State<RoomScreen> {
                 ],
               ),
             ),
-            if (lacksLatestMessages)
+            if (missingLatest
+                case MissingLatest(:final reason, :final canRetry))
               LatestRunMissingBanner(
                 key: ObjectKey(threadView),
-                onRetry: threadView.refresh,
+                reason: reason,
+                onRetry: canRetry ? threadView.refresh : null,
               ),
             if (sendError != null)
               SendErrorBanner(

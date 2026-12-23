@@ -648,7 +648,7 @@ class AgentSession implements ToolExecutionContext {
   // ---------------------------------------------------------------------------
 
   AgentResult _mapCompleted(CompletedState state) {
-    final output = _extractLastAssistantText(state.conversation);
+    final output = _lastAssistantTextOf(state);
     return AgentSuccess(
       threadKey: threadKey,
       output: output,
@@ -672,10 +672,12 @@ class AgentSession implements ToolExecutionContext {
     );
   }
 
-  String _extractLastAssistantText(Conversation conversation) {
-    final assistantMessages = conversation.messages
+  /// The last text of the run that completed. The conversation is the whole
+  /// thread's, which can hold a newer run from elsewhere.
+  String _lastAssistantTextOf(CompletedState state) {
+    final assistantMessages = state.conversation.messages
         .whereType<TextMessage>()
-        .where((m) => m.user == ChatUser.assistant);
+        .where((m) => m.user == ChatUser.assistant && m.runId == state.runId);
     return assistantMessages.lastOrNull?.text ?? '';
   }
 

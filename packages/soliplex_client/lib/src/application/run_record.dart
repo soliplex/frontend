@@ -139,6 +139,12 @@ class RunRecord {
   bool get wasRead =>
       fetchError == null && (finished || localStatus != null || hasTerminal);
 
+  /// Whether its stream is open here, or it waits on a client tool here.
+  bool get isLiveHere => switch (localStatus) {
+        StreamingLocally() || WaitingOnClientTool() => true,
+        StoppedLocally() || CutOffLocally() || null => false,
+      };
+
   /// How much this record is worth against another of the same run. A run in
   /// progress here counts most. The backend goes on with a run stopped or cut
   /// off here, so its finished copy says more than what streamed here.

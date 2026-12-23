@@ -274,6 +274,66 @@ void main() {
       expect(success.threadKey, equals(_key));
     });
 
+    test('its output is its own reply when another run was loaded meanwhile',
+        () async {
+      final events = StreamController<BaseEvent>();
+      stubCreateRun();
+      stubRunAgent(stream: events.stream);
+      final runs = RunStore(_key.threadId);
+      final session = createSession(
+        api: api,
+        agUiStreamClient: agUiStreamClient,
+        logger: logger,
+        runs: runs,
+      );
+      addTearDown(session.dispose);
+
+      await session.start(userMessage: [const TextPart('Hi')]);
+      runs.merge(
+        RunStore(
+          _key.threadId,
+          records: [
+            RunRecord(
+              runId: _runId,
+              parentRunId: null,
+              input: [UserMessage(id: 'mine', content: 'Hi').toJson()],
+              state: const {},
+              events: const [],
+              created: DateTime.utc(2026),
+              finished: false,
+            ),
+            RunRecord(
+              runId: 'run-elsewhere',
+              parentRunId: null,
+              input: [UserMessage(id: 'q', content: 'Hey').toJson()],
+              state: const {},
+              events: [
+                for (final event in <BaseEvent>[
+                  const TextMessageStartEvent(messageId: 'other'),
+                  const TextMessageContentEvent(
+                    messageId: 'other',
+                    delta: 'Not mine',
+                  ),
+                  const TextMessageEndEvent(messageId: 'other'),
+                  const RunFinishedEvent(
+                    threadId: 'thread-1',
+                    runId: 'run-elsewhere',
+                  ),
+                ])
+                  DecodedEvent(event, const {}),
+              ],
+              created: DateTime.utc(2026),
+              finished: true,
+            ),
+          ],
+        ),
+      );
+      _happyPathEvents().forEach(events.add);
+      unawaited(events.close());
+
+      expect(((await session.result) as AgentSuccess).output, 'Hello world');
+    });
+
     test('state transitions spawning → running → completed', () async {
       stubCreateRun();
 

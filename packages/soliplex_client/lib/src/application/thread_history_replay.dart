@@ -73,6 +73,14 @@ Future<RunStore> readThreadRuns(
     for (final run in listed)
       if (run.wasRead) _read(run, fetchRun) else Future.value(run),
   ]);
+  for (final run in records) {
+    if (run.fetchError == null) continue;
+    _logger.error(
+      'replay: run ${run.runId} in thread $threadId could not be fetched.',
+      error: run.fetchError,
+      stackTrace: run.fetchStackTrace,
+    );
+  }
   return RunStore(threadId, listing: listing, records: records);
 }
 
@@ -125,8 +133,8 @@ RunRecord? _listedRun(
   final finished = value['finished'] != null;
   if (!finished && !isNewest && value['run_input'] != null) {
     _logger.warning(
-      'replay: an unfinished run is older than a later run in the thread; it '
-      'is not shown or followed.',
+      'replay: an unfinished run is older than a later run in the thread; '
+      'only its question is shown, and it is not followed.',
       attributes: {'threadId': threadId, 'runId': key},
     );
   }

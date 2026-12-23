@@ -91,15 +91,6 @@ final class Transcript {
         lastRunId,
       );
 
-  /// Returns a copy that names [runId] as the last run started on it.
-  @internal
-  Transcript withRunStarted(String runId) => Transcript._(
-        messages,
-        openToolCalls,
-        unansweredToolCallIds,
-        runId,
-      );
-
   /// Creates a copy with the given call bookkeeping replaced; its messages
   /// change only through [withAppendedMessage] and [withReplacedMessage]. Only
   /// a replaced field is wrapped unmodifiable: wrapping a kept one again would

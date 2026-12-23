@@ -37,11 +37,8 @@ class RunFold {
     required TurnCitations turnCitations,
     required DateTime? runCreated,
   }) {
-    final transcript = conversation.transcript.withRunStarted(runId);
     return RunFold._(
-      conversation: conversation
-          .copyWith(transcript: transcript)
-          .withStatus(Running(runId: runId)),
+      conversation: conversation.withStatus(Running(runId: runId)),
       streaming: const AwaitingText(),
       runId: runId,
       userMessageId: userMessageId,

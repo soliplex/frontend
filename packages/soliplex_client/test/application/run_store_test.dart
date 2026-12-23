@@ -592,8 +592,79 @@ void main() {
     });
   });
 
+  test('a run read before it was sent anything takes what a reload reads', () {
+    store
+      ..merge(
+        _read([
+          RunRecord(
+            runId: 'run-1',
+            parentRunId: null,
+            input: const [],
+            state: const {},
+            events: const [],
+            created: DateTime.utc(2026),
+            finished: false,
+          ),
+        ]),
+      )
+      ..merge(_read([_stored('run-1', finished: false)]));
+
+    expect(_shown(store.history), ['u-run-1']);
+    expect(_sent(store.history), ['u-run-1']);
+    expect(store.history.runInProgressId, 'run-1');
+  });
+
+  test('a run streaming here keeps what it was sent when a newer run loads',
+      () {
+    final earlier = _stored('run-1');
+    store
+      ..merge(_read([earlier]))
+      ..open(
+        runId: 'run-2',
+        parentRunId: 'run-1',
+        messages: [
+          _question('u-run-1'),
+          const AssistantMessage(id: 'a-run-1', content: 'Reply'),
+          _question('u-run-2'),
+        ],
+        state: const {},
+      )
+      ..merge(
+        _read([
+          earlier,
+          _stored('run-2', finished: false),
+          _stored('run-3'),
+        ]),
+      );
+
+    expect(
+      [
+        for (final m in store.foldOf('run-2').conversation.transcript.messages)
+          m.id,
+      ],
+      ['u-run-1', 'a-run-1', 'u-run-2'],
+    );
+  });
+
   group('a newest run that could not be fetched', () {
     const lost = NetworkException(message: 'Connection failed');
+
+    test('shows why the last load could not fetch it', () {
+      store
+        ..merge(_read([_stored('run-1', fetchError: lost)]))
+        ..merge(
+          _read([
+            _stored(
+              'run-1',
+              fetchError: const NotFoundException(message: 'Run not found'),
+            ),
+          ]),
+        );
+
+      final tile =
+          store.history.messages.whereType<DroppedEventMessage>().single;
+      expect(tile.reason, contains('Run not found'));
+    });
 
     test('is lacking, until a reload reads it', () {
       store

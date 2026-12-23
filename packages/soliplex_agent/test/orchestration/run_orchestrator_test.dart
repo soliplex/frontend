@@ -4646,6 +4646,99 @@ void main() {
       ];
     }
 
+    test(
+        'a resume carries its own turn when another run was loaded while it '
+        'streamed', () async {
+      RunRecord stored(
+        String runId,
+        List<Message> input, {
+        required bool finished,
+      }) =>
+          RunRecord(
+            runId: runId,
+            parentRunId: null,
+            input: [for (final message in input) message.toJson()],
+            state: {'sentTo': runId},
+            events: [
+              if (finished)
+                for (final event in <BaseEvent>[
+                  RunStartedEvent(threadId: 'thread-1', runId: runId),
+                  TextMessageStartEvent(messageId: 'a-$runId'),
+                  TextMessageContentEvent(messageId: 'a-$runId', delta: 'Yes'),
+                  TextMessageEndEvent(messageId: 'a-$runId'),
+                  RunFinishedEvent(threadId: 'thread-1', runId: runId),
+                ])
+                  DecodedEvent(event, const {}),
+            ],
+            created: DateTime.utc(2026),
+            finished: finished,
+          );
+      final earlierQuestion = UserMessage(id: 'q-earlier', content: 'Before?');
+      final earlier = stored('run-0', [earlierQuestion], finished: true);
+      runs.merge(RunStore('thread-1', records: [earlier]));
+      orchestrator = RunOrchestrator(
+        runs: runs,
+        llmProvider: AgUiLlmProvider(
+          api: api,
+          agUiStreamClient: agUiStreamClient,
+        ),
+        toolRegistry: _registryWith(),
+        logger: logger,
+      );
+      stubCreateRun();
+      final first = StreamController<BaseEvent>();
+      final sent = <SimpleRunAgentInput>[];
+      when(
+        () => agUiStreamClient.runAgent(
+          any(),
+          any(),
+          cancelToken: any(named: 'cancelToken'),
+          resumePolicy: any(named: 'resumePolicy'),
+          onReconnectStatus: any(named: 'onReconnectStatus'),
+        ),
+      ).thenAnswer((call) {
+        sent.add(call.positionalArguments[1] as SimpleRunAgentInput);
+        return _wrap(
+          sent.length == 1
+              ? first.stream
+              : Stream.fromIterable(_resumeTextEvents(runId: _secondRunId)),
+        );
+      });
+
+      final ended = orchestrator.runToCompletion(
+        key: _key,
+        userMessage: [const TextPart('Weather?')],
+        toolExecutor: (_) async => _executedTools(),
+      );
+      final events = _toolCallEvents();
+      events.take(events.length - 1).forEach(first.add);
+      await pumpEventQueue();
+      runs.merge(
+        RunStore(
+          'thread-1',
+          records: [
+            earlier,
+            stored(_runId, const [], finished: false),
+            stored(
+              'run-elsewhere',
+              [UserMessage(id: 'q-elsewhere', content: 'Elsewhere?')],
+              finished: true,
+            ),
+          ],
+        ),
+      );
+      first.add(events.last);
+      unawaited(first.close());
+      expect(await ended, isA<CompletedState>());
+
+      final resumed = sent.last;
+      expect(
+        [for (final message in resumed.messages!) message.toJson()['content']],
+        ['Before?', 'Yes', 'Weather?', isNull, '72°F, sunny'],
+      );
+      expect(resumed.state, {'sentTo': 'run-0'});
+    });
+
     test('a resume sends the result after the text that followed its call',
         () async {
       // The result follows the text, as the events ordered them.

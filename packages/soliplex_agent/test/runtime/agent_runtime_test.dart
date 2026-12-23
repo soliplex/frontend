@@ -5,6 +5,8 @@ import 'package:soliplex_agent/soliplex_agent.dart';
 import 'package:soliplex_agent/src/tools/tool_registry_resolver.dart';
 import 'package:soliplex_client/soliplex_client.dart'
     show AgUiStreamClient, SoliplexApi;
+import 'package:soliplex_client/src/application/run_store.dart'
+    show ThreadListing;
 import 'package:soliplex_logging/soliplex_logging.dart'
     show LogLevel, MemorySink;
 import 'package:test/test.dart';
@@ -20,6 +22,30 @@ import '../helpers/create_run_bodies.dart';
 /// `const {}`.
 Stream<DecodeOutcome> _wrap(Stream<BaseEvent> s) =>
     s.map<DecodeOutcome>((e) => DecodedEvent(e, const {}));
+
+/// Thread [threadId] as the backend lists it before anything is sent on its
+/// initial run, [runId].
+RunStore _unusedThread(String threadId, String runId) => RunStore(
+      threadId,
+      listing: ThreadListing(
+        documentFilter: null,
+        databaseSources: null,
+        scopeWarnings: const {},
+        latestUsage: null,
+        unusedInitialRunId: runId,
+      ),
+      records: [
+        RunRecord(
+          runId: runId,
+          parentRunId: null,
+          input: const [],
+          state: const {},
+          events: const [],
+          created: DateTime.utc(2026),
+          finished: false,
+        ),
+      ],
+    );
 
 class MockSoliplexApi extends Mock implements SoliplexApi {}
 
@@ -739,13 +765,7 @@ void main() {
       setUp(() {
         runtime.loadRuns(
           key,
-          RunStore.holding(
-            _threadId,
-            ThreadHistory(
-              messages: const [],
-              unusedInitialRunId: 'run-initial',
-            ),
-          ),
+          _unusedThread(_threadId, 'run-initial'),
         );
         stubCreateRun();
         stubDeleteThread();
@@ -793,14 +813,14 @@ void main() {
           ];
 
       /// The thread as the backend reports it when the run is re-read.
-      void threadReadsAs(ThreadHistory history) {
+      void threadReadsAs(RunStore runs) {
         when(
           () => api.getThreadRuns(
             _roomId,
             _threadId,
             cancelToken: any(named: 'cancelToken'),
           ),
-        ).thenAnswer((_) async => RunStore.holding(_threadId, history));
+        ).thenAnswer((_) async => runs);
       }
 
       Future<AgentResult> send(String text) async {
@@ -877,13 +897,7 @@ void main() {
           },
         )..loadRuns(
             key,
-            RunStore.holding(
-              _threadId,
-              ThreadHistory(
-                messages: const [],
-                unusedInitialRunId: 'run-initial',
-              ),
-            ),
+            _unusedThread(_threadId, 'run-initial'),
           );
         final sent = answerRuns(answered);
 
@@ -947,7 +961,7 @@ void main() {
       test(
           'sends the next send on a run of its own, once the backend refuses '
           'the run, when a send fails after the backend answered', () async {
-        threadReadsAs(ThreadHistory(messages: const []));
+        threadReadsAs(RunStore(_threadId));
         final sent = answerRuns(
           (runId, index, token) => switch ((runId, index)) {
             ('run-initial', 0) => () async* {
@@ -971,7 +985,7 @@ void main() {
       test(
           'sends again on a run of its own when the backend refuses the run '
           'because another client started it', () async {
-        threadReadsAs(ThreadHistory(messages: const []));
+        threadReadsAs(RunStore(_threadId));
         final sent = answerRuns(
           (runId, index, token) => runId == 'run-initial'
               ? Stream.error(alreadyStarted())
@@ -990,7 +1004,7 @@ void main() {
         final sink = MemorySink();
         LogManager.instance.addSink(sink);
         addTearDown(() => LogManager.instance.removeSink(sink));
-        threadReadsAs(ThreadHistory(messages: const []));
+        threadReadsAs(RunStore(_threadId));
         when(
           () => api.createRun(
             any(),
@@ -1111,9 +1125,7 @@ void main() {
       test(
           'does not send again, and keeps the run, when a 400 leaves the run '
           'unused', () async {
-        threadReadsAs(
-          ThreadHistory(messages: const [], unusedInitialRunId: 'run-initial'),
-        );
+        threadReadsAs(_unusedThread(_threadId, 'run-initial'));
         final sent = answerRuns((_, __, ___) => Stream.error(alreadyStarted()));
 
         expect(await send('First'), isA<AgentFailure>());
@@ -1126,7 +1138,7 @@ void main() {
       test(
           'does not send again, and keeps the run, on a refusal other than a '
           '400', () async {
-        threadReadsAs(ThreadHistory(messages: const []));
+        threadReadsAs(RunStore(_threadId));
         final sent = answerRuns(
           (_, __, ___) => Stream.error(
             const ApiException(
@@ -1146,7 +1158,7 @@ void main() {
       test(
           'keeps it for the next send when the backend fails the send with a '
           'server error', () async {
-        threadReadsAs(ThreadHistory(messages: const []));
+        threadReadsAs(RunStore(_threadId));
         final sent = answerRuns(
           (runId, index, token) => index == 0
               ? Stream.error(
@@ -1166,7 +1178,7 @@ void main() {
       });
 
       test('sends again at most once per send', () async {
-        threadReadsAs(ThreadHistory(messages: const []));
+        threadReadsAs(RunStore(_threadId));
         final sent = answerRuns((_, __, ___) => Stream.error(alreadyStarted()));
 
         final result = await send('First');
@@ -1244,13 +1256,7 @@ void main() {
         runtime = createRuntime(resolver: (_) async => _weatherRegistry())
           ..loadRuns(
             key,
-            RunStore.holding(
-              _threadId,
-              ThreadHistory(
-                messages: const [],
-                unusedInitialRunId: 'run-initial',
-              ),
-            ),
+            _unusedThread(_threadId, 'run-initial'),
           );
         final sent = answerRuns(
           (runId, index, token) => Stream.fromIterable(

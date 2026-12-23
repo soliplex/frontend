@@ -14,6 +14,8 @@ import 'package:soliplex_client/soliplex_client.dart'
         SoliplexApi,
         UrlBuilder,
         WorkdirFile;
+import 'package:soliplex_client/src/application/run_store.dart'
+    show ThreadListing;
 import 'package:soliplex_logging/soliplex_logging.dart' show LoggerFactory;
 
 import 'package:flutter/material.dart';
@@ -447,6 +449,10 @@ class FakeSoliplexApi extends SoliplexApi {
   /// What the thread holds when it has no runs.
   ThreadHistory? nextThreadHistory;
   Exception? nextThreadHistoryError;
+
+  /// When set, [getThreadRuns] awaits this before returning, letting a test
+  /// hold a thread's load in flight.
+  Completer<void>? threadRunsGate;
   (ThreadInfo, Map<String, dynamic>)? nextCreateThread;
   Exception? nextCreateThreadError;
 
@@ -687,6 +693,7 @@ class FakeSoliplexApi extends SoliplexApi {
     String threadId, {
     CancelToken? cancelToken,
   }) async {
+    if (threadRunsGate case final gate?) await gate.future;
     if (nextThreadHistoryError != null) throw nextThreadHistoryError!;
     if (nextThreadRuns case final runs?) return runs;
     if (nextThreadHistory case final history?) {
@@ -1043,6 +1050,30 @@ RunStore threadWithRunInProgress({
           input: [
             question.toJson(),
           ],
+          state: const {},
+          events: const [],
+          created: DateTime.utc(2026),
+          finished: false,
+        ),
+      ],
+    );
+
+/// Thread [threadId] as the backend lists it before anything is sent on its
+/// initial run, [runId].
+RunStore threadWithUnusedRun(String threadId, String runId) => RunStore(
+      threadId,
+      listing: ThreadListing(
+        documentFilter: null,
+        databaseSources: null,
+        scopeWarnings: const {},
+        latestUsage: null,
+        unusedInitialRunId: runId,
+      ),
+      records: [
+        RunRecord(
+          runId: runId,
+          parentRunId: null,
+          input: const [],
           state: const {},
           events: const [],
           created: DateTime.utc(2026),

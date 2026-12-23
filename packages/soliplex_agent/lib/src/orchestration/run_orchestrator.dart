@@ -399,12 +399,7 @@ class RunOrchestrator {
         cancelToken: _cancelToken,
       );
       if (_interruptedDuringResume()) return;
-      _openRun(
-        yielding.threadKey,
-        handle,
-        conversation,
-        parentRunId: yielding.runId,
-      );
+      _openRun(yielding.threadKey, handle, conversation);
     } on Object catch (error, stackTrace) {
       if (_currentState is ToolYieldingState) {
         _runs.setLocalStatus(yielding.runId, CutOffLocally(_messageOf(error)));
@@ -665,12 +660,7 @@ class RunOrchestrator {
       _terminalCompleter = Completer<RunState>()..complete(_currentState);
       return;
     }
-    _openRun(
-      yielding.threadKey,
-      handle,
-      conversation,
-      parentRunId: yielding.runId,
-    );
+    _openRun(yielding.threadKey, handle, conversation);
   }
 
   /// Transitions to [CancelledState] from a tool-yielding context.
@@ -1052,12 +1042,11 @@ class RunOrchestrator {
   void _openRun(
     ThreadKey key,
     LlmRunHandle handle,
-    Conversation conversation, {
-    String? parentRunId,
-  }) {
+    Conversation conversation,
+  ) {
     _runs.open(
       runId: handle.runId,
-      parentRunId: parentRunId ?? conversation.transcript.lastRunId,
+      parentRunId: conversation.transcript.lastRunId,
       messages: conversation.transcript.messages,
       state: conversation.aguiState,
     );
@@ -1180,13 +1169,19 @@ class RunOrchestrator {
     final pendingTools =
         _extractPendingTools(_runs.foldOf(previous.runId).conversation);
     if (pendingTools.isNotEmpty) {
+      _runs.setLocalStatus(previous.runId, const WaitingOnClientTool());
       _setState(
         ToolYieldingState(
           threadKey: previous.threadKey,
           runId: previous.runId,
           streaming: pausedIn,
-          conversation:
-              _recordLocalStatus(previous.runId, const WaitingOnClientTool()),
+          // The run's own, as while it streams: the run that resumes it is
+          // sent this, and the thread can hold a newer run from elsewhere.
+          conversation: _runs
+              .foldOf(previous.runId)
+              .resolveTurn()
+              .pausedForClientTools(streaming: pausedIn)
+              .conversation,
           pendingToolCalls: pendingTools,
           toolDepth: _toolDepth,
         ),

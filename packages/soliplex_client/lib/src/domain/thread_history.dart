@@ -17,7 +17,6 @@ class ThreadHistory {
     Map<String, dynamic> aguiState = const {},
     this.aguiStateIncomplete = false,
     Map<String, MessageState> messageStates = const {},
-    List<RunEventBundle> runs = const [],
     Map<String, NoResponseTile> runOutcomes = const {},
     this.documentFilter,
     List<String>? databaseSources,
@@ -25,12 +24,10 @@ class ThreadHistory {
     this.transcript = const Transcript(),
     this.latestMeasurement,
     this.runInProgressId,
-    this.unusedInitialRunId,
     this.lacksLatestRun = false,
   })  : messages = List.unmodifiable(messages),
         aguiState = Map.unmodifiable(aguiState),
         messageStates = Map.unmodifiable(messageStates),
-        runs = List.unmodifiable(runs),
         runOutcomes = Map.unmodifiable(runOutcomes),
         databaseSources =
             databaseSources == null ? null : List.unmodifiable(databaseSources),
@@ -56,10 +53,6 @@ class ThreadHistory {
   /// assistant's response to that user message. Populated by correlating
   /// AG-UI state changes at run boundaries.
   final Map<String, MessageState> messageStates;
-
-  /// The runs whose events were read, in chronological run order, and none
-  /// for a run that could not be fetched.
-  final List<RunEventBundle> runs;
 
   /// How each run that ended ended, keyed by run id.
   ///
@@ -125,12 +118,6 @@ class ThreadHistory {
   /// is replayed, because its stored events are only what it has sent so far.
   final String? runInProgressId;
 
-  /// The thread's initial run while nothing has been sent on it: the
-  /// thread's only run, never sent input and never finished. Null
-  /// otherwise. As the backend reported it when this history was read; the
-  /// run may have been started since.
-  final String? unusedInitialRunId;
-
   /// Whether a lost connection hid what the newest run streamed, or the end
   /// of it.
   ///
@@ -138,14 +125,4 @@ class ThreadHistory {
   /// send would leave the reply out of the conversation for good. Load the
   /// thread again before sending.
   final bool lacksLatestRun;
-}
-
-/// A run whose events the history read.
-@immutable
-class RunEventBundle {
-  /// Records that [runId]'s events were read.
-  const RunEventBundle({required this.runId});
-
-  /// The run read.
-  final String runId;
 }

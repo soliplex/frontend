@@ -69,6 +69,8 @@ class _PendingHistoryApi extends FakeSoliplexApi {
 
   /// Answers the request with [read].
   void completeWith(RunStore read) => _pending?.complete(read);
+
+  void failWith(Object error) => _pending?.completeError(error);
 }
 
 /// AgentRuntime whose [spawn] always errors with [error], as a spawn that
@@ -739,6 +741,31 @@ void main() {
     expect(state.canSend.value, isTrue);
   });
 
+  test('a send stopped before its run begins leaves the thread loaded',
+      () async {
+    final pending = _PendingHistoryApi();
+    final state = ThreadViewState(
+      connection: _fakeConnection(pending),
+      auth: auth,
+      roomId: 'room-1',
+      threadId: 'thread-1',
+      thread: ThreadState('thread-1'),
+      registry: registry,
+      followRun: neverFollowed,
+      contextWindow: Signal<int?>(null),
+    );
+    addTearDown(state.dispose);
+    final session = _FakeAgentSession();
+    state.attachSession(session);
+
+    session.emit(const CancelledState.preRun(threadKey: _threadKey));
+    pending.completeWith(RunStore('thread-1'));
+    await pumpEventQueue();
+
+    expect(state.messages.value, isA<MessagesLoaded>());
+    expect(state.canSend.value, isTrue);
+  });
+
   group('a thread opened again', () {
     late _PendingHistoryApi pending;
 
@@ -774,20 +801,42 @@ void main() {
 
     for (final error in [
       const NetworkException(message: 'offline'),
-      const PermissionDeniedException(message: 'forbidden', statusCode: 403),
+      const ApiException(message: 'HTTP 500', statusCode: 500),
+      const ApiException(message: 'HTTP 429', statusCode: 429),
     ]) {
-      test('takes nothing after a ${error.runtimeType}, until a retry loads it',
+      test('takes nothing after "${error.message}", until a retry loads it',
           () async {
         api.nextThreadHistoryError = error;
         final state = reopened(api);
         await pumpEventQueue();
         expect(state.messages.value, isA<MessagesLoaded>());
+        expect(state.missingLatest.value?.canRetry, isTrue);
+        expect(state.missingLatest.value?.reason, error.message);
         expect(state.canSend.value, isFalse);
 
         api
           ..nextThreadHistoryError = null
           ..nextThreadRuns = threadWithFinishedRun(lacking: false);
         await state.refresh();
+        expect(state.canSend.value, isTrue);
+        expect(state.missingLatest.value, isNull);
+      });
+    }
+
+    for (final error in [
+      const PermissionDeniedException(message: 'Forbidden', statusCode: 403),
+      const NotFoundException(message: 'No such room'),
+      const MalformedResponseException(message: 'Bad shape'),
+    ]) {
+      test('takes messages after "${error.message}", which no retry fixes',
+          () async {
+        api.nextThreadHistoryError = error;
+        final state = reopened(api);
+        await pumpEventQueue();
+
+        expect(state.messages.value, isA<MessagesLoaded>());
+        expect(state.missingLatest.value?.canRetry, isFalse);
+        expect(state.missingLatest.value?.reason, error.message);
         expect(state.canSend.value, isTrue);
       });
     }
@@ -4380,7 +4429,7 @@ void main() {
         await state.refresh();
 
         expect(state.activeRunId.value, 'run-2');
-        expect(state.lacksLatestMessages.value, isFalse);
+        expect(state.missingLatest.value, isNull);
 
         feed(const TextMessageContentEvent(messageId: 'reply', delta: ' done'));
         feed(const TextMessageEndEvent(messageId: 'reply'));
@@ -4389,8 +4438,68 @@ void main() {
         await pumpEventQueue();
 
         expect(texts().last, 'Partly done');
-        expect(state.lacksLatestMessages.value, isFalse);
+        expect(state.missingLatest.value, isNull);
         expect(state.canSend.value, isTrue);
+      });
+
+      test(
+          'takes nothing once it ends when a load during it lost a newer run, '
+          'until a refresh reads that run', () async {
+        RunStore read({required bool lacking}) => RunStore(
+              'thread-1',
+              records: [
+                ...threadWithRunInProgress(
+                  runId: 'run-2',
+                  question: UserMessage(id: 'user-stored', content: 'Still?'),
+                ).records,
+                ...threadWithFinishedRun(lacking: lacking, runId: 'run-3')
+                    .records,
+              ],
+            );
+        api.nextThreadRuns = read(lacking: true);
+        await state.refresh();
+        expect(state.missingLatest.value, isNull);
+
+        feed(const TextMessageEndEvent(messageId: 'reply'));
+        feed(const RunFinishedEvent(threadId: 'thread-1', runId: 'run-2'));
+        await streams.followed.close();
+        await pumpEventQueue();
+        expect(state.missingLatest.value?.canRetry, isTrue);
+        expect(state.canSend.value, isFalse);
+
+        api.nextThreadRuns = read(lacking: false);
+        await state.refresh();
+        expect(state.canSend.value, isTrue);
+      });
+
+      test('still takes messages when a load outlasts it and fails', () async {
+        final load = _PendingHistoryApi();
+        connection = ServerConnection(
+          serverId: 'test-server',
+          api: load,
+          agUiStreamClient: streams,
+        );
+        final reopened = ThreadViewState(
+          connection: connection,
+          auth: auth,
+          roomId: 'room-1',
+          threadId: 'thread-1',
+          thread: runtime.ensureThreadState(_threadKey),
+          registry: registry,
+          followRun: neverFollowed,
+          contextWindow: Signal<int?>(null),
+        );
+        addTearDown(reopened.dispose);
+
+        feed(const TextMessageEndEvent(messageId: 'reply'));
+        feed(const RunFinishedEvent(threadId: 'thread-1', runId: 'run-2'));
+        await streams.followed.close();
+        await pumpEventQueue();
+        load.failWith(const NetworkException(message: 'timed out'));
+        await pumpEventQueue();
+
+        expect(reopened.canSend.value, isTrue);
+        expect(reopened.missingLatest.value, isNull);
       });
 
       group('and whose connection is lost', () {
@@ -4403,7 +4512,7 @@ void main() {
         test('keeps what arrived, and takes nothing until a refresh reads it',
             () async {
           expect(texts(), ['Still going?', 'Partly']);
-          expect(state.lacksLatestMessages.value, isTrue);
+          expect(state.missingLatest.value?.canRetry, isTrue);
           expect(state.canSend.value, isFalse);
           expect(state.lastSendError.value, isNull);
 
@@ -4414,7 +4523,7 @@ void main() {
           await state.refresh();
 
           expect(texts(), ['Hello', 'Hi there']);
-          expect(state.lacksLatestMessages.value, isFalse);
+          expect(state.missingLatest.value, isNull);
           expect(state.canSend.value, isTrue);
         });
 
@@ -4430,7 +4539,7 @@ void main() {
           await pumpEventQueue();
 
           expect(state.activeRunId.value, 'run-2');
-          expect(state.lacksLatestMessages.value, isFalse);
+          expect(state.missingLatest.value, isNull);
           expect(
             state.streamingState.value,
             isA<TextStreaming>().having((s) => s.text, 'text', 'Partly done'),

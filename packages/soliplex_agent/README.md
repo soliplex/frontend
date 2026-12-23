@@ -120,8 +120,8 @@ final r2 = await s2.result;
 To continue a thread stored on the server, read its runs with
 `SoliplexApi.getThreadRuns` and pass them to the thread's `ThreadState.load`
 before spawning on that thread. `load` merges them with the runs this app
-streamed and returns what they come to. A run stopped here stays stopped,
-whatever the server has of it.
+streamed and returns what they come to. A run stopped here stays stopped
+until the server has finished it.
 
 `load` returns a `ThreadHistory`, defined in `soliplex_client`. It contains:
 
@@ -130,7 +130,6 @@ whatever the server has of it.
 - `messages` -- prior `ChatMessage`s in chronological order, for display
 - `aguiState` -- AG-UI state (e.g. citation history) to restore
 - `messageStates` -- per-message metadata (sources/citations)
-- `runs` -- the id of each run whose events are held, in run order
 - `runOutcomes` -- how each run that ended ended, keyed by run id
 - `runInProgressId` -- the thread's newest run when the backend is still
   going on it; null otherwise. `messages` and `transcript` hold its question.

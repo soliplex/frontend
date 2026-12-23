@@ -1,14 +1,20 @@
 import 'package:flutter/material.dart';
 import 'package:soliplex_design/soliplex_design.dart';
 
-/// Reports that the thread's latest messages could not be loaded, so it takes
-/// no message until a retry loads them.
+/// Reports that the thread's latest messages could not be loaded, and why.
+/// While a retry may load them, the thread takes no message.
 class LatestRunMissingBanner extends StatefulWidget {
-  const LatestRunMissingBanner({required this.onRetry, super.key});
+  const LatestRunMissingBanner({
+    required this.reason,
+    required this.onRetry,
+    super.key,
+  });
+
+  final String reason;
 
   /// Loads the thread again. Completes when the load ends, whether or not it
-  /// succeeded.
-  final Future<void> Function() onRetry;
+  /// succeeded. Null when loading again cannot help.
+  final Future<void> Function()? onRetry;
 
   @override
   State<LatestRunMissingBanner> createState() => _LatestRunMissingBannerState();
@@ -17,15 +23,19 @@ class LatestRunMissingBanner extends StatefulWidget {
 class _LatestRunMissingBannerState extends State<LatestRunMissingBanner> {
   bool _retrying = false;
 
-  Future<void> _retry() async {
+  Future<void> _retry(Future<void> Function() load) async {
     setState(() => _retrying = true);
-    await widget.onRetry();
+    await load();
     if (mounted) setState(() => _retrying = false);
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final onRetry = widget.onRetry;
+    final style = theme.textTheme.bodySmall?.copyWith(
+      color: theme.colorScheme.onErrorContainer,
+    );
     return Ink(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(
@@ -38,20 +48,27 @@ class _LatestRunMissingBannerState extends State<LatestRunMissingBanner> {
           Icon(Icons.error_outline, size: 16, color: theme.colorScheme.error),
           const SizedBox(width: SoliplexSpacing.s2),
           Expanded(
-            child: Text(
-              "Couldn't load the latest messages. Retry to continue this "
-              'thread.',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onErrorContainer,
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  onRetry == null
+                      ? "Couldn't load the latest messages."
+                      : "Couldn't load the latest messages. Retry to continue "
+                          'this thread.',
+                  style: style,
+                ),
+                Text(widget.reason, style: style),
+              ],
             ),
           ),
-          SoliplexButton.text(
-            isCompact: true,
-            isLoading: _retrying,
-            onPressed: _retry,
-            child: const Text('Retry'),
-          ),
+          if (onRetry != null)
+            SoliplexButton.text(
+              isCompact: true,
+              isLoading: _retrying,
+              onPressed: () => _retry(onRetry),
+              child: const Text('Retry'),
+            ),
         ],
       ),
     );

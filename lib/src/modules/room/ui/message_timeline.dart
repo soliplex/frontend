@@ -27,6 +27,7 @@ class MessageTimeline extends StatefulWidget {
     required this.messages,
     required this.messageStates,
     this.unreadBoundary = const BoundaryPending(),
+    this.mayLackLatest = false,
     this.streamingState,
     this.executionTrackers = const {},
     this.runOutcomes = const {},
@@ -44,6 +45,9 @@ class MessageTimeline extends StatefulWidget {
   /// The read boundary for the open thread. The divider/scroll wait until it
   /// resolves so a not-yet-loaded null is not mistaken for "caught up".
   final UnreadBoundary unreadBoundary;
+
+  /// Whether a load may still add newer messages to [messages].
+  final bool mayLackLatest;
   final StreamingState? streamingState;
   final Map<String, ExecutionTracker> executionTrackers;
 
@@ -74,9 +78,9 @@ class _MessageTimelineState extends State<MessageTimeline> {
   String? _lastUserMessageId;
   bool _needsInitialScroll = true;
 
-  /// The frozen first-unread message id, computed once when the boundary
-  /// resolves. Drives both the divider and the one-time unread scroll. Stays
-  /// fixed for the life of this timeline so live messages don't move it.
+  /// The frozen first-unread message id, set by [_evaluateUnread]. Drives
+  /// both the divider and the one-time unread scroll. Stays fixed for the life
+  /// of this timeline so live messages don't move it.
   String? _frozenFirstUnreadId;
   bool _unreadEvaluated = false;
 
@@ -385,15 +389,16 @@ class _MessageTimelineState extends State<MessageTimeline> {
   }
 
   /// Freezes the unread boundary and performs the one-time unread scroll the
-  /// first time the boundary is resolved. Idempotent: once evaluated it never
-  /// re-fires, so live-arriving messages neither move the divider nor yank the
-  /// viewport.
+  /// first time the boundary is resolved. Finding nothing unread is final only
+  /// once the thread's latest messages are held: a load may add the unread
+  /// ones. Idempotent: once evaluated it never re-fires, so live-arriving
+  /// messages neither move the divider nor yank the viewport.
   void _evaluateUnread(List<RenderedTile> tiles) {
     if (_unreadEvaluated) return;
     final boundary = widget.unreadBoundary;
     if (boundary is! BoundaryResolved) return;
-    _unreadEvaluated = true;
     _frozenFirstUnreadId = firstUnreadMessageId(tiles, boundary.anchorId);
+    _unreadEvaluated = _frozenFirstUnreadId != null || !widget.mayLackLatest;
     if (widget.streamingState == null && _frozenFirstUnreadId != null) {
       _scrollToUnread(_frozenFirstUnreadId!, boundary.anchorId);
     }
