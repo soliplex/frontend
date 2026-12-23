@@ -439,11 +439,10 @@ class ThreadViewState {
     // Counted here, past the guard, rather than where the composer sends:
     // a suggestion tap is a send too, and a send turned away is not.
     contextUsage.sendStarted(prompt);
-    // The next run is seeded from the runtime's cached history, with its
-    // run-scoped keys emptied, and any run that ends with a conversation
-    // replaces that cache with the state it ended with. So once one such run
-    // has emptied a thread's citations, a send from it triggers nothing.
-    final cached = runtime.threadStateOf(threadKey)?.history;
+    // The next run is sent the state the newest run left, with its run-scoped
+    // keys emptied. So once a run has emptied a thread's citations, a send
+    // from it triggers nothing.
+    final cached = runtime.threadStateOf(threadKey)?.runs.history;
     if (cached != null && !_isDisposed) {
       final triggered = outgoingStateWarnings(cached);
       if (triggered.isNotEmpty) {

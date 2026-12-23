@@ -296,37 +296,21 @@ void main() {
       );
       await waitForTerminalState(orchestrator, timeout: 60);
       expect(orchestrator.currentState, isA<CompletedState>());
-      var history = ThreadHistory(
-        messages:
-            (orchestrator.currentState as CompletedState).conversation.messages,
-        transcript: (orchestrator.currentState as CompletedState)
-            .conversation
-            .transcript,
-      );
       orchestrator.reset();
 
-      // Turn 2 — carry forward turn 1 history.
+      // Turn 2 — the store holds turn 1.
       await orchestrator.startRun(
         key: key,
         userMessage: [const TextPart('Fact 2: Grass is green.')],
-        cachedHistory: history,
       );
       await waitForTerminalState(orchestrator, timeout: 60);
       expect(orchestrator.currentState, isA<CompletedState>());
-      history = ThreadHistory(
-        messages:
-            (orchestrator.currentState as CompletedState).conversation.messages,
-        transcript: (orchestrator.currentState as CompletedState)
-            .conversation
-            .transcript,
-      );
       orchestrator.reset();
 
-      // Turn 3 — recall only, carry forward turns 1 + 2.
+      // Turn 3 — recall only, the store holds turns 1 + 2.
       await orchestrator.startRun(
         key: key,
         userMessage: [const TextPart('What are the two facts I told you?')],
-        cachedHistory: history,
       );
       await waitForTerminalState(orchestrator, timeout: 60);
       expect(orchestrator.currentState, isA<CompletedState>());
@@ -464,24 +448,13 @@ void main() {
     test('recall 4 words from earlier turns', () async {
       const words = ['CRIMSON', 'VELVET', 'OBSIDIAN', 'PHOSPHOR'];
 
-      var history = ThreadHistory(messages: const []);
-
       for (final word in words) {
         await orchestrator.startRun(
           key: key,
           userMessage: [TextPart('Remember the word: $word')],
-          cachedHistory: history,
         );
         await waitForTerminalState(orchestrator, timeout: 60);
         expect(orchestrator.currentState, isA<CompletedState>());
-        history = ThreadHistory(
-          messages: (orchestrator.currentState as CompletedState)
-              .conversation
-              .messages,
-          transcript: (orchestrator.currentState as CompletedState)
-              .conversation
-              .transcript,
-        );
         orchestrator.reset();
       }
 
@@ -493,7 +466,6 @@ void main() {
             'List all four words I asked you to remember, in order.',
           ),
         ],
-        cachedHistory: history,
       );
       await waitForTerminalState(orchestrator, timeout: 60);
       expect(orchestrator.currentState, isA<CompletedState>());

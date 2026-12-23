@@ -10,7 +10,6 @@ import 'package:soliplex_client/src/domain/chat_message.dart';
 import 'package:soliplex_client/src/domain/conversation.dart';
 import 'package:soliplex_client/src/domain/message_state.dart';
 import 'package:soliplex_client/src/domain/source_reference.dart';
-import 'package:soliplex_client/src/domain/transcript.dart';
 import 'package:soliplex_logging/soliplex_logging.dart';
 
 final Logger _logger =
@@ -38,9 +37,6 @@ class RunFold {
     required TurnCitations turnCitations,
     required DateTime? runCreated,
   }) {
-    // The run is marked on the transcript before that transcript is kept as
-    // what the run was sent, so a cut-off run reverted to it still names this
-    // run as the next send's parent.
     final transcript = conversation.transcript.withRunStarted(runId);
     return RunFold._(
       conversation: conversation
@@ -50,7 +46,6 @@ class RunFold {
       runId: runId,
       userMessageId: userMessageId,
       turnCitations: turnCitations,
-      sentTranscript: transcript,
       unreadable: false,
       eventIndex: 0,
       runCreated: runCreated,
@@ -66,7 +61,6 @@ class RunFold {
     required this.runId,
     required String? userMessageId,
     required this.turnCitations,
-    required Transcript? sentTranscript,
     required bool unreadable,
     required int eventIndex,
     required DateTime? runCreated,
@@ -74,7 +68,6 @@ class RunFold {
     required bool skippedRetired,
     required bool droppedEncryptedValue,
   })  : _userMessageId = userMessageId,
-        _sentTranscript = sentTranscript,
         _unreadable = unreadable,
         _eventIndex = eventIndex,
         _runCreated = runCreated,
@@ -96,16 +89,6 @@ class RunFold {
 
   /// What the turn has cited so far, across its runs.
   final TurnCitations turnCitations;
-
-  /// The history the run was sent, marked as started on this run, until its
-  /// state snapshot or its `RUN_FINISHED` is processed. A run cut off before
-  /// then keeps this instead of what it streamed: the snapshot, which the
-  /// backend sends just before the terminal event, is the state that accounts
-  /// for what it streamed, and a backend that receives a run's results without
-  /// it, as haiku.rag does its evidence, can refuse the history. A run that
-  /// finished is complete, so an ending recorded after it (a client tool
-  /// failing while the run waits on it) keeps what was streamed.
-  final Transcript? _sentTranscript;
 
   /// Whether any event became a drop tile: one that could not be decoded, or
   /// one `processEvent` rejected. Either may have been the event that said
@@ -141,7 +124,6 @@ class RunFold {
     Conversation? conversation,
     StreamingState? streaming,
     TurnCitations? turnCitations,
-    bool clearSentTranscript = false,
     bool? unreadable,
     int? eventIndex,
     DateTime? lastEventTime,
@@ -154,7 +136,6 @@ class RunFold {
         runId: runId,
         userMessageId: _userMessageId,
         turnCitations: turnCitations ?? this.turnCitations,
-        sentTranscript: clearSentTranscript ? null : _sentTranscript,
         unreadable: unreadable ?? _unreadable,
         eventIndex: eventIndex ?? _eventIndex,
         runCreated: _runCreated,
@@ -251,10 +232,6 @@ class RunFold {
             conversation: folded,
             streaming: result.streaming,
             turnCitations: _accumulate(result.conversation.aguiState, event),
-            clearSentTranscript: switch (event) {
-              StateSnapshotEvent() || RunFinishedEvent() => true,
-              _ => false,
-            },
           ),
           processed: event,
         );
@@ -429,29 +406,28 @@ class RunFold {
   }
 
   /// The run recorded as stopped — by the user, by a dispose, or while it
-  /// waited on a client tool — stamped with the client clock when the stop is
-  /// recorded. [terminalEvent] names the ending in the log.
-  RunFold cancelled({required String terminalEvent}) {
+  /// waited on a client tool — at [at]. [terminalEvent] names the ending in the
+  /// log.
+  RunFold cancelled({required DateTime at, required String terminalEvent}) {
     final kept = _keepingPartialReply(terminalEvent);
     return kept._copyWith(
       conversation: parkCancelledOutcome(
         conversation: kept.conversation,
         streaming: streaming,
         runId: runId,
-        createdAt: DateTime.timestamp(),
+        createdAt: at,
       ),
       streaming: const AwaitingText(),
     );
   }
 
-  /// This fold with the reply it was streaming committed, and with what the
-  /// run was sent in place of what it streamed; see [_sentTranscript].
+  /// This fold with the reply it was streaming committed.
   ///
   /// The reply the user was reading goes first, or the run's ending appears
   /// while what they were already looking at disappears.
   RunFold _keepingPartialReply(String terminalEvent) => _copyWith(
         conversation: commitPartialTextOnTerminal(
-          conversation: conversation.copyWith(transcript: _sentTranscript),
+          conversation: conversation,
           streaming: streaming,
           runId: runId,
           terminalEvent: terminalEvent,

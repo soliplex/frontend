@@ -111,14 +111,18 @@ LiveSession startLiveSession({
     return streams.removeAt(0).map(overTheWire);
   });
 
+  final runs = RunStore(key.threadId);
+  if (cachedHistory != null) runs.merge(cachedHistory);
   final orchestrator = RunOrchestrator(
+    runs: runs,
     llmProvider: AgUiLlmProvider(api: api, agUiStreamClient: streamClient),
     toolRegistry: toolRegistry,
     logger: testLogger('orchestrator'),
   );
   final trackers = ExecutionTrackerExtension(logger: testLogger('ext'));
   final runtime = _MockRuntime();
-  when(() => runtime.ensureThreadState(any())).thenReturn(ThreadState());
+  when(() => runtime.ensureThreadState(any()))
+      .thenReturn(ThreadState('thread-1'));
   // Built directly rather than through `AgentRuntime.spawn`: every mock
   // between the events and the room's inputs is fidelity these tests exist to
   // avoid spending.
@@ -137,8 +141,7 @@ LiveSession startLiveSession({
     logger: testLogger('session'),
   );
   unawaited(
-    session
-        .start(userMessage: [TextPart(prompt)], cachedHistory: cachedHistory),
+    session.start(userMessage: [TextPart(prompt)]),
   );
   return (
     session: session,

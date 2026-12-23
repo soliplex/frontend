@@ -1,6 +1,43 @@
+import 'package:ag_ui/ag_ui.dart';
 import 'package:meta/meta.dart';
 import 'package:soliplex_client/src/application/decode_outcome.dart';
 import 'package:soliplex_client/src/errors/exceptions.dart';
+
+/// What this app did with a run, where the run's events do not say.
+@immutable
+sealed class LocalRunStatus {
+  const LocalRunStatus();
+}
+
+/// The run's stream is open here.
+final class StreamingLocally extends LocalRunStatus {
+  /// Creates the mark of an open stream.
+  const StreamingLocally();
+}
+
+/// The run finished by calling a client tool, which has yet to answer here.
+final class WaitingOnClientTool extends LocalRunStatus {
+  /// Creates the mark of a run that waits on a client tool.
+  const WaitingOnClientTool();
+}
+
+/// The user stopped the run here.
+final class StoppedLocally extends LocalRunStatus {
+  /// Creates the mark of a run stopped at [at].
+  const StoppedLocally(this.at);
+
+  /// When it was stopped, by this device's clock.
+  final DateTime at;
+}
+
+/// The run's stream broke here, or its wait on a client tool failed.
+final class CutOffLocally extends LocalRunStatus {
+  /// Creates the mark of a run that failed with [detail].
+  const CutOffLocally(this.detail);
+
+  /// Why, as its tile says it.
+  final String detail;
+}
 
 /// One run of a thread: what it was sent and what it streamed.
 @immutable
@@ -14,6 +51,7 @@ class RunRecord {
     required List<DecodeOutcome> events,
     required DateTime? created,
     required bool finished,
+    LocalRunStatus? localStatus,
     SoliplexException? fetchError,
     StackTrace? fetchStackTrace,
   }) =>
@@ -26,6 +64,7 @@ class RunRecord {
         events: events,
         created: created,
         finished: finished,
+        localStatus: localStatus,
         fetchError: fetchError,
         fetchStackTrace: fetchStackTrace,
       );
@@ -39,6 +78,7 @@ class RunRecord {
     required this.events,
     required this.created,
     required this.finished,
+    required this.localStatus,
     required this.fetchError,
     required this.fetchStackTrace,
   });
@@ -59,7 +99,8 @@ class RunRecord {
   /// The AG-UI state it was sent.
   final Map<String, dynamic> state;
 
-  /// What it streamed. Empty when the run is unfinished or was not read.
+  /// What it streamed, which grows while it is [StreamingLocally]. Empty when
+  /// the run is unfinished on the backend and not open here, or was not read.
   final List<DecodeOutcome> events;
 
   /// When the backend created it, or null when it does not say.
@@ -67,6 +108,9 @@ class RunRecord {
 
   /// Whether the backend finished it.
   final bool finished;
+
+  /// What this app did with it, or null when its events say all there is.
+  final LocalRunStatus? localStatus;
 
   /// What kept a finished run from being read, or null when it was read.
   final SoliplexException? fetchError;
@@ -78,21 +122,65 @@ class RunRecord {
   /// written in, or one the backend refused.
   bool get wasSent => input.isNotEmpty || events.isNotEmpty;
 
-  /// Whether [events] is what the run streamed from start to end.
-  bool get wasRead => finished && fetchError == null;
+  /// Whether the run's terminal event arrived.
+  bool get hasTerminal => events.reversed.any(
+        (outcome) =>
+            outcome is DecodedEvent &&
+            (outcome.event is RunFinishedEvent ||
+                outcome.event is RunErrorEvent),
+      );
+
+  /// Whether there is something to fold: the backend's whole stream, or what
+  /// streamed here.
+  bool get wasRead =>
+      fetchError == null && (finished || localStatus != null || hasTerminal);
+
+  /// How much this record is worth against another of the same run. What this
+  /// app did with the run counts most, because a reload cannot tell it.
+  int get rank => switch (localStatus) {
+        StreamingLocally() || WaitingOnClientTool() || StoppedLocally() => 4,
+        _ when hasTerminal || finished && fetchError == null => 3,
+        CutOffLocally() => 2,
+        null => finished ? 1 : 0,
+      };
+
+  /// This run with its stream open here, from its first event.
+  RunRecord toOpened() =>
+      _copyWith(localStatus: const StreamingLocally(), events: []);
+
+  /// This run with [localStatus] as what this app did with it.
+  RunRecord withLocalStatus(LocalRunStatus? localStatus) =>
+      _copyWith(localStatus: localStatus);
+
+  /// This run left to the backend, which goes on with it: unless it had ended,
+  /// what streamed here is dropped.
+  RunRecord toReleased() =>
+      _copyWith(localStatus: null, events: hasTerminal ? null : const []);
 
   /// This run without what its input repeats of the runs before it. Every
   /// input repeats the whole thread, so keeping them all grows with the
   /// square of its length.
-  RunRecord toTrimmed() => RunRecord._(
+  RunRecord toTrimmed() {
+    final own = _ownMessages(input).toList();
+    if (own.length == input.length) return this;
+    return _copyWith(localStatus: localStatus, input: List.unmodifiable(own));
+  }
+
+  RunRecord _copyWith({
+    required LocalRunStatus? localStatus,
+    List<Object?>? input,
+    List<DecodeOutcome>? events,
+  }) =>
+      RunRecord._(
         runId: runId,
         parentRunId: parentRunId,
-        input: List.unmodifiable(_ownMessages(input)),
+        input: input ?? this.input,
         inputLength: inputLength,
         state: state,
-        events: events,
+        events: events ?? this.events,
         created: created,
         finished: finished,
+        localStatus: localStatus,
         fetchError: fetchError,
         fetchStackTrace: fetchStackTrace,
       );

@@ -78,7 +78,7 @@ Future<ThreadHistory> assembleThreadHistory(
       if (run.wasRead) _read(run, fetchRun) else Future.value(run),
   ]);
   return RunStore(threadId, listing: listing, records: records)
-      .history(observer: observer);
+      .read(observer: observer);
 }
 
 /// [listed] with the events [fetchRun] reads for it, or the failure that kept

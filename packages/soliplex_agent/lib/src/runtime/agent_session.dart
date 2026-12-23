@@ -403,7 +403,6 @@ class AgentSession implements ToolExecutionContext {
   Future<void> start({
     required List<MessagePart> userMessage,
     String? existingRunId,
-    ThreadHistory? cachedHistory,
     Map<String, dynamic>? stateOverlay,
     Map<String, dynamic>? a2uiUserAction,
   }) =>
@@ -413,7 +412,6 @@ class AgentSession implements ToolExecutionContext {
           userMessage: userMessage,
           toolExecutor: _executeAll,
           existingRunId: existingRunId,
-          cachedHistory: cachedHistory,
           stateOverlay: stateOverlay,
           a2uiUserAction: a2uiUserAction,
           onReconnectStatus: _onReconnectStatus,
@@ -425,16 +423,11 @@ class AgentSession implements ToolExecutionContext {
   /// the session ends when the run's turn does.
   ///
   /// Called internally by `AgentRuntime`.
-  Future<void> follow({
-    required RunInProgress run,
-    required ThreadHistory? cachedHistory,
-  }) =>
-      _begin(
+  Future<void> follow({required RunInProgress run}) => _begin(
         () => _orchestrator.followToCompletion(
           key: threadKey,
           run: run,
           toolExecutor: _executeAll,
-          cachedHistory: cachedHistory,
           onReconnectStatus: _onReconnectStatus,
           observer: _runFold,
         ),

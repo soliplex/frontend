@@ -138,12 +138,16 @@ void main() {
   late MockLogger logger;
   late RunOrchestrator orchestrator;
 
+  late RunStore runs;
+
   setUp(() {
+    runs = RunStore(_key.threadId);
     runsCreated = 0;
     api = MockSoliplexApi();
     agUiStreamClient = MockAgUiStreamClient();
     logger = MockLogger();
     orchestrator = RunOrchestrator(
+      runs: runs,
       llmProvider: AgUiLlmProvider(
         api: api,
         agUiStreamClient: agUiStreamClient,
@@ -869,11 +873,12 @@ void main() {
     });
   });
 
-  group('cachedHistory', () {
+  group('the thread the store holds', () {
     test('a send on a history names the run the history ends with', () async {
       final (:provider, :createRunBodies) =
           providerRecordingCreateRunBodies(agUiStreamClient);
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: provider,
         toolRegistry: const ToolRegistry(),
         logger: logger,
@@ -896,13 +901,15 @@ void main() {
           .startRun(key: _key, userMessage: [const TextPart('Hi')]);
       await Future<void>.delayed(Duration.zero);
       final first = orchestrator.currentState as CompletedState;
-      await orchestrator.startRun(
-        key: _key,
-        userMessage: [const TextPart('And again')],
-        cachedHistory: ThreadHistory(
+      runs.merge(
+        ThreadHistory(
           messages: first.conversation.messages,
           transcript: first.conversation.transcript,
         ),
+      );
+      await orchestrator.startRun(
+        key: _key,
+        userMessage: [const TextPart('And again')],
       );
       await Future<void>.delayed(Duration.zero);
 
@@ -931,10 +938,10 @@ void main() {
         ],
       );
 
+      runs.merge(history);
       await orchestrator.startRun(
         key: _key,
         userMessage: [const TextPart('Follow-up')],
-        cachedHistory: history,
       );
       await Future<void>.delayed(Duration.zero);
 
@@ -962,7 +969,7 @@ void main() {
       );
     });
 
-    test('null cachedHistory produces single user message', () async {
+    test('an empty store produces single user message', () async {
       stubCreateRun();
       stubRunAgent(stream: Stream.fromIterable(_happyPathEvents()));
 
@@ -982,7 +989,7 @@ void main() {
       );
     });
 
-    test('aguiState from cachedHistory flows to Conversation', () async {
+    test('aguiState from the store flows to Conversation', () async {
       stubCreateRun();
       stubRunAgent(stream: Stream.fromIterable(_happyPathEvents()));
 
@@ -997,10 +1004,10 @@ void main() {
         aguiState: const {'key': 'value'},
       );
 
+      runs.merge(history);
       await orchestrator.startRun(
         key: _key,
         userMessage: [const TextPart('More')],
-        cachedHistory: history,
       );
       await Future<void>.delayed(Duration.zero);
 
@@ -1008,7 +1015,7 @@ void main() {
       expect(completed.conversation.aguiState, containsPair('key', 'value'));
     });
 
-    test('cachedHistory works with runToCompletion', () async {
+    test('runToCompletion sends the held thread', () async {
       stubCreateRun();
       stubRunAgent(stream: Stream.fromIterable(_happyPathEvents()));
 
@@ -1027,11 +1034,11 @@ void main() {
         ],
       );
 
+      runs.merge(history);
       final result = await orchestrator.runToCompletion(
         key: _key,
         userMessage: [const TextPart('Turn 2')],
         toolExecutor: (_) async => [],
-        cachedHistory: history,
       );
 
       expect(result, isA<CompletedState>());
@@ -1074,7 +1081,7 @@ void main() {
       expect(rag['document_filter'], "id = 'abc-123'");
     });
 
-    test('runToCompletion merges stateOverlay with cachedHistory aguiState',
+    test('runToCompletion merges stateOverlay with the held aguiState',
         () async {
       stubCreateRun();
       stubRunAgent(stream: Stream.fromIterable(_happyPathEvents()));
@@ -1089,11 +1096,11 @@ void main() {
         },
       );
 
+      runs.merge(history);
       final result = await orchestrator.runToCompletion(
         key: _key,
         userMessage: [const TextPart('test')],
         toolExecutor: (_) async => [],
-        cachedHistory: history,
         stateOverlay: {
           'rag': <String, dynamic>{'document_filter': "id = 'abc-123'"},
         },
@@ -1121,11 +1128,11 @@ void main() {
         },
       );
 
+      runs.merge(history);
       final result = await orchestrator.runToCompletion(
         key: _key,
         userMessage: [const TextPart('test')],
         toolExecutor: (_) async => [],
-        cachedHistory: history,
       );
 
       final completed = result as CompletedState;
@@ -1147,11 +1154,11 @@ void main() {
         },
       );
 
+      runs.merge(history);
       final result = await orchestrator.runToCompletion(
         key: _key,
         userMessage: [const TextPart('test')],
         toolExecutor: (_) async => [],
-        cachedHistory: history,
       );
 
       final completed = result as CompletedState;
@@ -1175,11 +1182,11 @@ void main() {
         },
       );
 
+      runs.merge(history);
       final result = await orchestrator.runToCompletion(
         key: _key,
         userMessage: [const TextPart('test')],
         toolExecutor: (_) async => [],
-        cachedHistory: history,
         stateOverlay: {
           'rag': <String, dynamic>{
             'config': <String, dynamic>{
@@ -1208,11 +1215,11 @@ void main() {
         },
       );
 
+      runs.merge(history);
       final result = await orchestrator.runToCompletion(
         key: _key,
         userMessage: [const TextPart('test')],
         toolExecutor: (_) async => [],
-        cachedHistory: history,
         stateOverlay: {
           'rag': <String, dynamic>{'document_filter': "id = 'x-1'"},
         },
@@ -1239,11 +1246,11 @@ void main() {
         },
       );
 
+      runs.merge(history);
       final result = await orchestrator.runToCompletion(
         key: _key,
         userMessage: [const TextPart('test')],
         toolExecutor: (_) async => [],
-        cachedHistory: history,
         stateOverlay: {
           'rag': <String, dynamic>{'config': null},
         },
@@ -1268,11 +1275,11 @@ void main() {
         },
       );
 
+      runs.merge(history);
       final result = await orchestrator.runToCompletion(
         key: _key,
         userMessage: [const TextPart('test')],
         toolExecutor: (_) async => [],
-        cachedHistory: history,
         stateOverlay: {
           'rag': <String, dynamic>{
             'citations': <int>[99],
@@ -1299,11 +1306,11 @@ void main() {
         },
       );
 
+      runs.merge(history);
       final result = await orchestrator.runToCompletion(
         key: _key,
         userMessage: [const TextPart('test')],
         toolExecutor: (_) async => [],
-        cachedHistory: history,
         stateOverlay: {
           'rag': {'new_key': 'new_value'},
         },
@@ -1329,11 +1336,11 @@ void main() {
         },
       );
 
+      runs.merge(history);
       final result = await orchestrator.runToCompletion(
         key: _key,
         userMessage: [const TextPart('test')],
         toolExecutor: (_) async => [],
-        cachedHistory: history,
         stateOverlay: const {},
       );
 
@@ -1351,6 +1358,7 @@ void main() {
   group('tool yielding', () {
     test('pending client tools → ToolYieldingState', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -1385,6 +1393,7 @@ void main() {
 
     test('server-side tools (not in registry) → CompletedState', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -1494,6 +1503,7 @@ void main() {
 
     test('cancelRun during a tool yield parks a cancelled outcome', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -1645,13 +1655,15 @@ void main() {
       stubCreateRun();
       stubRunAgent(stream: Stream.fromIterable(_happyPathEvents()));
 
-      await orchestrator.startRun(
-        key: _key,
-        userMessage: [const TextPart('Hi')],
-        cachedHistory: ThreadHistory(
+      runs.merge(
+        ThreadHistory(
           messages: const [],
           runOutcomes: {'run-earlier': parked},
         ),
+      );
+      await orchestrator.startRun(
+        key: _key,
+        userMessage: [const TextPart('Hi')],
       );
       await Future<void>.delayed(Duration.zero);
 
@@ -1664,6 +1676,7 @@ void main() {
       // whether the run is over or waiting on a tool. The branch that knows
       // takes it back.
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -1708,6 +1721,7 @@ void main() {
 
     test('resume → Running → Completed', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -1734,6 +1748,7 @@ void main() {
 
     test('the resumed tool result names the run that yielded', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -1765,6 +1780,7 @@ void main() {
       final (:provider, :createRunBodies) =
           providerRecordingCreateRunBodies(agUiStreamClient);
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: provider,
         toolRegistry: _registryWith(),
         logger: logger,
@@ -1818,6 +1834,7 @@ void main() {
   group('tool chain', () {
     test('2 rounds of yield/submit/resume', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -1866,6 +1883,7 @@ void main() {
   group('depth limit', () {
     test('exceed max → FailedState(toolExecutionFailed)', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -1914,6 +1932,7 @@ void main() {
       // surface as `networkLost` so the UI can render reconnect copy
       // instead of a tool-failure message.
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -1970,6 +1989,7 @@ void main() {
 
     setUp(() {
       yielding = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -2040,6 +2060,7 @@ void main() {
 
     test('a tool loop that exceeds its depth', () async {
       yielding = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -2154,6 +2175,7 @@ void main() {
     test('a reset and then a dispose as the run starts waiting ends as reset',
         () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -2184,6 +2206,7 @@ void main() {
     test('a reset and then a dispose while a client tool runs ends as reset',
         () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -2216,6 +2239,7 @@ void main() {
     test('a reset while a client tool runs, then the tool fails, ends as reset',
         () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -2245,6 +2269,7 @@ void main() {
 
     test('cancelRun → CancelledState', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -2269,6 +2294,7 @@ void main() {
 
     test('startRun blocked during ToolYieldingState', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -2359,6 +2385,7 @@ void main() {
       //   - _driveToolLoop's catch routes a cancel-byproduct exception
       //     to CancelledState, not FailedState.
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -2467,6 +2494,7 @@ void main() {
       // ToolYieldingState, re-running the tool up to maxToolDepth times
       // before failing on the depth guard.
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -2549,6 +2577,7 @@ void main() {
       // The failure belongs to a resume the reset already abandoned, so it
       // is not the run failing.
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -2614,6 +2643,7 @@ void main() {
 
     test('cancelRun during submitToolOutputs await aborts', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -2848,8 +2878,9 @@ void main() {
   });
 
   group('AG-UI state round-trip', () {
-    test('_buildInput sends aguiState from cachedHistory to backend', () async {
+    test('sends the held aguiState to the backend', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -2871,10 +2902,10 @@ void main() {
         aguiState: const {'filter': 'docs', 'citations': <String>[]},
       );
 
+      runs.merge(history);
       await orchestrator.startRun(
         key: _key,
         userMessage: [const TextPart('More')],
-        cachedHistory: history,
       );
       await Future<void>.delayed(Duration.zero);
 
@@ -2906,6 +2937,7 @@ void main() {
       // index must survive or cited ids stop resolving, and `document_filter`
       // must survive or document filtering silently stops.
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -2952,10 +2984,10 @@ void main() {
         },
       );
 
+      runs.merge(history);
       await orchestrator.startRun(
         key: _key,
         userMessage: [const TextPart('More')],
-        cachedHistory: history,
       );
       await Future<void>.delayed(Duration.zero);
 
@@ -2988,6 +3020,7 @@ void main() {
       'state accumulated via StateSnapshotEvent survives to resume run',
       () async {
         orchestrator = RunOrchestrator(
+          runs: runs,
           llmProvider: AgUiLlmProvider(
             api: api,
             agUiStreamClient: agUiStreamClient,
@@ -3064,6 +3097,7 @@ void main() {
 
     test('state modified across multiple runs via runToCompletion', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -3163,7 +3197,7 @@ void main() {
       // 3 calls total.
       expect(captured, hasLength(3));
 
-      // Run 1: initial state should be empty (no cachedHistory).
+      // Run 1: initial state should be empty (an empty store).
       final input1 = captured[0] as SimpleRunAgentInput;
       final state1 = input1.state as Map<String, dynamic>;
       expect(state1, isEmpty);
@@ -3184,8 +3218,10 @@ void main() {
       );
     });
 
-    test('empty state sent when no cachedHistory or snapshots', () async {
+    test('empty state sent when the store is empty and no snapshot came',
+        () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -3625,6 +3661,7 @@ void main() {
 
     test('extracts citations at ToolYieldingState', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -3668,6 +3705,7 @@ void main() {
 
     test('citations accumulate across tool-resume cycle', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -3765,6 +3803,7 @@ void main() {
       // makes this the case where a lost merge is silent: the citation renders
       // with its text intact and its image missing.
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -3866,6 +3905,7 @@ void main() {
 
     test('duplicate chunks across segments are deduplicated', () async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -3980,18 +4020,16 @@ void main() {
 
       expect(orchestrator.currentState, isA<CompletedState>());
       final completed = orchestrator.currentState as CompletedState;
-      final entry = completed.conversation.messageStates.values.first;
+      final entry = completed.conversation.messageStates.values.last;
       expect(entry.sourceReferences, isEmpty);
     });
 
     test("does not leak a prior turn's citations into the next turn", () async {
       // Two turns back-to-back with no reset between them. Turn 1 cites
       // chunk-1; turn 2 cites nothing, but chunk-1 is still in turn 2's
-      // cumulative citation_index. The turn accumulator is cleared at turn
-      // start, so turn 2 shows no sources — otherwise turn 1's id would
-      // resolve against turn 2's state and leak in. This isolates the
-      // turn-start clear: reset and syncToThread also null _userMessageId
-      // (short-circuiting resolve), so only a back-to-back run exercises it.
+      // cumulative citation_index. A turn starts with no citations, so turn
+      // 2 shows no sources. Otherwise turn 1's id would resolve against turn
+      // 2's state and leak in.
       stubCreateRun();
       stubRunAgent(stream: Stream.fromIterable(citationEvents()));
 
@@ -4023,7 +4061,7 @@ void main() {
 
       expect(orchestrator.currentState, isA<CompletedState>());
       final completed = orchestrator.currentState as CompletedState;
-      final entry = completed.conversation.messageStates.values.first;
+      final entry = completed.conversation.messageStates.values.last;
       expect(entry.sourceReferences, isEmpty);
     });
 
@@ -4497,6 +4535,7 @@ void main() {
       ToolCallInfo Function(ToolCallInfo) execute,
     ) async {
       orchestrator = RunOrchestrator(
+        runs: runs,
         llmProvider: AgUiLlmProvider(
           api: api,
           agUiStreamClient: agUiStreamClient,
@@ -4667,12 +4706,15 @@ void main() {
           _ => fail('expected a run that did not finish, got $state'),
         };
 
-    // Cut off before the state snapshot that would record the search.
+    // Without a terminal event, what a run streamed is not sent again.
     test('keeps only what it was sent when stopped', () async {
       final (state, sent) = await endRun((_) => orchestrator.cancelRun());
 
       expect(state, isA<CancelledState>());
-      expect(transcriptOf(state), sent);
+      expect(
+        transcriptOf(state).map((m) => m.toJson()),
+        sent.map((m) => m.toJson()),
+      );
     });
 
     test('keeps only what it was sent when its stream broke off', () async {
@@ -4681,10 +4723,13 @@ void main() {
       );
 
       expect(state, isA<FailedState>());
-      expect(transcriptOf(state), sent);
+      expect(
+        transcriptOf(state).map((m) => m.toJson()),
+        sent.map((m) => m.toJson()),
+      );
     });
 
-    test('keeps what it streamed when stopped after its state snapshot',
+    test('keeps only what it was sent when stopped after its state snapshot',
         () async {
       final (state, sent) = await endRun((c) {
         c.add(finalState);
@@ -4697,7 +4742,7 @@ void main() {
       expect(state, isA<CancelledState>());
       expect(
         transcriptOf(state).map((m) => m.id),
-        [...sent.map((m) => m.id), 'p', 'r'],
+        sent.map((m) => m.id),
       );
     });
 

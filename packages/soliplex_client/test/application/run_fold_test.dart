@@ -347,16 +347,14 @@ void main() {
       expect(fold.conversation.runOutcomes['run-1']!.createdAt, lastEvent);
     });
 
-    test('keeps what the run was sent when no state snapshot was processed',
+    test('keeps what the run streamed when no terminal event was processed',
         () {
-      final sent = _transcriptIds(_asked());
-
       final fold = _applyAll(_start(), [
         ..._serverSearch(1),
         _unprocessableSnapshot,
       ]).failed('lost it', terminalEvent: 'test');
 
-      expect(_transcriptIds(fold.conversation), sent);
+      expect(_transcriptIds(fold.conversation), ['user-1', 'p', 'r']);
     });
 
     test('keeps what the run streamed once its terminal event was processed',

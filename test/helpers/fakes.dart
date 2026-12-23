@@ -1021,6 +1021,30 @@ class RecordingAgUiStreamClient extends FakeAgUiStreamClient {
   }
 }
 
+/// A thread whose only run is [run], still going on the backend, as the API
+/// reads it.
+ThreadHistory threadWithRunInProgress(RunInProgress run) => ThreadHistory(
+      messages: const [],
+      runInProgress: run,
+      store: RunStore(
+        'thread-1',
+        records: [
+          RunRecord(
+            runId: run.runId,
+            parentRunId: null,
+            input: [
+              UserMessage(id: run.userMessage.id, content: run.userMessage.text)
+                  .toJson(),
+            ],
+            state: const {},
+            events: const [],
+            created: DateTime.utc(2026),
+            finished: false,
+          ),
+        ],
+      ),
+    );
+
 /// Stream client for a thread with a run still going on the backend: the
 /// test feeds that run's events through [followed], and every send's input
 /// is kept, as [RecordingAgUiStreamClient] keeps it.

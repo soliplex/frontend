@@ -59,6 +59,7 @@ AgentSession createSession({
 }) {
   final registry = toolRegistry ?? const ToolRegistry();
   final orchestrator = RunOrchestrator(
+    runs: RunStore('thread-1'),
     llmProvider: AgUiLlmProvider(api: api, agUiStreamClient: agUiStreamClient),
     toolRegistry: registry,
     logger: logger,
@@ -70,7 +71,7 @@ AgentSession createSession({
       const (serverId: 'fb', roomId: 'fb', threadId: 'fb'),
     );
     when(() => effectiveRuntime.ensureThreadState(any<ThreadKey>()))
-        .thenReturn(ThreadState());
+        .thenReturn(ThreadState('thread-1'));
   }
   return AgentSession(
     threadKey: _key,

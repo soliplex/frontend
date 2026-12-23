@@ -110,6 +110,7 @@ void main() {
     Logger? logger,
   }) {
     final orchestrator = RunOrchestrator(
+      runs: RunStore('thread-1'),
       llmProvider: AgUiLlmProvider(api: api, agUiStreamClient: client),
       toolRegistry: tools,
       logger: logger ?? _MockLogger(),

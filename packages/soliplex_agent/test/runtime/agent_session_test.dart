@@ -181,10 +181,12 @@ AgentSession createSession({
   List<SessionExtension> extensions = const [],
   bool ephemeral = false,
   RunOrchestrator? orchestrator,
+  RunStore? runs,
 }) {
   final registry = toolRegistry ?? const ToolRegistry();
   final effectiveOrchestrator = orchestrator ??
       RunOrchestrator(
+        runs: runs ?? RunStore('thread-1'),
         llmProvider:
             AgUiLlmProvider(api: api, agUiStreamClient: agUiStreamClient),
         toolRegistry: registry,
@@ -200,7 +202,7 @@ AgentSession createSession({
       const (serverId: 'fb', roomId: 'fb', threadId: 'fb'),
     );
     when(() => effectiveRuntime.ensureThreadState(any<ThreadKey>()))
-        .thenReturn(ThreadState());
+        .thenReturn(ThreadState('thread-1'));
   }
   return AgentSession(
     threadKey: _key,
@@ -480,6 +482,7 @@ void main() {
       // the session would dispose the orchestrator too, but it also forces the
       // session terminal, so `cancel` returns before it ever gets there.
       final orchestrator = RunOrchestrator(
+        runs: RunStore('thread-1'),
         llmProvider:
             AgUiLlmProvider(api: api, agUiStreamClient: agUiStreamClient),
         toolRegistry: const ToolRegistry(),
@@ -773,6 +776,20 @@ void main() {
         agUiStreamClient: agUiStreamClient,
         logger: logger,
         extensions: [observing],
+        runs: RunStore(
+          'thread-1',
+          records: [
+            RunRecord(
+              runId: _runId,
+              parentRunId: null,
+              input: [UserMessage(id: 'user-1', content: 'Hi').toJson()],
+              state: const {},
+              events: const [],
+              created: DateTime.utc(2026),
+              finished: false,
+            ),
+          ],
+        ),
       );
       addTearDown(session.dispose);
 
@@ -786,7 +803,6 @@ void main() {
             runId: _runId,
           ),
         ),
-        cachedHistory: null,
       );
       await session.result;
 

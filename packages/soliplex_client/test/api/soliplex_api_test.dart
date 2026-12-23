@@ -6640,7 +6640,7 @@ void main() {
 
       test(
           'reports the newest run the backend has not finished, with its '
-          'user message, and leaves it out of everything replayed', () async {
+          'user message, and leaves it out of everything shown', () async {
         stubThread({
           'run-1': {...finishedRunOne, 'run_input': sentHello('user-1')},
           'run-2': {
@@ -6669,7 +6669,11 @@ void main() {
         );
         expect([for (final r in history.runs) r.runId], ['run-1']);
         expect(history.runOutcomes.keys, ['run-1']);
-        expect(history.transcript.messages, hasLength(2));
+        expect(
+          [for (final m in history.transcript.messages) m.id],
+          ['user-1', 'msg-1', 'user-2'],
+          reason: 'the model was given its question',
+        );
       });
 
       test(
@@ -9885,7 +9889,10 @@ void main() {
           history.runOutcomes['run-1']?.reason,
           TerminalReason.cancelled,
         );
-        expect([for (final m in history.transcript.messages) m.id], ['u1']);
+        expect(
+          [for (final m in history.transcript.messages) m.id],
+          ['u1', 'u2'],
+        );
         expect(history.aguiState, {'from': 'what run-2 was sent'});
       });
 
@@ -9983,9 +9990,9 @@ void main() {
 
         List<Object?> idsHeldBy(RunRecord run) =>
             [for (final m in run.input) (m! as Map<String, dynamic>)['id']];
-        expect(idsHeldBy(history.records[1]), ['u1', 'u2']);
+        expect(idsHeldBy(history.store!.records[1]), ['u1', 'u2']);
         expect(
-          idsHeldBy(history.records[2]),
+          idsHeldBy(history.store!.records[2]),
           ['u1', 'a1', 'u2', 'a2', 'u3'],
           reason: 'the next send carries the newest input whole',
         );
@@ -10004,10 +10011,10 @@ void main() {
         final first = await api.getThreadHistory('room-123', 'thread-456');
         final again = await api.getThreadHistory('room-123', 'thread-456');
 
-        expect(first.records.single.events, isNotEmpty);
+        expect(first.store!.records.single.events, isNotEmpty);
         expect(
-          again.records.single.events,
-          same(first.records.single.events),
+          again.store!.records.single.events,
+          same(first.store!.records.single.events),
         );
       });
 

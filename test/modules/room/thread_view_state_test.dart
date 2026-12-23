@@ -4319,8 +4319,7 @@ void main() {
         servers: emptyServers(),
       );
       runtime = runtimeManager.getRuntime(connection);
-      api.nextThreadHistory =
-          ThreadHistory(messages: const [], runInProgress: runInProgress);
+      api.nextThreadHistory = threadWithRunInProgress(runInProgress);
       state = ThreadViewState(
         connection: connection,
         auth: auth,
@@ -4505,6 +4504,10 @@ void main() {
             );
           },
           contextWindow: Signal<int?>(null),
+          onHistoryLoaded: (id, history) => runtime.seedThreadHistory(
+            (serverId: 'test-server', roomId: 'room-1', threadId: id),
+            history,
+          ),
         );
 
     setUp(() async {
@@ -4524,8 +4527,7 @@ void main() {
       runtime = runtimeManager.getRuntime(connection);
       setups = [];
       setupFails = false;
-      api.nextThreadHistory =
-          ThreadHistory(messages: const [], runInProgress: runInProgress);
+      api.nextThreadHistory = threadWithRunInProgress(runInProgress);
       state = openView();
       await pumpEventQueue();
     });

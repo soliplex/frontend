@@ -247,6 +247,7 @@ void main() {
       return streams.removeAt(0);
     });
     final orchestrator = RunOrchestrator(
+      runs: RunStore('thread-1'),
       llmProvider: AgUiLlmProvider(api: api, agUiStreamClient: streamClient),
       toolRegistry: toolRegistry,
       logger: testLogger('orchestrator'),

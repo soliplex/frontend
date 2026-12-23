@@ -70,11 +70,13 @@ class RunOrchestrator {
     required AgentLlmProvider llmProvider,
     required ToolRegistry toolRegistry,
     required Logger logger,
+    required RunStore runs,
     int maxToolDepth = defaultMaxToolDepth,
     ForwardedPropsResolver? forwardedProps,
   })  : _llmProvider = llmProvider,
         _toolRegistry = toolRegistry,
         _logger = logger,
+        _runs = runs,
         _maxToolDepth = maxToolDepth,
         _forwardedProps = forwardedProps;
 
@@ -84,6 +86,10 @@ class RunOrchestrator {
   final AgentLlmProvider _llmProvider;
   final ToolRegistry _toolRegistry;
   final Logger _logger;
+
+  /// The thread's runs. The conversation a send starts from is read from here,
+  /// and what each run of a turn was sent and streams is written here.
+  final RunStore _runs;
   final int _maxToolDepth;
   final ForwardedPropsResolver? _forwardedProps;
 
@@ -91,14 +97,6 @@ class RunOrchestrator {
   /// run of the turn, so a resume after a client tool asks for what the turn
   /// opened with.
   Map<String, dynamic>? _turnForwardedProps;
-
-  /// The run being folded, kept past its end until the next turn is built: a
-  /// continuation run carries the turn's citations forward from it, and an
-  /// ending recorded while a run waits on a client tool is recorded on it.
-  /// Null from when a turn is built (or on reset or sync) until its first run
-  /// subscribes.
-  RunFold? _fold;
-  String? _userMessageId;
 
   final StreamController<RunState> _controller =
       StreamController<RunState>.broadcast();
@@ -162,7 +160,6 @@ class RunOrchestrator {
     required List<MessagePart> userMessage,
     required ToolExecutorCallback toolExecutor,
     String? existingRunId,
-    ThreadHistory? cachedHistory,
     Map<String, dynamic>? stateOverlay,
     Map<String, dynamic>? a2uiUserAction,
     void Function(ReconnectStatus)? onReconnectStatus,
@@ -182,14 +179,12 @@ class RunOrchestrator {
               key,
               userMessage,
               existingRunId,
-              cachedHistory,
               stateOverlay,
             )
           : _initializeActionStream(
               key,
               a2uiUserAction,
               existingRunId,
-              cachedHistory,
               stateOverlay,
             ),
     );
@@ -200,15 +195,13 @@ class RunOrchestrator {
   /// endings, and a client tool the run waits on is run and the turn resumed.
   ///
   /// Sends nothing to start [run]; only a resume after a client tool creates
-  /// a run, the next one, as live does. The conversation is [cachedHistory]
-  /// with the message [run] was sent, under the id it was sent with, and the
-  /// run's events, from its first, are folded onto it. [observer] is told
-  /// what [runToCompletion] tells it.
+  /// a run, the next one, as live does. The thread's store lists [run] with
+  /// what it was sent, and the run's events, from its first, are folded onto
+  /// that. [observer] is told what [runToCompletion] tells it.
   Future<RunState> followToCompletion({
     required ThreadKey key,
     required RunInProgress run,
     required ToolExecutorCallback toolExecutor,
-    required ThreadHistory? cachedHistory,
     void Function(ReconnectStatus)? onReconnectStatus,
     RunFoldObserver? observer,
   }) =>
@@ -217,7 +210,7 @@ class RunOrchestrator {
         toolExecutor,
         onReconnectStatus,
         observer: observer,
-        open: () async => _followStream(key, run, cachedHistory),
+        open: () async => _followStream(key, run),
       );
 
   /// What [runToCompletion] and [followToCompletion] share: [open] subscribes
@@ -271,14 +264,12 @@ class RunOrchestrator {
     required ThreadKey key,
     required List<MessagePart> userMessage,
     String? existingRunId,
-    ThreadHistory? cachedHistory,
   }) async {
     _guardNotRunning();
     _toolDepth = 0;
     try {
       _turnForwardedProps = _forwardedProps?.call();
-      final conversation =
-          _buildConversation(key, userMessage, cachedHistory, null);
+      final conversation = _buildConversation(userMessage, null);
       final input = _buildInput(key, conversation);
       final handle = await _llmProvider.startRun(
         key: key,
@@ -288,13 +279,7 @@ class RunOrchestrator {
         cancelToken: _cancelToken,
       );
       if (_disposedDuringAwait()) return;
-      final initialState = RunningState(
-        threadKey: key,
-        runId: handle.runId,
-        conversation: conversation,
-        streaming: const AwaitingText(),
-      );
-      _subscribeToStream(handle.events, initialState);
+      _openRun(key, handle, conversation);
     } on Object catch (error, stackTrace) {
       _handleStartError(key, error, stackTrace);
     }
@@ -311,9 +296,7 @@ class RunOrchestrator {
           CancelledState.duringRun(
             threadKey: running.threadKey,
             runId: running.runId,
-            conversation: _recordRunEndedAsCancelled(
-              terminalEvent: 'cancelRun',
-            ),
+            conversation: _recordStopped(running.runId),
           ),
         );
       case final ToolYieldingState yielding:
@@ -329,7 +312,7 @@ class RunOrchestrator {
             runId: yielding.runId,
             // A yielding run withdrew its completion candidate; stopping here
             // ends it for real, so it parks one again as a cancel.
-            conversation: _recordYieldEndedAsCancelled(),
+            conversation: _recordStopped(yielding.runId),
           ),
         );
       case IdleState():
@@ -370,8 +353,7 @@ class RunOrchestrator {
     _guardNotDisposed();
     _cancelToken?.cancel();
     _cleanup();
-    _fold = null;
-    _userMessageId = null;
+    _releaseRun();
     _setState(const IdleState());
   }
 
@@ -387,8 +369,6 @@ class RunOrchestrator {
     if (_currentState is RunningState || _currentState is ToolYieldingState) {
       throw StateError('Cannot sync while a run is active');
     }
-    _fold = null;
-    _userMessageId = null;
     _setState(const IdleState());
   }
 
@@ -417,14 +397,16 @@ class RunOrchestrator {
         cancelToken: _cancelToken,
       );
       if (_interruptedDuringResume()) return;
-      final initialState = RunningState(
-        threadKey: yielding.threadKey,
-        runId: handle.runId,
-        conversation: conversation,
-        streaming: const AwaitingText(),
+      _openRun(
+        yielding.threadKey,
+        handle,
+        conversation,
+        parentRunId: yielding.runId,
       );
-      _subscribeToStream(handle.events, initialState);
     } on Object catch (error, stackTrace) {
+      if (_currentState is ToolYieldingState) {
+        _runs.setLocalStatus(yielding.runId, CutOffLocally(_messageOf(error)));
+      }
       _handleStartError(yielding.threadKey, error, stackTrace);
     }
   }
@@ -440,6 +422,7 @@ class RunOrchestrator {
     _cancelToken?.cancel();
     _cancelToken = null;
     _completeTerminalOnDispose();
+    _releaseRun();
     if (!_receivedTerminalEvent) {
       _absorbTeardown(_subscription?.cancel(), 'dispose');
     }
@@ -462,12 +445,10 @@ class RunOrchestrator {
     ThreadKey key,
     List<MessagePart> userMessage,
     String? existingRunId,
-    ThreadHistory? cachedHistory,
     Map<String, dynamic>? stateOverlay,
   ) async {
     _cancelToken ??= CancelToken();
-    final conversation =
-        _buildConversation(key, userMessage, cachedHistory, stateOverlay);
+    final conversation = _buildConversation(userMessage, stateOverlay);
     final input = _buildInput(key, conversation);
     final handle = await _llmProvider.startRun(
       key: key,
@@ -478,15 +459,7 @@ class RunOrchestrator {
       onReconnectStatus: _activeOnReconnectStatus,
     );
     if (!_keepsStartedStream(handle, existingRunId)) return;
-    _subscribeToStream(
-      handle.events,
-      RunningState(
-        threadKey: key,
-        runId: handle.runId,
-        conversation: conversation,
-        streaming: const AwaitingText(),
-      ),
-    );
+    _openRun(key, handle, conversation);
   }
 
   /// Starts a turn that answers [userAction], what the user did on an A2UI
@@ -511,11 +484,10 @@ class RunOrchestrator {
     ThreadKey key,
     Map<String, dynamic> userAction,
     String? existingRunId,
-    ThreadHistory? cachedHistory,
     Map<String, dynamic>? stateOverlay,
   ) async {
     _cancelToken ??= CancelToken();
-    final opened = _conversationFrom(key, cachedHistory, stateOverlay);
+    final opened = _conversationFrom(stateOverlay);
     final input = _buildInput(key, opened);
     final handle = await _llmProvider.startRun(
       key: key,
@@ -540,16 +512,7 @@ class RunOrchestrator {
       runId: handle.runId,
       userAction: userAction,
     );
-    _userMessageId = message.id;
-    _subscribeToStream(
-      handle.events,
-      RunningState(
-        threadKey: key,
-        runId: handle.runId,
-        conversation: appendUserMessage(opened, message),
-        streaming: const AwaitingText(),
-      ),
-    );
+    _openRun(key, handle, appendUserMessage(opened, message));
   }
 
   /// Whether the stream of [handle], a run [AgentLlmProvider.startRun] just
@@ -583,29 +546,16 @@ class RunOrchestrator {
 
   /// Subscribes to [run]'s stream, from its first event, for
   /// [followToCompletion].
-  void _followStream(
-    ThreadKey key,
-    RunInProgress run,
-    ThreadHistory? cachedHistory,
-  ) {
+  void _followStream(ThreadKey key, RunInProgress run) {
     _cancelToken ??= CancelToken();
-    final conversation =
-        _conversationOpenedBy(key, run.userMessage, cachedHistory, null);
     final handle = _llmProvider.followRun(
       key: key,
       runId: run.runId,
       cancelToken: _cancelToken,
       onReconnectStatus: _activeOnReconnectStatus,
     );
-    _subscribeToStream(
-      handle.events,
-      RunningState(
-        threadKey: key,
-        runId: handle.runId,
-        conversation: conversation,
-        streaming: const AwaitingText(),
-      ),
-    );
+    _runs.follow(run.runId);
+    _subscribeToStream(key, handle);
   }
 
   /// Drains an SSE stream we no longer own (cancel/dispose during a
@@ -709,14 +659,11 @@ class RunOrchestrator {
       _terminalCompleter = Completer<RunState>()..complete(_currentState);
       return;
     }
-    _subscribeToStream(
-      handle.events,
-      RunningState(
-        threadKey: yielding.threadKey,
-        runId: handle.runId,
-        conversation: conversation,
-        streaming: const AwaitingText(),
-      ),
+    _openRun(
+      yielding.threadKey,
+      handle,
+      conversation,
+      parentRunId: yielding.runId,
     );
   }
 
@@ -734,7 +681,7 @@ class RunOrchestrator {
     final cancelled = CancelledState.duringRun(
       threadKey: key,
       runId: state.runId,
-      conversation: _recordYieldEndedAsCancelled(),
+      conversation: _recordStopped(state.runId),
     );
     _setState(cancelled);
     return cancelled;
@@ -758,7 +705,7 @@ class RunOrchestrator {
       runId: state.runId,
       reason: FailureReason.toolExecutionFailed,
       error: detail,
-      conversation: _recordYieldEndedAsFailed(detail),
+      conversation: _recordCutOff(state.runId, detail),
     );
     _setState(failed);
     return failed;
@@ -781,7 +728,7 @@ class RunOrchestrator {
       runId: state.runId,
       reason: classifyError(error),
       error: detail,
-      conversation: _recordYieldEndedAsFailed(detail),
+      conversation: _recordCutOff(state.runId, detail),
     );
     _setState(failed);
     return failed;
@@ -795,50 +742,52 @@ class RunOrchestrator {
       runId: state.runId,
       reason: FailureReason.toolExecutionFailed,
       error: detail,
-      conversation: _recordYieldEndedAsFailed(detail),
+      conversation: _recordCutOff(state.runId, detail),
     );
     _setState(failed);
     return failed;
   }
 
-  /// The waiting run's conversation with a record that it ended in failure.
+  /// The conversation with a record that run [runId] was stopped here.
+  Conversation _recordStopped(String runId) =>
+      _recordLocalStatus(runId, StoppedLocally(DateTime.timestamp()));
+
+  /// The conversation with a record that run [runId] failed here with
+  /// [detail].
   ///
-  /// A run waiting on a client tool withdrew its completion candidate on the
-  /// way in, because it was not over. Every exit from that wait but a resume
-  /// or a reset ends it for real, and has to say so — a run that ended
-  /// recording nothing has no tile to render the work the user watched it do,
-  /// and reads to the thread as a run still in flight.
-  Conversation _recordYieldEndedAsFailed(String detail) =>
-      (_fold = _fold!.failed(detail, terminalEvent: 'toolYieldEnded'))
-          .conversation;
+  /// Every exit from a wait on a client tool but a resume or a reset ends the
+  /// waiting run and has to say so. A run that ended recording nothing has no
+  /// tile to render the work the user watched it do, and reads to the thread
+  /// as a run still in flight.
+  Conversation _recordCutOff(String runId, String detail) =>
+      _recordLocalStatus(runId, CutOffLocally(detail));
 
-  /// The waiting run's conversation with a record that it was stopped.
-  Conversation _recordYieldEndedAsCancelled() =>
-      (_fold = _fold!.cancelled(terminalEvent: 'toolYieldCancelled'))
-          .conversation;
+  /// The conversation once [localStatus] is what this app did with run
+  /// [runId], null when the run's own events say how it ended.
+  Conversation _recordLocalStatus(String runId, LocalRunStatus? localStatus) {
+    _runs.setLocalStatus(runId, localStatus);
+    return _runs.conversation;
+  }
 
-  /// The run's conversation with a record that it was stopped, stamped when
-  /// the stop is recorded. [terminalEvent] names the ending in the log.
-  Conversation _recordRunEndedAsCancelled({required String terminalEvent}) =>
-      (_fold = _fold!.cancelled(terminalEvent: terminalEvent).resolveTurn())
-          .conversation;
+  /// Leaves a run that is streaming, or waiting on a client tool, to the
+  /// backend.
+  void _releaseRun() {
+    if (_currentState
+        case RunningState(:final runId) || ToolYieldingState(:final runId)) {
+      _runs.release(runId);
+    }
+  }
 
-  /// The run's conversation with a record that it failed with [detail],
-  /// stamped with the latest event that carried a time. [terminalEvent] names
-  /// the ending in the log.
-  Conversation _recordRunEndedAsFailed(
-    String detail, {
-    required String terminalEvent,
-  }) =>
-      (_fold =
-              _fold!.failed(detail, terminalEvent: terminalEvent).resolveTurn())
-          .conversation;
-
-  /// [state] showing the run as the fold holds it.
-  RunningState _runningFrom(RunningState state) => state.copyWith(
-        conversation: _fold!.conversation,
-        streaming: _fold!.streaming,
-      );
+  /// Run [runId] of thread [key] as the store holds it.
+  RunningState _running(ThreadKey key, String runId) {
+    final fold = _runs.foldOf(runId);
+    return RunningState(
+      threadKey: key,
+      runId: runId,
+      conversation: fold.conversation,
+      streaming: fold.streaming,
+    );
+  }
 
   /// Whether [state] is terminal for the SSE subscription completer.
   ///
@@ -879,10 +828,9 @@ class RunOrchestrator {
           threadKey: threadKey,
           runId: runId,
           // Disposal ends the run as a stop does, so whoever awaits the run
-          // gets the conversation a stop would have left: the partial reply
-          // committed, and what the run was sent restored unless its state
-          // snapshot was processed.
-          conversation: _recordRunEndedAsCancelled(terminalEvent: 'dispose'),
+          // gets the conversation a stop would have left. The store then
+          // leaves the run to the backend, for a reload to read.
+          conversation: _recordStopped(runId),
         ),
       );
       // The run ends here with no state published, so this is the one ending
@@ -963,42 +911,29 @@ class RunOrchestrator {
         .toList();
   }
 
+  /// What the run that resumes [state]'s turn is sent: the conversation with
+  /// the results of [executedTools].
   Conversation _buildResumeConversation(
     ToolYieldingState state,
     List<ToolCallInfo> executedTools,
   ) {
-    final executedIds = {for (final tc in executedTools) tc.id};
-    final updatedToolCalls = state.conversation.toolCalls.map((tc) {
-      if (executedIds.contains(tc.id)) {
-        return executedTools.firstWhere((e) => e.id == tc.id);
-      }
-      return tc;
-    }).toList();
-    final toolMsg = ToolCallMessage.fromExecuted(
-      runId: state.runId,
-      toolCalls: executedTools,
-      createdAt: _fold!.undatedRowTime,
-    );
     // Appended where the result arrived: after whatever its run streamed. A
     // failed call's error goes as its content, so the model can respond to it,
     // and in `error`, which is what marks the result failed: pydantic-ai hands
     // it to the model as a failure, and a reopened thread reads it back as one.
-    final transcript = executedTools.fold(
-      state.conversation.transcript,
-      (transcript, tc) => appendToolResult(
-        transcript,
-        ToolMessage(
-          id: 'tool_result_${tc.id}',
-          toolCallId: tc.id,
-          content: tc.result,
-          error: tc.status == ToolCallStatus.failed ? tc.result : null,
+    return state.conversation.copyWith(
+      transcript: executedTools.fold<Transcript>(
+        state.conversation.transcript,
+        (transcript, tc) => appendToolResult(
+          transcript,
+          ToolMessage(
+            id: 'tool_result_${tc.id}',
+            toolCallId: tc.id,
+            content: tc.result,
+            error: tc.status == ToolCallStatus.failed ? tc.result : null,
+          ),
         ),
       ),
-    );
-    return state.conversation.copyWith(
-      messages: [...state.conversation.messages, toolMsg],
-      toolCalls: updatedToolCalls,
-      transcript: transcript,
     );
   }
 
@@ -1013,20 +948,19 @@ class RunOrchestrator {
     return highest;
   }
 
+  /// The thread's conversation with [userMessage] asked: what a send carries.
   Conversation _buildConversation(
-    ThreadKey key,
     List<MessagePart> userMessage,
-    ThreadHistory? cachedHistory,
     Map<String, dynamic>? stateOverlay,
   ) {
-    final priorMessages = cachedHistory?.messages ?? <ChatMessage>[];
+    final opened = _conversationFrom(stateOverlay);
     // Attachments are named here, once, and carry that name for the rest of the
     // thread. Counting from one past the highest already handed out — rather
     // than from how many there are — is what keeps a name unique: an attachment
     // that stopped being sent leaves a gap, and reusing its number would point
     // an earlier answer at a different picture.
     final numbered = userMessage.numberedFrom(
-      _highestAttachmentNumber(priorMessages) + 1,
+      _highestAttachmentNumber(opened.messages) + 1,
     );
     // No authoritative time exists at submit — the run has no server time yet —
     // so the optimistic echo starts without one (createdAt: null, the default).
@@ -1038,32 +972,13 @@ class RunOrchestrator {
       id: 'user-${DateTime.now().microsecondsSinceEpoch}',
       parts: numbered,
     );
-    return _conversationOpenedBy(key, userMsg, cachedHistory, stateOverlay);
+    return appendUserMessage(opened, userMsg);
   }
 
-  /// [cachedHistory] with [userMessage] appended: the conversation the run
-  /// [userMessage] opens starts from. [userMessage] becomes the turn's user
-  /// message, which the run's fold stamps and keys the turn's citations by.
-  Conversation _conversationOpenedBy(
-    ThreadKey key,
-    TextMessage userMessage,
-    ThreadHistory? cachedHistory,
-    Map<String, dynamic>? stateOverlay,
-  ) {
-    _userMessageId = userMessage.id;
-    return appendUserMessage(
-      _conversationFrom(key, cachedHistory, stateOverlay),
-      userMessage,
-    );
-  }
-
-  /// [cachedHistory] as the conversation a new turn starts from, before its
-  /// user message.
-  Conversation _conversationFrom(
-    ThreadKey key,
-    ThreadHistory? cachedHistory,
-    Map<String, dynamic>? stateOverlay,
-  ) {
+  /// The thread's conversation as a new turn starts from it, before its user
+  /// message.
+  Conversation _conversationFrom(Map<String, dynamic>? stateOverlay) {
+    final held = _runs.conversation;
     // Seeding with the run-scoped keys emptied is what makes a namespace's
     // non-empty `citations` in the run's terminal snapshot definitionally this
     // turn's. The overlay merges on top, so a caller-set `document_filter`
@@ -1071,23 +986,12 @@ class RunOrchestrator {
     // accepts is cleared first, or every send from the thread would fail on it.
     final baseState = RagSnapshot.withEmptyRunScopedKeys(
       RagSnapshot.withUnreadableCitationsDropped(
-        withRejectedScopeCleared(cachedHistory?.aguiState ?? const {}),
+        withRejectedScopeCleared(held.aguiState),
       ),
     );
     final aguiState =
         stateOverlay == null ? baseState : _mergeState(baseState, stateOverlay);
-    _fold = null;
-    return Conversation(
-      threadId: key.threadId,
-      messages: cachedHistory?.messages ?? const <ChatMessage>[],
-      aguiState: aguiState,
-      aguiStateIncomplete: cachedHistory?.aguiStateIncomplete ?? false,
-      messageStates: cachedHistory?.messageStates ?? const {},
-      // Every send builds this afresh, so a run that ended earlier in the
-      // thread loses its outcome unless it is carried over here.
-      runOutcomes: cachedHistory?.runOutcomes ?? const {},
-      transcript: cachedHistory?.transcript ?? const Transcript(),
-    );
+    return held.copyWith(aguiState: aguiState);
   }
 
   /// Recursively deep-merges [overlay] into [base].
@@ -1130,10 +1034,25 @@ class RunOrchestrator {
     );
   }
 
-  void _subscribeToStream(
-    Stream<DecodeOutcome> events,
-    RunningState initialState,
-  ) {
+  /// Adds the run of [handle], which was sent [conversation], to the store and
+  /// subscribes to its stream.
+  void _openRun(
+    ThreadKey key,
+    LlmRunHandle handle,
+    Conversation conversation, {
+    String? parentRunId,
+  }) {
+    _runs.open(
+      runId: handle.runId,
+      parentRunId: parentRunId ?? conversation.transcript.lastRunId,
+      messages: conversation.transcript.messages,
+      state: conversation.aguiState,
+    );
+    _subscribeToStream(key, handle);
+  }
+
+  /// Subscribes to the stream of [handle], a run the store holds open.
+  void _subscribeToStream(ThreadKey key, LlmRunHandle handle) {
     // Cancel stale subscription from the previous run.
     // `_subscriptionEpoch` (incremented below) guards `onDone` only,
     // which can fire after the new subscription replaces the old one.
@@ -1149,25 +1068,12 @@ class RunOrchestrator {
     // Every caller that resumes a turn does so from the wait on its client
     // tools, and every other caller opens a turn from outside one.
     final continuesTurn = _currentState is ToolYieldingState;
-    // The provider returned this run's id before the stream opened, so the run
-    // is known before any of its events is read. Leaving the conversation to
-    // learn that from a `RUN_STARTED` leaves a stream carrying none with every
-    // message unattributed and no record of how the run ended — the same gap
-    // replay closes from the id its events were fetched under. Every path that
-    // opens a stream arrives here, so this is where the two agree. A
-    // continuation run carries the turn's citations on from the run it
-    // continues.
-    _fold = RunFold.start(
-      initialState.conversation,
-      runId: initialState.runId,
-      userMessageId: _userMessageId,
-      turnCitations: _fold?.turnCitations ?? const TurnCitations.empty(),
-      runCreated: null,
+    _observer?.runStarted(
+      _runs.foldOf(handle.runId),
+      continuesTurn: continuesTurn,
     );
-    final started = _fold!;
-    _observer?.runStarted(started, continuesTurn: continuesTurn);
-    _setState(_runningFrom(initialState));
-    _subscription = events.listen(
+    _setState(_running(key, handle.runId));
+    _subscription = handle.events.listen(
       _onEvent,
       onError: _onStreamError,
       onDone: () {
@@ -1183,16 +1089,15 @@ class RunOrchestrator {
       _ignoreStrayEvent(outcome, running);
       return;
     }
-    final fold = _fold!;
-    final applied = fold.apply(outcome);
-    _fold = applied.fold;
-    final event = applied.processed;
-    _observer?.eventFolded(applied.fold, processed: event);
+    final runId = running.runId;
+    final pausedIn = _runs.foldOf(runId).streaming;
+    final event = _runs.add(runId, outcome);
+    _observer?.eventFolded(_runs.foldOf(runId), processed: event);
     if (event == null) {
-      _setState(_runningFrom(running));
+      _setState(_running(running.threadKey, runId));
       return;
     }
-    _mapEventResult(running, event, pausedIn: fold.streaming);
+    _mapEventResult(running, event, pausedIn: pausedIn);
     if (!_baseEventController.isClosed) {
       _baseEventController.add(event);
     }
@@ -1230,19 +1135,18 @@ class RunOrchestrator {
     if (event is RunErrorEvent) {
       _receivedTerminalEvent = true;
       _cleanup();
-      final fold = _fold = _fold!.resolveTurn();
       _setState(
         FailedState.duringRun(
           threadKey: previous.threadKey,
           runId: previous.runId,
           reason: FailureReason.serverError,
           error: event.message,
-          conversation: fold.conversation,
+          conversation: _recordLocalStatus(previous.runId, null),
         ),
       );
       return;
     }
-    _setState(_runningFrom(previous));
+    _setState(_running(previous.threadKey, previous.runId));
   }
 
   void _handleRunFinished(RunningState previous, StreamingState pausedIn) {
@@ -1253,20 +1157,16 @@ class RunOrchestrator {
     // skip its `?.cancel()` call. `onDone` (the natural SSE close) is
     // also handled by `_onStreamDone`, which nulls the field.
     _cancelToken = null;
-    final fold = _fold = _fold!.resolveTurn();
-    final pendingTools = _extractPendingTools(fold.conversation);
+    final pendingTools =
+        _extractPendingTools(_runs.foldOf(previous.runId).conversation);
     if (pendingTools.isNotEmpty) {
-      // `processEvent` parked a completion candidate when it saw RUN_FINISHED,
-      // before this branch knew the run is waiting on a client tool rather
-      // than over. This is where that is known, so the candidate is taken
-      // back — before any subscriber has seen it.
-      final paused = _fold = fold.pausedForClientTools(streaming: pausedIn);
       _setState(
         ToolYieldingState(
           threadKey: previous.threadKey,
           runId: previous.runId,
-          streaming: paused.streaming,
-          conversation: paused.conversation,
+          streaming: pausedIn,
+          conversation:
+              _recordLocalStatus(previous.runId, const WaitingOnClientTool()),
           pendingToolCalls: pendingTools,
           toolDepth: _toolDepth,
         ),
@@ -1276,7 +1176,7 @@ class RunOrchestrator {
         CompletedState(
           threadKey: previous.threadKey,
           runId: previous.runId,
-          conversation: fold.conversation,
+          conversation: _recordLocalStatus(previous.runId, null),
         ),
       );
     }
@@ -1290,17 +1190,14 @@ class RunOrchestrator {
     if (running is! RunningState) return;
     _cleanup();
     _logger.warning('Stream ended without terminal event');
-    final detail = _fold!.cutOffDetail;
+    final detail = _runs.foldOf(running.runId).cutOffDetail;
     _setState(
       FailedState.duringRun(
         threadKey: running.threadKey,
         runId: running.runId,
         reason: FailureReason.streamEndedEarly,
         error: detail,
-        conversation: _recordRunEndedAsFailed(
-          detail,
-          terminalEvent: 'streamEndedWithoutTerminal',
-        ),
+        conversation: _recordCutOff(running.runId, detail),
       ),
     );
   }
@@ -1315,9 +1212,7 @@ class RunOrchestrator {
         CancelledState.duringRun(
           threadKey: running.threadKey,
           runId: running.runId,
-          conversation: _recordRunEndedAsCancelled(
-            terminalEvent: 'streamCancelled',
-          ),
+          conversation: _recordStopped(running.runId),
         ),
       );
       return;
@@ -1330,10 +1225,7 @@ class RunOrchestrator {
         runId: running.runId,
         reason: reason,
         error: _messageOf(error),
-        conversation: _recordRunEndedAsFailed(
-          _messageOf(error),
-          terminalEvent: 'streamError',
-        ),
+        conversation: _recordCutOff(running.runId, _messageOf(error)),
       ),
     );
   }
