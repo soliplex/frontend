@@ -5,15 +5,18 @@ import 'package:soliplex_agent/soliplex_agent.dart';
 
 import 'inactivity_config.dart';
 import 'inactivity_sessions.dart';
+import 'last_activity.dart';
 
 /// Tracks user activity and drives the "are you still there?" prompt.
 ///
-/// The monitor watches [InactivitySessions.hasActiveSession] and arms a
-/// warning timer whenever at least one session is active. UI code calls
-/// [bumpActivity] in response to pointer and keyboard events; if no
-/// activity arrives within [InactivityConfig.warningDuration], the
-/// warning is shown and a grace timer starts. The grace timer signs
-/// every active session out locally when it fires.
+/// While [InactivitySessions.hasSession] is true, the monitor compares the
+/// clock with [LastActivity]. After [InactivityConfig.warningDuration] it
+/// shows the warning. After [InactivityConfig.limit] it signs every session
+/// out locally. A timer only schedules the next comparison, so a
+/// late one still counts the time a device was asleep.
+///
+/// UI code calls [bumpActivity] in response to pointer and keyboard events,
+/// and [reevaluate] when the app resumes.
 ///
 /// All reactive state is exposed via signals so the shell can drive the
 /// dialog without rebuilding the whole tree.
@@ -21,8 +24,10 @@ class InactivityMonitor {
   InactivityMonitor({
     required InactivitySessions sessions,
     required InactivityConfig config,
+    required LastActivity lastActivity,
   })  : _sessions = sessions,
-        _config = config {
+        _config = config,
+        _lastActivity = lastActivity {
     assert(
       config.warningDuration >= Duration.zero &&
           config.graceDuration >= Duration.zero,
@@ -37,100 +42,105 @@ class InactivityMonitor {
       '(warning=${config.warningDuration}, grace=${config.graceDuration}).',
     );
     if (!_config.isEnabled) return;
-    _activeSubscription =
-        _sessions.hasActiveSession.subscribe(_onActiveChanged);
+    _hadSession = _sessions.hasSession.value;
+    _sessionSubscription = _sessions.hasSession.subscribe(_onHasSessionChanged);
+    reevaluate();
   }
 
   final InactivitySessions _sessions;
   final InactivityConfig _config;
-  void Function()? _activeSubscription;
+  final LastActivity _lastActivity;
+  void Function()? _sessionSubscription;
+  bool _hadSession = false;
 
-  Timer? _warningTimer;
-  Timer? _graceTimer;
+  Timer? _nextCheck;
 
-  final Signal<bool> _warningVisible = Signal<bool>(false);
-  ReadonlySignal<bool> get warningVisible => _warningVisible;
-
+  /// When the warning runs out, or null while no warning is due.
   final Signal<DateTime?> _graceDeadline = Signal<DateTime?>(null);
   ReadonlySignal<DateTime?> get graceDeadline => _graceDeadline;
 
-  /// Resets the warning timer in response to a user interaction.
+  late final ReadonlySignal<bool> warningVisible =
+      computed(() => _graceDeadline.value != null);
+
+  /// Records a user interaction, unless the limit has passed or the warning
+  /// is due.
   ///
-  /// No-op while the warning dialog is showing — once the prompt is up,
-  /// only an explicit choice (extend or sign out) should resolve it.
+  /// Once the prompt is up, only an explicit choice (extend or sign out)
+  /// resolves it.
   void bumpActivity() {
-    if (!_config.isEnabled) return;
-    if (_warningVisible.value) return;
-    if (!_sessions.hasActiveSession.value) return;
-    _armWarningTimer();
+    reevaluate();
+    if (warningVisible.value) return;
+    _restartLimit();
   }
 
-  /// "Stay signed in" — dismiss the dialog and restart the warning
-  /// timer from zero.
+  /// "Stay signed in" — dismiss the dialog and restart the limit, unless it
+  /// has passed.
   void extendSession() {
-    if (!_warningVisible.value) return;
-    _clearGrace();
-    _warningVisible.value = false;
-    _armWarningTimer();
+    if (!warningVisible.value) return;
+    reevaluate();
+    _restartLimit();
   }
 
-  /// "Sign out now" — equivalent to letting the grace timer fire.
-  void logoutNow() {
-    assert(
-      _warningVisible.value,
-      'logoutNow is only expected while the warning dialog is showing.',
+  /// Counts a completed sign-in as activity. Call it before the new session is
+  /// stored: sessions already past the limit are signed out first.
+  void recordSignIn() {
+    reevaluate();
+    _restartLimit();
+  }
+
+  /// Compares the clock with the last activity. Past the limit it signs out.
+  /// Otherwise it updates the warning and schedules the next comparison.
+  void reevaluate() {
+    if (!_config.isEnabled || !_sessions.hasSession.value) return;
+    _nextCheck?.cancel();
+    final lastActivityAt = _lastActivity.at;
+    if (lastActivityAt == null || _lastActivity.isPast(_config.limit)) {
+      _signOut();
+      return;
+    }
+    final warningAt = lastActivityAt.add(_config.warningDuration);
+    final signOutAt = lastActivityAt.add(_config.limit);
+    final now = clock.now();
+    final warningDue = !now.isBefore(warningAt);
+    _graceDeadline.value = warningDue ? signOutAt : null;
+    _nextCheck = Timer(
+      (warningDue ? signOutAt : warningAt).difference(now),
+      reevaluate,
     );
-    _performLogout();
+  }
+
+  /// "Sign out now" — equivalent to letting the grace period run out.
+  void logoutNow() {
+    if (!warningVisible.value) return;
+    _signOut();
   }
 
   void dispose() {
-    _activeSubscription?.call();
-    _activeSubscription = null;
-    _cancelAllTimers();
+    _sessionSubscription?.call();
+    _sessionSubscription = null;
+    _nextCheck?.cancel();
   }
 
-  void _onActiveChanged(bool hasActive) {
-    if (hasActive) {
-      if (_warningTimer == null && !_warningVisible.value) {
-        _armWarningTimer();
-      }
+  void _onHasSessionChanged(bool hasSession) {
+    // The subscription first reports the value it starts with.
+    if (hasSession == _hadSession) return;
+    _hadSession = hasSession;
+    if (hasSession) {
+      // Only a sign-in creates the first session: a refresh needs one.
+      _restartLimit();
     } else {
-      _cancelAllTimers();
-      _clearGrace();
-      _warningVisible.value = false;
+      _nextCheck?.cancel();
+      _graceDeadline.value = null;
     }
   }
 
-  void _armWarningTimer() {
-    _warningTimer?.cancel();
-    _warningTimer = Timer(_config.warningDuration, _onWarningFired);
+  void _restartLimit() {
+    if (!_config.isEnabled || !_sessions.hasSession.value) return;
+    _lastActivity.record();
+    reevaluate();
   }
 
-  void _onWarningFired() {
-    _warningTimer = null;
-    _warningVisible.value = true;
-    _graceDeadline.value = clock.now().add(_config.graceDuration);
-    _graceTimer = Timer(_config.graceDuration, _performLogout);
-  }
-
-  void _performLogout() {
-    _sessions.signOutForInactivity();
-    // The hasActiveSession subscription handles dialog dismiss and timer
-    // cleanup when the last session flips to NoSession.
-  }
-
-  void _cancelAllTimers() {
-    _warningTimer?.cancel();
-    _graceTimer?.cancel();
-    _warningTimer = null;
-    _graceTimer = null;
-  }
-
-  /// Clears the grace state — the grace timer and its deadline always
-  /// move together, so they have a single reset point.
-  void _clearGrace() {
-    _graceTimer?.cancel();
-    _graceTimer = null;
-    _graceDeadline.value = null;
-  }
+  // The hasSession subscription dismisses the dialog and cancels the check
+  // when the last session ends.
+  void _signOut() => unawaited(_sessions.signOutForInactivity(_lastActivity));
 }

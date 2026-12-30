@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:soliplex_logging/soliplex_logging.dart';
 
+import '../../../core/inactivity/inactivity_provider.dart';
 import '../../../core/routes.dart';
 import '../auth_failure_description.dart';
 import '../auth_providers.dart';
@@ -100,6 +101,8 @@ class _AuthCallbackScreenState extends ConsumerState<AuthCallbackScreen> {
 
       await ref.read(preAuthStateStorageProvider).clearBestEffort();
       if (!mounted) return;
+
+      ref.read(inactivityMonitorProvider)?.recordSignIn();
 
       final serverId = serverIdFromUrl(preAuth.serverUrl);
       final entry = widget.serverManager.addServer(

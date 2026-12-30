@@ -6,8 +6,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:soliplex_logging/soliplex_logging.dart';
+import 'package:soliplex_frontend/src/core/inactivity/inactivity_monitor.dart';
+import 'package:soliplex_frontend/src/core/inactivity/inactivity_provider.dart';
 import 'package:soliplex_frontend/src/modules/auth/auth_providers.dart';
 import 'package:soliplex_frontend/src/modules/auth/auth_session.dart';
+import 'package:soliplex_frontend/src/modules/auth/auth_tokens.dart';
 import 'package:soliplex_frontend/src/modules/auth/default_backend_url.dart';
 import 'package:soliplex_frontend/src/modules/auth/inactivity_logout_storage.dart';
 import 'package:soliplex_frontend/src/modules/auth/platform/callback_params.dart';
@@ -18,6 +21,7 @@ import 'package:soliplex_frontend/src/modules/auth/server_manager.dart';
 import 'package:soliplex_frontend/src/modules/auth/ui/auth_callback_screen.dart';
 
 import '../../../helpers/fakes.dart';
+import '../../../helpers/warned_monitor.dart';
 
 String _rawPreAuthJson({required String frontendReturnTo}) => jsonEncode({
       'serverUrl': 'https://api.example.com',
@@ -43,6 +47,7 @@ Widget _buildApp({
   required CallbackParams callbackParams,
   InactivityLogoutFlagStorage? inactivityFlags,
   PreAuthStateStorage? preAuthStateStorage,
+  InactivityMonitor? inactivityMonitor,
 }) {
   final router = GoRouter(
     initialLocation: '/auth/callback',
@@ -83,6 +88,8 @@ Widget _buildApp({
       callbackParamsProvider.overrideWithValue(callbackParams),
       inactivityLogoutFlagsProvider.overrideWithValue(
           inactivityFlags ?? InMemoryInactivityLogoutFlagStorage()),
+      if (inactivityMonitor != null)
+        inactivityMonitorProvider.overrideWithValue(inactivityMonitor),
       if (preAuthStateStorage != null)
         preAuthStateStorageProvider.overrideWithValue(preAuthStateStorage),
     ],
@@ -463,6 +470,40 @@ void main() {
       expect(find.text('Lobby Screen'), findsOneWidget);
       final entry = serverManager.servers.value['https://api.example.com']!;
       expect(entry.isConnected, isTrue);
+    });
+
+    testWidgets('a successful callback restarts the inactivity limit',
+        (tester) async {
+      final serverManager = _createServerManager();
+      final other = serverManager.addServer(
+        serverId: 'https://other.example.com',
+        serverUrl: Uri.parse('https://other.example.com'),
+      )..auth.login(
+          provider: const OidcProvider(
+            discoveryUrl:
+                'https://sso.example.com/.well-known/openid-configuration',
+            clientId: 'soliplex',
+          ),
+          tokens: AuthTokens(
+            accessToken: 'access',
+            refreshToken: 'refresh',
+            expiresAt: DateTime.now().add(const Duration(hours: 1)),
+          ),
+        );
+      final monitor = createWarnedMonitor(serverManager);
+      await const LocalPreAuthStateStorage().save(_validPreAuthState());
+
+      await tester.pumpWidget(_buildApp(
+        serverManager: serverManager,
+        callbackParams: _matchingCallback,
+        inactivityMonitor: monitor,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Lobby Screen'), findsOneWidget);
+      expect(monitor.warningVisible.value, isFalse);
+      expect(other.isConnected, isTrue);
+      monitor.dispose();
     });
 
     testWidgets('clears the inactivity flag on a successful callback',

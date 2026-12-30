@@ -7,6 +7,7 @@ import 'package:soliplex_logging/soliplex_logging.dart'
 import '../core/app_identity.dart';
 import '../core/app_module.dart';
 import '../core/inactivity/inactivity_config.dart';
+import '../core/inactivity/last_activity.dart';
 import '../core/routes.dart';
 import '../core/status_message_config.dart';
 import '../core/storage_migration.dart';
@@ -20,6 +21,7 @@ import '../modules/auth/inactivity_logout_storage.dart';
 import '../modules/auth/platform/auth_flow.dart';
 import '../modules/auth/platform/callback_params.dart';
 import '../modules/auth/secure_server_storage.dart';
+import '../modules/auth/server_inactivity_sessions.dart';
 import '../modules/auth/server_manager.dart';
 import '../modules/auth/server_storage.dart';
 import '../modules/diagnostics/diagnostics_module.dart';
@@ -117,6 +119,25 @@ Future<StandardKit> buildStandardKit({
   );
   await serverManager.restoreServers();
 
+  final inactivity = InactivityConfig(
+    warningDuration: inactivityWarningDuration,
+    graceDuration: inactivityGraceDuration,
+  );
+  final inactivityLogoutFlags = LocalInactivityLogoutFlagStorage();
+  final inactivitySessions = ServerInactivitySessions(
+    servers: serverManager.servers,
+    inactivityLogoutFlags: inactivityLogoutFlags,
+  );
+  final lastActivity = LastActivity();
+  await lastActivity.load();
+  if (inactivity.isEnabled && lastActivity.isPast(inactivity.limit)) {
+    await inactivitySessions.signOutForInactivity(lastActivity);
+    // The stored tokens stay until these writes finish.
+    await Future.wait(
+      serverManager.servers.value.keys.map(serverManager.whenPersisted),
+    );
+  }
+
   final savedUrl = await DefaultBackendUrlStorage.load();
   final resolvedUrl = savedUrl ??
       platformDefaultBackendUrl(
@@ -166,14 +187,14 @@ Future<StandardKit> buildStandardKit({
   // Registered before the features, so it is disposed after them.
   final stores = StoresAppModule(serverManager: serverManager);
 
-  final inactivityLogoutFlags = LocalInactivityLogoutFlagStorage();
-
   final authMod = AuthAppModule(
     serverManager: serverManager,
     probeClient: plainClient,
     authFlow: authFlow,
     appName: identity.appName,
     inactivityLogoutFlags: inactivityLogoutFlags,
+    inactivitySessions: inactivitySessions,
+    lastActivity: lastActivity,
     callbackParams: callbackParams is! NoCallbackParams ? callbackParams : null,
     consentNotice: consentNotice,
     logo: brandLogo,
@@ -233,10 +254,7 @@ Future<StandardKit> buildStandardKit({
     refreshListenable: authMod.refreshListenable,
     initialRoute: initialRoute,
     signedOutLandingPath: signedOutLandingPath,
-    inactivity: InactivityConfig(
-      warningDuration: inactivityWarningDuration,
-      graceDuration: inactivityGraceDuration,
-    ),
+    inactivity: inactivity,
     statusMessage: StatusMessageConfig(
       filePath: statusMessageFilePath,
       pollInterval: statusMessagePollInterval,

@@ -91,8 +91,8 @@ abstract interface class AuthFlow {
   /// [callbackState] is the value the web callback must return, sent in the
   /// callback address (ignored on native, where flutter_appauth checks its own).
   ///
-  /// Set [forceLoginPrompt] when the previous logout was triggered by the
-  /// inactivity monitor. On native this passes `prompt=login` to the IdP
+  /// Set [forceLoginPrompt] when the inactivity limit caused the previous
+  /// logout. On native this passes `prompt=login` to the IdP
   /// via `flutter_appauth.additionalParameters`. On web it adds
   /// `prompt=login` as a query parameter to the BFF login URL, which the
   /// backend forwards to the IdP's authorization request.

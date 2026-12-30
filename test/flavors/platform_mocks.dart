@@ -25,12 +25,26 @@ void installPlatformMocks() {
 }
 
 /// Overrides the secure-storage `readAll` handler to return [entries], so a
-/// test can provision `buildStandardKit` with persisted servers. Call inside
-/// the test body — it supersedes the empty handler [installPlatformMocks] sets.
-void seedSecureStorage(Map<String, String> entries) {
+/// test can provision `buildStandardKit` with persisted servers. Writes and
+/// deletes apply to [entries], and writes wait for [writesHeldUntil] when it is
+/// set. Call inside the test body. It supersedes the empty handler
+/// [installPlatformMocks] sets.
+void seedSecureStorage(
+  Map<String, String> entries, {
+  Future<void>? writesHeldUntil,
+}) {
   TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
       .setMockMethodCallHandler(_secureStorage, (call) async {
-    if (call.method == 'readAll') return entries;
+    final arguments = call.arguments as Map<Object?, Object?>;
+    switch (call.method) {
+      case 'readAll':
+        return entries;
+      case 'write':
+        await writesHeldUntil;
+        entries[arguments['key']! as String] = arguments['value']! as String;
+      case 'delete':
+        entries.remove(arguments['key']);
+    }
     return null;
   });
 }

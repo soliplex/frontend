@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:soliplex_agent/soliplex_agent.dart' show Signal;
 import 'package:soliplex_frontend/src/core/inactivity/inactivity_config.dart';
 import 'package:soliplex_frontend/src/core/inactivity/inactivity_provider.dart';
+import 'package:soliplex_frontend/src/core/inactivity/last_activity.dart';
 import 'package:soliplex_frontend/src/modules/auth/server_entry.dart';
 import 'package:soliplex_frontend/src/modules/auth/server_inactivity_sessions.dart';
 
@@ -25,6 +26,7 @@ void main() {
               servers: Signal<Map<String, ServerEntry>>({}),
             ),
           ),
+          lastActivityProvider.overrideWithValue(LastActivity()),
           inactivityConfigProvider.overrideWithValue(InactivityConfig.disabled),
         ],
       );

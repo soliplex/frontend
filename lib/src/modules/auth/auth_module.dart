@@ -4,6 +4,8 @@ import 'package:soliplex_agent/soliplex_agent.dart' hide AuthException;
 
 import '../../core/app_module.dart';
 import '../../core/inactivity/inactivity_provider.dart';
+import '../../core/inactivity/inactivity_sessions.dart';
+import '../../core/inactivity/last_activity.dart';
 import '../../core/page_key.dart';
 import '../../core/routes.dart';
 import '../../core/util/signal_listenable.dart';
@@ -13,7 +15,6 @@ import 'consent_notice.dart';
 import 'inactivity_logout_storage.dart';
 import 'platform/auth_flow.dart';
 import 'platform/callback_params.dart';
-import 'server_inactivity_sessions.dart';
 import 'server_manager.dart';
 import 'ui/auth_callback_screen.dart';
 import 'ui/home_screen.dart';
@@ -25,6 +26,8 @@ class AuthAppModule extends AppModule {
     required AuthFlow authFlow,
     required String appName,
     required InactivityLogoutFlagStorage inactivityLogoutFlags,
+    required InactivitySessions inactivitySessions,
+    required LastActivity lastActivity,
     CallbackParams? callbackParams,
     ConsentNotice? consentNotice,
     Widget? logo,
@@ -34,10 +37,8 @@ class AuthAppModule extends AppModule {
         _authFlow = authFlow,
         _appName = appName,
         _inactivityLogoutFlags = inactivityLogoutFlags,
-        _inactivitySessions = ServerInactivitySessions(
-          servers: serverManager.servers,
-          inactivityLogoutFlags: inactivityLogoutFlags,
-        ),
+        _inactivitySessions = inactivitySessions,
+        _lastActivity = lastActivity,
         _callbackParams = callbackParams,
         _consentNotice = consentNotice,
         _logo = logo,
@@ -49,7 +50,8 @@ class AuthAppModule extends AppModule {
   final AuthFlow _authFlow;
   final String _appName;
   final InactivityLogoutFlagStorage _inactivityLogoutFlags;
-  final ServerInactivitySessions _inactivitySessions;
+  final InactivitySessions _inactivitySessions;
+  final LastActivity _lastActivity;
   final CallbackParams? _callbackParams;
   final ConsentNotice? _consentNotice;
   final Widget? _logo;
@@ -73,6 +75,7 @@ class AuthAppModule extends AppModule {
           inactivityLogoutFlagsProvider
               .overrideWithValue(_inactivityLogoutFlags),
           inactivitySessionsProvider.overrideWithValue(_inactivitySessions),
+          lastActivityProvider.overrideWithValue(_lastActivity),
           if (_callbackParams != null)
             callbackParamsProvider.overrideWithValue(_callbackParams),
           if (_consentNotice != null)
