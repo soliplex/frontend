@@ -11,6 +11,7 @@ import 'package:soliplex_frontend/src/modules/auth/auth_session.dart';
 import 'package:soliplex_frontend/src/modules/auth/default_backend_url.dart';
 import 'package:soliplex_frontend/src/modules/auth/inactivity_logout_storage.dart';
 import 'package:soliplex_frontend/src/modules/auth/platform/callback_params.dart';
+import 'package:soliplex_frontend/src/modules/auth/platform/callback_params_parser.dart';
 import 'package:soliplex_frontend/src/modules/auth/pre_auth_state.dart';
 import 'package:soliplex_frontend/src/modules/auth/selected_server_storage.dart';
 import 'package:soliplex_frontend/src/modules/auth/server_manager.dart';
@@ -24,6 +25,7 @@ String _rawPreAuthJson({required String frontendReturnTo}) => jsonEncode({
       'discoveryUrl':
           'https://sso.example.com/.well-known/openid-configuration',
       'clientId': 'soliplex',
+      'callbackState': _callbackState,
       'createdAt': DateTime.timestamp().toUtc().toIso8601String(),
       'frontendReturnTo': frontendReturnTo,
     });
@@ -88,12 +90,23 @@ Widget _buildApp({
   );
 }
 
-PreAuthState _validPreAuthState() => PreAuthState(
+const _callbackState = 'callback-state-1';
+
+const _matchingCallback = WebCallbackSuccess(
+  accessToken: 'access',
+  state: _callbackState,
+  refreshToken: 'refresh',
+  expiresIn: 3600,
+);
+
+PreAuthState _validPreAuthState({String? callbackState = _callbackState}) =>
+    PreAuthState(
       serverUrl: Uri.parse('https://api.example.com'),
       providerId: 'keycloak',
       discoveryUrl: 'https://sso.example.com/.well-known/openid-configuration',
       clientId: 'soliplex',
       createdAt: DateTime.timestamp(),
+      callbackState: callbackState,
     );
 
 void main() {
@@ -181,18 +194,14 @@ void main() {
       final serverManager = _createServerManager();
       await tester.pumpWidget(_buildApp(
         serverManager: serverManager,
-        callbackParams: const WebCallbackSuccess(
-          accessToken: 'access',
-          refreshToken: 'refresh',
-          expiresIn: 3600,
-        ),
+        callbackParams: _matchingCallback,
       ));
       await tester.pumpAndSettle();
 
       expect(find.textContaining('expired'), findsOneWidget);
     });
 
-    testWidgets('adds server and navigates to lobby on valid callback',
+    testWidgets('adds server, clears the record and navigates to lobby',
         (tester) async {
       final serverManager = _createServerManager();
       final state = _validPreAuthState();
@@ -200,17 +209,65 @@ void main() {
 
       await tester.pumpWidget(_buildApp(
         serverManager: serverManager,
-        callbackParams: const WebCallbackSuccess(
-          accessToken: 'access',
-          refreshToken: 'refresh',
-          expiresIn: 3600,
-        ),
+        callbackParams: _matchingCallback,
       ));
       await tester.pumpAndSettle();
 
       expect(serverManager.servers.value, isNotEmpty);
       expect(find.text('Lobby Screen'), findsOneWidget);
+      expect(await const LocalPreAuthStateStorage().load(), isNull);
     });
+
+    for (final (description, query, storedState) in [
+      ('has no state', 'token=access', _callbackState),
+      ('has another state', 'state=other-state&token=access', _callbackState),
+      (
+        'has a state but the pending sign-in has none',
+        'state=$_callbackState&token=access',
+        null
+      ),
+      ('has no state and neither has the sign-in', 'token=access', null),
+    ]) {
+      testWidgets('rejects a callback that $description', (tester) async {
+        const serverId = 'https://api.example.com';
+        final sink = MemorySink();
+        LogManager.instance.addSink(sink);
+        addTearDown(() => LogManager.instance.removeSink(sink));
+        final serverManager = _createServerManager();
+        final pending = _validPreAuthState(callbackState: storedState);
+        final storage = InMemoryPreAuthStateStorage()..saved = pending;
+        final flags = InMemoryInactivityLogoutFlagStorage()
+          ..marked.add(serverId);
+
+        await tester.pumpWidget(_buildApp(
+          serverManager: serverManager,
+          callbackParams: captureCallback(stashedQuery: query, hash: '').params,
+          preAuthStateStorage: storage,
+          inactivityFlags: flags,
+        ));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text('This sign-in response does not match the latest sign-in '
+              'started in this browser. Please sign in again.'),
+          findsOneWidget,
+        );
+        expect(serverManager.servers.value, isEmpty);
+        expect(storage.saved, pending);
+        expect(flags.marked, contains(serverId));
+        final record = sink.records.singleWhere(
+            (r) => r.loggerName == 'soliplex.auth_callback_screen');
+        expect(record.level, LogLevel.warning);
+        // The whole map, so neither state can be added to it unnoticed.
+        expect(record.attributes, {
+          'callbackHasState': query.contains('state='),
+          'pendingHasState': storedState != null,
+          'serverId': serverId,
+          'providerId': 'keycloak',
+          'pendingCreatedAt': pending.createdAt.toIso8601String(),
+        });
+      });
+    }
 
     testWidgets('a failed pre-auth clear still completes the sign-in',
         (tester) async {
@@ -221,11 +278,7 @@ void main() {
 
       await tester.pumpWidget(_buildApp(
         serverManager: serverManager,
-        callbackParams: const WebCallbackSuccess(
-          accessToken: 'access',
-          refreshToken: 'refresh',
-          expiresIn: 3600,
-        ),
+        callbackParams: _matchingCallback,
         preAuthStateStorage: InMemoryPreAuthStateStorage(failClear: true)
           ..saved = _validPreAuthState(),
       ));
@@ -254,6 +307,7 @@ void main() {
         serverManager: _createServerManager(),
         callbackParams: const WebCallbackSuccess(
           accessToken: 'access',
+          state: _callbackState,
           expiresIn: 9000000000000,
         ),
       ));
@@ -278,11 +332,7 @@ void main() {
 
       await tester.pumpWidget(_buildApp(
         serverManager: serverManager,
-        callbackParams: const WebCallbackSuccess(
-          accessToken: 'access',
-          refreshToken: 'refresh',
-          expiresIn: 3600,
-        ),
+        callbackParams: _matchingCallback,
       ));
       await tester.pumpAndSettle();
 
@@ -296,11 +346,7 @@ void main() {
 
       await tester.pumpWidget(_buildApp(
         serverManager: serverManager,
-        callbackParams: const WebCallbackSuccess(
-          accessToken: 'access',
-          refreshToken: 'refresh',
-          expiresIn: 3600,
-        ),
+        callbackParams: _matchingCallback,
       ));
       await tester.pumpAndSettle();
 
@@ -316,17 +362,14 @@ void main() {
             'https://sso.example.com/.well-known/openid-configuration',
         clientId: 'soliplex',
         createdAt: DateTime.timestamp(),
+        callbackState: _callbackState,
         frontendReturnTo: '/room/server-a/r1',
       );
       await const LocalPreAuthStateStorage().save(state);
 
       await tester.pumpWidget(_buildApp(
         serverManager: serverManager,
-        callbackParams: const WebCallbackSuccess(
-          accessToken: 'access',
-          refreshToken: 'refresh',
-          expiresIn: 3600,
-        ),
+        callbackParams: _matchingCallback,
       ));
       await tester.pumpAndSettle();
 
@@ -358,11 +401,7 @@ void main() {
         await tester.pumpWidget(const SizedBox());
         await tester.pumpWidget(_buildApp(
           serverManager: serverManager,
-          callbackParams: const WebCallbackSuccess(
-            accessToken: 'access',
-            refreshToken: 'refresh',
-            expiresIn: 3600,
-          ),
+          callbackParams: _matchingCallback,
         ));
         await tester.pumpAndSettle();
 
@@ -392,16 +431,13 @@ void main() {
             'https://sso.example.com/.well-known/openid-configuration',
         clientId: 'soliplex',
         createdAt: DateTime.timestamp().subtract(const Duration(minutes: 31)),
+        callbackState: _callbackState,
       );
       await const LocalPreAuthStateStorage().save(state);
 
       await tester.pumpWidget(_buildApp(
         serverManager: serverManager,
-        callbackParams: const WebCallbackSuccess(
-          accessToken: 'access',
-          refreshToken: 'refresh',
-          expiresIn: 3600,
-        ),
+        callbackParams: _matchingCallback,
       ));
       await tester.pumpAndSettle();
 
@@ -420,11 +456,7 @@ void main() {
 
       await tester.pumpWidget(_buildApp(
         serverManager: serverManager,
-        callbackParams: const WebCallbackSuccess(
-          accessToken: 'access',
-          refreshToken: 'refresh',
-          expiresIn: 3600,
-        ),
+        callbackParams: _matchingCallback,
       ));
       await tester.pumpAndSettle();
 
@@ -442,11 +474,7 @@ void main() {
 
       await tester.pumpWidget(_buildApp(
         serverManager: serverManager,
-        callbackParams: const WebCallbackSuccess(
-          accessToken: 'access',
-          refreshToken: 'refresh',
-          expiresIn: 3600,
-        ),
+        callbackParams: _matchingCallback,
         inactivityFlags: flags,
       ));
       await tester.pumpAndSettle();
@@ -466,11 +494,7 @@ void main() {
 
       await tester.pumpWidget(_buildApp(
         serverManager: serverManager,
-        callbackParams: const WebCallbackSuccess(
-          accessToken: 'access',
-          refreshToken: 'refresh',
-          expiresIn: 3600,
-        ),
+        callbackParams: _matchingCallback,
         inactivityFlags: flags,
       ));
       await tester.pumpAndSettle();

@@ -80,6 +80,24 @@ class _AuthCallbackScreenState extends ConsumerState<AuthCallbackScreen> {
         return;
       }
 
+      // Before the clear: a callback for some other sign-in must leave this
+      // one able to complete.
+      if (params.state == null || params.state != preAuth.callbackState) {
+        _logger.warning(
+          'Rejected a callback that does not match the pending sign-in',
+          attributes: {
+            'callbackHasState': params.state != null,
+            'pendingHasState': preAuth.callbackState != null,
+            'serverId': serverIdFromUrl(preAuth.serverUrl),
+            'providerId': preAuth.providerId,
+            'pendingCreatedAt': preAuth.createdAt.toIso8601String(),
+          },
+        );
+        _fail('This sign-in response does not match the latest sign-in started '
+            'in this browser. Please sign in again.');
+        return;
+      }
+
       await ref.read(preAuthStateStorageProvider).clearBestEffort();
       if (!mounted) return;
 

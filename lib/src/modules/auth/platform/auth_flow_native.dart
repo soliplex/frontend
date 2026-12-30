@@ -37,6 +37,7 @@ class NativeAuthFlow implements AuthFlow {
   @override
   Future<AuthResult> authenticate(
     AuthProviderConfig provider, {
+    required String callbackState,
     Uri? backendUrl,
     bool forceLoginPrompt = false,
   }) async {

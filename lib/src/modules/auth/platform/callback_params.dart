@@ -7,12 +7,18 @@ sealed class CallbackParams {
 class WebCallbackSuccess extends CallbackParams {
   const WebCallbackSuccess({
     required this.accessToken,
+    this.state,
     this.refreshToken,
     this.expiresIn,
     this.idToken,
   });
 
   final String accessToken;
+
+  /// The `state` the callback returned, null when it carried none. Left out of
+  /// [toString], as it must not be logged.
+  final String? state;
+
   final String? refreshToken;
   final int? expiresIn;
 

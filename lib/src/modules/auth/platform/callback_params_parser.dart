@@ -24,6 +24,7 @@ CallbackParams parseCallbackParams(Map<String, String> params) {
   if (accessToken != null) {
     return WebCallbackSuccess(
       accessToken: accessToken,
+      state: params['state'],
       refreshToken: params['refresh_token'],
       expiresIn: _parseIntOrNull(params['expires_in']),
       idToken: params['id_token'],

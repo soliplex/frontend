@@ -3,6 +3,7 @@ import 'package:soliplex_agent/soliplex_agent.dart' hide AuthException;
 import 'package:web/web.dart' as web;
 
 import 'auth_flow.dart';
+import 'web_login_url.dart';
 
 /// Abstraction for URL navigation to enable testing.
 abstract class UrlNavigator {
@@ -37,7 +38,7 @@ AuthFlow createAuthFlow({
 /// Web OIDC authentication using BFF pattern.
 ///
 /// Redirects to backend OAuth endpoint which handles PKCE and token exchange.
-/// Tokens are returned in the callback URL.
+/// Tokens are returned in the callback URL, beside the `state` it was given.
 class WebAuthFlow implements AuthFlow {
   @visibleForTesting
   WebAuthFlow({UrlNavigator? navigator})
@@ -48,26 +49,18 @@ class WebAuthFlow implements AuthFlow {
   @override
   Future<AuthResult> authenticate(
     AuthProviderConfig provider, {
+    required String callbackState,
     Uri? backendUrl,
     bool forceLoginPrompt = false,
   }) async {
-    final frontendOrigin = _navigator.origin;
-    final returnTo = '$frontendOrigin/#/auth/callback';
-
-    // Use backendUrl for BFF endpoint, fall back to same origin.
-    final backend = backendUrl?.toString() ?? frontendOrigin;
-
-    // Build the query with Uri so values are percent-encoded. The '#' in
-    // return_to must become %23; left bare it starts a fragment the browser
-    // keeps client-side, dropping return_to's callback path and prompt
-    // before the request reaches the backend.
-    final loginUri = Uri.parse('$backend/api/login/${provider.id}').replace(
-      queryParameters: {
-        'return_to': returnTo,
-        if (forceLoginPrompt) 'prompt': 'login',
-      },
+    final loginUrl = webLoginUrl(
+      frontendOrigin: _navigator.origin,
+      backendUrl: backendUrl,
+      providerId: provider.id,
+      callbackState: callbackState,
+      forceLoginPrompt: forceLoginPrompt,
     );
-    _navigator.navigateTo(loginUri.toString());
+    _navigator.navigateTo(loginUrl.toString());
 
     // Browser navigates away; throw to make the type system honest.
     throw const AuthRedirectInitiated();

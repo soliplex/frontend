@@ -169,6 +169,32 @@ void main() {
     }
   });
 
+  group('ConnectFlow — callback state', () {
+    setUp(() {
+      SharedPreferences.setMockInitialValues({});
+    });
+
+    test('each sign-in saves and sends its own URL-safe value', () async {
+      final storage = InMemoryPreAuthStateStorage();
+      final authFlow = FakeAuthFlow()..throwRedirectInitiated = true;
+      final flow =
+          _createFlow(authFlow: authFlow, preAuthStateStorage: storage);
+
+      final sent = <String>[];
+      for (var i = 0; i < 2; i++) {
+        await flow.connect('https://server.example.com');
+        await pumpEventQueue();
+        expect(storage.saved!.callbackState, authFlow.lastCallbackState);
+        sent.add(authFlow.lastCallbackState!);
+        flow.reset();
+      }
+
+      expect(sent.first, isNot(sent.last));
+      // 22 base64url characters carry at least 128 bits.
+      expect(sent, everyElement(matches(RegExp(r'^[A-Za-z0-9_-]{22,}$'))));
+    });
+  });
+
   group('ConnectFlow._authenticate — forceLoginPrompt plumbing', () {
     setUp(() {
       SharedPreferences.setMockInitialValues({});
