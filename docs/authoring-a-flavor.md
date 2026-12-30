@@ -150,7 +150,7 @@ since either would hold it back until that file downloads:
 ```
 
 After a web sign-in the backend sends the browser to
-`#/auth/callback?token=…`. The script takes the tokens out of the address bar
+`#/auth/callback?state=…&token=…`. The script takes the tokens out of the address bar
 before the app starts downloading, instead of leaving them there until Flutter
 boots. Without it, sign-in still works, but the tokens stay visible for that
 time and the app logs an error that names `web/index.html` and this document.

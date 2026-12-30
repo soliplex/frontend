@@ -68,6 +68,7 @@ void main() {
         discoveryUrl:
             'https://sso.example.com/.well-known/openid-configuration',
         clientId: 'soliplex',
+        callbackState: 'callback-state-1',
         createdAt: createdAt,
       );
       final sink = _captureLogs();

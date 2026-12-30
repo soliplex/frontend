@@ -88,6 +88,9 @@ abstract interface class AuthFlow {
   /// [provider] contains the IdP configuration from server discovery.
   /// [backendUrl] is the backend URL for web BFF login (ignored on native).
   ///
+  /// [callbackState] is the value the web callback must return, sent in the
+  /// callback address (ignored on native, where flutter_appauth checks its own).
+  ///
   /// Set [forceLoginPrompt] when the previous logout was triggered by the
   /// inactivity monitor. On native this passes `prompt=login` to the IdP
   /// via `flutter_appauth.additionalParameters`. On web it adds
@@ -97,6 +100,7 @@ abstract interface class AuthFlow {
   /// Returns [AuthResult] on native, throws [AuthRedirectInitiated] on web.
   Future<AuthResult> authenticate(
     AuthProviderConfig provider, {
+    required String callbackState,
     Uri? backendUrl,
     bool forceLoginPrompt = false,
   });

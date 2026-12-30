@@ -7,6 +7,7 @@ import 'package:soliplex_frontend/src/modules/auth/pre_auth_state.dart';
 final _baseTime = DateTime.utc(2026, 3, 19, 12, 0);
 
 PreAuthState _makeState({
+  String? callbackState = 'callback-state-1',
   DateTime? createdAt,
   String? frontendReturnTo,
   String? serverName,
@@ -17,6 +18,7 @@ PreAuthState _makeState({
       providerId: 'keycloak',
       discoveryUrl: 'https://sso.example.com/.well-known/openid-configuration',
       clientId: 'soliplex',
+      callbackState: callbackState,
       createdAt: createdAt ?? _baseTime,
       frontendReturnTo: frontendReturnTo,
       serverName: serverName,
@@ -35,7 +37,18 @@ void main() {
       expect(restored.providerId, state.providerId);
       expect(restored.discoveryUrl, state.discoveryUrl);
       expect(restored.clientId, state.clientId);
+      expect(restored.callbackState, state.callbackState);
       expect(restored.createdAt, state.createdAt);
+    });
+
+    test('a stored state without a callbackState restores it as null', () {
+      final json = _makeState().toJson()..remove('callbackState');
+
+      expect(PreAuthState.fromJson(json).callbackState, isNull);
+    });
+
+    test('toString leaves out the callbackState', () {
+      expect('${_makeState()}', isNot(contains('callback-state-1')));
     });
 
     test('createdAt is stored and restored as UTC', () {

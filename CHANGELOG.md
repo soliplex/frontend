@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
 `dart run tool/bump_version.dart`.
 
+## [Unreleased]
+
+### Fixed
+
+- The web app completes a sign-in only when the callback returns the value
+  created for that sign-in. A callback with tokens but another value, or none,
+  shows an error and leaves the sign-in in progress able to finish. A second
+  sign-in in another tab replaces the first. The first one's callback is then
+  rejected. A web sign-in in progress during the upgrade has to be started
+  again.
+
 ## [0.125.0+116] - 2026-12-23
 
 ### Added

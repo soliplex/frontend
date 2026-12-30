@@ -37,7 +37,7 @@ void main() {
 
   Future<AuthException> capture() async {
     try {
-      await flow.authenticate(provider);
+      await flow.authenticate(provider, callbackState: 'callback-state-1');
       fail('expected throw');
     } on AuthException catch (e) {
       return e;
@@ -206,7 +206,7 @@ void main() {
       when(() => appAuth.authorizeAndExchangeCode(any()))
           .thenAnswer((_) async => validResponse());
 
-      await flow.authenticate(provider);
+      await flow.authenticate(provider, callbackState: 'callback-state-1');
 
       final captured = verify(
         () => appAuth.authorizeAndExchangeCode(captureAny()),
@@ -218,7 +218,8 @@ void main() {
       when(() => appAuth.authorizeAndExchangeCode(any()))
           .thenAnswer((_) async => validResponse());
 
-      await flow.authenticate(provider, forceLoginPrompt: true);
+      await flow.authenticate(provider,
+          callbackState: 'callback-state-1', forceLoginPrompt: true);
 
       final captured = verify(
         () => appAuth.authorizeAndExchangeCode(captureAny()),
@@ -234,7 +235,7 @@ void main() {
       when(() => appAuth.authorizeAndExchangeCode(any()))
           .thenAnswer((_) async => validResponse());
 
-      await flow.authenticate(config);
+      await flow.authenticate(config, callbackState: 'callback-state-1');
 
       return verify(
         () => appAuth.authorizeAndExchangeCode(captureAny()),

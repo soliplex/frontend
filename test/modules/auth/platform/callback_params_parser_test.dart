@@ -75,6 +75,15 @@ void main() {
       expect(success.idToken, 'idtok-xyz');
     });
 
+    test('toString leaves out the state', () {
+      final result = parseCallbackParams({
+        'state': 'callback-state-1',
+        'token': 'abc',
+      });
+
+      expect('$result', isNot(contains('callback-state-1')));
+    });
+
     test('id_token absent leaves idToken null', () {
       final result = parseCallbackParams({'token': 'abc'});
 

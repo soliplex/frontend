@@ -27,9 +27,10 @@ final _trailingSlashes = RegExp(r'/+$');
 
 /// State saved before OAuth redirect.
 ///
-/// On web, the callback URL only includes tokens, not provider metadata.
-/// We save this before redirect and retrieve it after callback to know
-/// which server and provider the tokens belong to.
+/// On web, the callback URL carries tokens and a `state`, not provider
+/// metadata. We save this before redirect and retrieve it after callback to
+/// check that the callback answers this sign-in, and to know which server and
+/// provider the tokens belong to.
 ///
 /// On Android, the OS may kill the app while the user is in the system
 /// browser. This state enables recovery when the app restarts via deep link.
@@ -42,6 +43,7 @@ class PreAuthState {
     required this.providerId,
     required this.discoveryUrl,
     required this.clientId,
+    required this.callbackState,
     required this.createdAt,
     this.frontendReturnTo,
     this.serverName,
@@ -63,6 +65,7 @@ class PreAuthState {
       providerId: json['providerId'] as String,
       discoveryUrl: json['discoveryUrl'] as String,
       clientId: json['clientId'] as String,
+      callbackState: json['callbackState'] as String?,
       createdAt: DateTime.parse(json['createdAt'] as String).toUtc(),
       frontendReturnTo: json['frontendReturnTo'] as String?,
       serverName: json['serverName'] as String?,
@@ -74,6 +77,12 @@ class PreAuthState {
   final String providerId;
   final String discoveryUrl;
   final String clientId;
+
+  /// The value a web callback must return to complete this sign-in. When it is
+  /// null, every web callback is rejected. Left out of [toString], as it must
+  /// not be logged.
+  final String? callbackState;
+
   final DateTime createdAt;
 
   /// In-app route the user should be returned to after a successful
@@ -108,6 +117,7 @@ class PreAuthState {
         'providerId': providerId,
         'discoveryUrl': discoveryUrl,
         'clientId': clientId,
+        if (callbackState != null) 'callbackState': callbackState,
         'createdAt': createdAt.toUtc().toIso8601String(),
         if (frontendReturnTo != null) 'frontendReturnTo': frontendReturnTo,
         if (serverName != null) 'serverName': serverName,
@@ -121,6 +131,7 @@ class PreAuthState {
       other.providerId == providerId &&
       other.discoveryUrl == discoveryUrl &&
       other.clientId == clientId &&
+      other.callbackState == callbackState &&
       other.createdAt == createdAt &&
       other.frontendReturnTo == frontendReturnTo &&
       other.serverName == serverName &&
@@ -132,6 +143,7 @@ class PreAuthState {
         providerId,
         discoveryUrl,
         clientId,
+        callbackState,
         createdAt,
         frontendReturnTo,
         serverName,
@@ -144,7 +156,8 @@ class PreAuthState {
 }
 
 /// Keeps the [PreAuthState] of the sign-in in flight, so the callback can
-/// tell which server and provider its tokens belong to.
+/// check that it answers that sign-in and tell which server and provider its
+/// tokens belong to.
 abstract interface class PreAuthStateStorage {
   Future<void> save(PreAuthState state);
 

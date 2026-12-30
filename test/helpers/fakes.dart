@@ -170,13 +170,18 @@ class FakeAuthFlow implements AuthFlow {
   /// [authenticate] call so tests can assert it was threaded through.
   bool lastForceLoginPrompt = false;
 
+  /// The [callbackState] of the most recent [authenticate] call.
+  String? lastCallbackState;
+
   @override
   Future<AuthResult> authenticate(
     AuthProviderConfig provider, {
+    required String callbackState,
     Uri? backendUrl,
     bool forceLoginPrompt = false,
   }) async {
     lastForceLoginPrompt = forceLoginPrompt;
+    lastCallbackState = callbackState;
     if (throwRedirectInitiated) throw const AuthRedirectInitiated();
     if (nextError != null) throw nextError!;
     if (nextResult != null) return nextResult!;
@@ -213,6 +218,7 @@ class RecordingAuthFlow implements AuthFlow {
   @override
   Future<AuthResult> authenticate(
     AuthProviderConfig provider, {
+    required String callbackState,
     Uri? backendUrl,
     bool forceLoginPrompt = false,
   }) async {

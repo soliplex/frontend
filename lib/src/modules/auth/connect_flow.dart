@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:math';
+
 import 'package:soliplex_agent/soliplex_agent.dart' hide AuthException;
 import 'package:soliplex_agent/soliplex_agent.dart' as agent show AuthException;
 import 'package:soliplex_logging/soliplex_logging.dart';
@@ -18,6 +21,12 @@ final Logger _logger = LogManager.instance.getLogger('soliplex.connect_flow');
 
 /// A page to return to after signing in to the saved server `serverId`.
 typedef ReturnTarget = ({String serverId, String path});
+
+/// A random URL-safe value of 192 bits that ties a web callback to its sign-in.
+String _createCallbackState() {
+  final random = Random.secure();
+  return base64UrlEncode(List.generate(24, (_) => random.nextInt(256)));
+}
 
 /// State of the server connection flow.
 sealed class ConnectState {
@@ -302,11 +311,13 @@ class ConnectFlow {
     // await this method, so a throw outside it would leave the spinner up.
     try {
       final serverId = serverIdFromUrl(probeResult.serverUrl);
+      final callbackState = _createCallbackState();
       await preAuthStateStorage.save(PreAuthState(
         serverUrl: probeResult.serverUrl,
         providerId: provider.id,
         discoveryUrl: discoveryUrl,
         clientId: provider.clientId,
+        callbackState: callbackState,
         createdAt: DateTime.timestamp(),
         // Only the server the target was issued for gets it: the address
         // in the field can differ from the one the link named.
@@ -321,6 +332,7 @@ class ConnectFlow {
 
       final authResult = await authFlow.authenticate(
         provider,
+        callbackState: callbackState,
         backendUrl: probeResult.serverUrl,
         forceLoginPrompt: forceLoginPrompt,
       );
@@ -399,8 +411,10 @@ class ConnectFlow {
         // failing to parse, or a fork's InactivityLogoutFlagStorage failing
         // in `isMarked` or `clear`: platform text (a browser's names the
         // storage key, not the value), the server's host and the provider
-        // id, none of them secret. A fork's exception text is the fork's to
-        // keep free of secrets.
+        // id, none of them secret. A browser that refuses the login URL can
+        // quote it, callback state included; the clear below makes that state
+        // useless. A fork's exception text is the fork's to keep free of
+        // secrets.
         _logger.error('Authentication failed', error: e, stackTrace: st);
       }
       await preAuthStateStorage.clearBestEffort();
