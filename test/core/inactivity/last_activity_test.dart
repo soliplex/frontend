@@ -10,6 +10,13 @@ final _start = DateTime.utc(2026, 1, 1, 12);
 T _at<T>(Duration sinceStart, T Function() body) =>
     withClock(Clock.fixed(_start.add(sinceStart)), body);
 
+/// Storage that refuses a write without throwing, as Android does when its
+/// commit fails.
+class _RefusingPreferences extends Fake implements SharedPreferences {
+  @override
+  Future<bool> setInt(String key, int value) async => false;
+}
+
 /// What the next start of the app reads.
 Future<LastActivity> _restarted() async {
   final activity = LastActivity();
@@ -107,5 +114,16 @@ void main() {
 
     expect(sink.records.single.level, LogLevel.error);
     expect(sink.records.single.error, isNull);
+  });
+
+  test('logs a save that the platform refuses', () async {
+    final activity = LastActivity(
+      prefsFactory: () async => _RefusingPreferences(),
+    );
+
+    activity.record();
+    await pumpEventQueue();
+
+    expect(sink.records.single.level, LogLevel.error);
   });
 }
