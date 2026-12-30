@@ -479,12 +479,37 @@ void main() {
       });
     });
 
-    test('a warning timer that fires past the limit signs out', () {
+    test('waking past the limit signs out without input or a resume', () {
       _withHarness((h) {
+        h.elapse(const Duration(minutes: 1));
         h.sleep(const Duration(hours: 3));
-        h.elapse(const Duration(minutes: 10));
+        h.elapse(const Duration(seconds: 10));
 
         expect(h.session, isA<NoSession>());
+      });
+    });
+
+    test('waking in the grace period warns without input or a resume', () {
+      _withHarness((h) {
+        h.elapse(const Duration(minutes: 1));
+        h.sleep(const Duration(minutes: 11));
+        h.elapse(const Duration(seconds: 10));
+
+        expect(h.monitor.warningVisible.value, isTrue);
+        expect(h.session, isA<ActiveSession>());
+      });
+    });
+
+    test('waking past the grace deadline signs out behind the warning', () {
+      _withHarness((h) {
+        h.elapse(const Duration(minutes: 11));
+        expect(h.monitor.warningVisible.value, isTrue);
+
+        h.sleep(const Duration(hours: 3));
+        h.elapse(const Duration(seconds: 10));
+
+        expect(h.session, isA<NoSession>());
+        expect(h.monitor.warningVisible.value, isFalse);
       });
     });
 

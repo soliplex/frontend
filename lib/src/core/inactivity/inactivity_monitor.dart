@@ -47,6 +47,11 @@ class InactivityMonitor {
     reevaluate();
   }
 
+  /// The longest wait between two comparisons. Chrome pauses timers while the
+  /// device sleeps and may send no resume event on the wake, so one long timer
+  /// would leave the old screen up for the rest of its delay.
+  static const Duration _maxCheckDelay = Duration(seconds: 10);
+
   final InactivitySessions _sessions;
   final InactivityConfig _config;
   final LastActivity _lastActivity;
@@ -106,8 +111,9 @@ class InactivityMonitor {
     // "Sign out now" cannot dismiss it first.
     final warningDue = warningVisible.value || !now.isBefore(warningAt);
     if (warningDue) _graceDeadline.value = signOutAt;
+    final untilDue = (warningDue ? signOutAt : warningAt).difference(now);
     _nextCheck = Timer(
-      (warningDue ? signOutAt : warningAt).difference(now),
+      untilDue < _maxCheckDelay ? untilDue : _maxCheckDelay,
       reevaluate,
     );
   }
