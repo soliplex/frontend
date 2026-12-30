@@ -507,13 +507,14 @@ void main() {
       });
     });
 
-    test('one key press can sign out and then activate "Sign out now"', () {
+    test('a clock that moves back does not dismiss the warning', () {
       _withHarness((h) {
         h.elapse(const Duration(minutes: 10));
-        h.sleep(const Duration(hours: 3));
+        h.sleep(const Duration(seconds: -10));
         h.run(h.monitor.bumpActivity);
-        h.run(h.monitor.logoutNow);
 
+        expect(h.monitor.warningVisible.value, isTrue);
+        h.elapse(const Duration(minutes: 5, seconds: 10));
         expect(h.session, isA<NoSession>());
       });
     });

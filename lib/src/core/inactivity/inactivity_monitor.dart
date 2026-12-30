@@ -65,8 +65,8 @@ class InactivityMonitor {
   /// Records a user interaction, unless the limit has passed or the warning
   /// is due.
   ///
-  /// Once the prompt is up, only an explicit choice (extend or sign out)
-  /// resolves it.
+  /// Input never dismisses the warning. A choice, a sign-in or the end of the
+  /// last session does.
   void bumpActivity() {
     reevaluate();
     if (warningVisible.value) return;
@@ -101,7 +101,9 @@ class InactivityMonitor {
     final warningAt = lastActivityAt.add(_config.warningDuration);
     final signOutAt = lastActivityAt.add(_config.limit);
     final now = clock.now();
-    final warningDue = !now.isBefore(warningAt);
+    // A clock that moves back keeps the warning, so the press that chooses
+    // "Sign out now" cannot dismiss it first.
+    final warningDue = warningVisible.value || !now.isBefore(warningAt);
     _graceDeadline.value = warningDue ? signOutAt : null;
     _nextCheck = Timer(
       (warningDue ? signOutAt : warningAt).difference(now),
@@ -110,10 +112,7 @@ class InactivityMonitor {
   }
 
   /// "Sign out now" — equivalent to letting the grace period run out.
-  void logoutNow() {
-    if (!warningVisible.value) return;
-    _signOut();
-  }
+  void logoutNow() => _signOut();
 
   void dispose() {
     _sessionSubscription?.call();
@@ -137,6 +136,7 @@ class InactivityMonitor {
   void _restartLimit() {
     if (!_config.isEnabled || !_sessions.hasSession.value) return;
     _lastActivity.record();
+    _graceDeadline.value = null;
     reevaluate();
   }
 
