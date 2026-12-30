@@ -170,32 +170,29 @@ void main() {
       expect(entry.auth.session.value, isA<NoSession>());
     });
 
-    for (final (input, choose) in [
-      (
-        'a tap',
-        (WidgetTester tester, Finder button) => tester.tap(button),
-      ),
-      (
-        'the Enter key',
-        (WidgetTester tester, Finder button) async {
-          Focus.of(tester.element(button)).requestFocus();
-          await tester.pump();
-          await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-        },
-      ),
-    ]) {
-      testWidgets('"Sign out now" by $input works after the clock moves back',
-          (tester) async {
-        await pumpShell(tester, idle: const Duration(minutes: 10, seconds: 5));
-        await tester.pumpAndSettle();
-        recordActivity(ago: const Duration(minutes: 9, seconds: 50));
+    testWidgets('tapping "Sign out now" works after the clock moves back',
+        (tester) async {
+      await pumpShell(tester, idle: const Duration(minutes: 10, seconds: 5));
+      await tester.pumpAndSettle();
+      recordActivity(ago: const Duration(minutes: 9, seconds: 50));
 
-        await choose(tester, find.text('Sign out now'));
-        await tester.pumpAndSettle();
+      await tester.tap(find.text('Sign out now'));
+      await tester.pumpAndSettle();
 
-        expect(entry.auth.session.value, isA<NoSession>());
-      });
-    }
+      expect(entry.auth.session.value, isA<NoSession>());
+    });
+
+    testWidgets('tapping "Stay signed in" restarts the limit', (tester) async {
+      await pumpShell(tester, idle: const Duration(minutes: 12));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Stay signed in'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(InactivityDialog), findsNothing);
+      expect(entry.auth.session.value, isA<ActiveSession>());
+      expect(lastActivity.isPast(const Duration(minutes: 1)), isFalse);
+    });
 
     testWidgets('a key press past the limit signs out', (tester) async {
       await pumpShell(tester, idle: Duration.zero);

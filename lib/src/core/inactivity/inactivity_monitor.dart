@@ -89,7 +89,8 @@ class InactivityMonitor {
   }
 
   /// Compares the clock with the last activity. Past the limit it signs out.
-  /// Otherwise it updates the warning and schedules the next comparison.
+  /// Otherwise it shows the warning once it is due and schedules the next
+  /// comparison. It never dismisses the warning.
   void reevaluate() {
     if (!_config.isEnabled || !_sessions.hasSession.value) return;
     _nextCheck?.cancel();
@@ -104,7 +105,7 @@ class InactivityMonitor {
     // A clock that moves back keeps the warning, so the press that chooses
     // "Sign out now" cannot dismiss it first.
     final warningDue = warningVisible.value || !now.isBefore(warningAt);
-    _graceDeadline.value = warningDue ? signOutAt : null;
+    if (warningDue) _graceDeadline.value = signOutAt;
     _nextCheck = Timer(
       (warningDue ? signOutAt : warningAt).difference(now),
       reevaluate,
