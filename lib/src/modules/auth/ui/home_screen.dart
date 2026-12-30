@@ -6,6 +6,7 @@ import 'package:signals_flutter/signals_flutter.dart';
 import 'package:soliplex_agent/soliplex_agent.dart' hide AuthException;
 import 'package:soliplex_logging/soliplex_logging.dart';
 
+import '../../../core/inactivity/inactivity_provider.dart';
 import '../../../core/routes.dart';
 import '../../../shared/markdown/prose_markdown.dart';
 import '../../../status_message/status_message_dismissals.dart';
@@ -87,6 +88,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       inactivityLogoutFlags: ref.read(inactivityLogoutFlagsProvider),
       preAuthStateStorage: ref.read(preAuthStateStorageProvider),
       consentNotice: ref.read(consentNoticeProvider),
+      onSignInCompleted: () =>
+          ref.read(inactivityMonitorProvider)?.recordSignIn(),
       // A fresh connection re-surfaces a maintenance banner the user dismissed
       // earlier in the session for this server.
       onServerConnected: (url) => ref

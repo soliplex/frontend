@@ -1,14 +1,16 @@
-import 'dart:async';
-
+import 'package:clock/clock.dart';
 import 'package:soliplex_agent/soliplex_agent.dart';
+import 'package:soliplex_logging/soliplex_logging.dart';
 
 import '../../core/inactivity/inactivity_sessions.dart';
-import 'auth_tokens.dart';
+import '../../core/inactivity/last_activity.dart';
 import 'inactivity_logout_storage.dart';
 import 'server_entry.dart';
 
-/// [InactivitySessions] over the [ServerManager]'s servers: a session is
-/// active when its entry's auth holds an [ActiveSession].
+final Logger _logger =
+    LogManager.instance.getLogger('soliplex.inactivity_sessions');
+
+/// [InactivitySessions] over the [ServerManager]'s servers.
 class ServerInactivitySessions implements InactivitySessions {
   ServerInactivitySessions({
     required ReadonlySignal<Map<String, ServerEntry>> servers,
@@ -20,22 +22,32 @@ class ServerInactivitySessions implements InactivitySessions {
   final InactivityLogoutFlagStorage? _inactivityLogoutFlags;
 
   @override
-  late final ReadonlySignal<bool> hasActiveSession = computed(
-    () =>
-        _servers.value.values.any((e) => e.auth.session.value is ActiveSession),
-  );
+  late final ReadonlySignal<bool> hasSession =
+      computed(() => _servers.value.values.any((e) => e.hasSession));
 
   @override
-  void signOutForInactivity() {
-    final active = _servers.value.values
-        .where((e) => e.auth.session.value is ActiveSession)
-        .toList();
-    for (final entry in active) {
-      // Persist the flag best-effort (fire-and-forget); logout proceeds
-      // regardless. The storage layer swallows and logs its own failures,
-      // so the unawaited future never rejects.
-      unawaited(_inactivityLogoutFlags?.mark(entry.serverId) ?? Future.value());
+  Future<void> signOutForInactivity(LastActivity lastActivity) async {
+    final signedIn = _servers.value.values.where((e) => e.hasSession).toList();
+    if (signedIn.isEmpty) return;
+    final lastActivityAt = lastActivity.at;
+    _logger.warning(
+      'Signing out for inactivity',
+      attributes: {
+        'serverIds': [for (final entry in signedIn) entry.serverId],
+        'lastActivityAt':
+            lastActivityAt?.toUtc().toIso8601String() ?? 'unknown',
+        if (lastActivityAt != null)
+          'idleSeconds': clock.now().difference(lastActivityAt).inSeconds,
+      },
+    );
+    final marks = <Future<void>>[];
+    for (final entry in signedIn) {
+      // The sign-out does not wait for the flag.
+      if (_inactivityLogoutFlags case final flags?) {
+        marks.add(flags.mark(entry.serverId));
+      }
       entry.auth.logout();
     }
+    await Future.wait(marks);
   }
 }

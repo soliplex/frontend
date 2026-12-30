@@ -8,6 +8,8 @@ import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:soliplex_agent/soliplex_agent.dart' hide AuthException;
 import 'package:soliplex_design/soliplex_design.dart';
+import 'package:soliplex_frontend/src/core/inactivity/inactivity_monitor.dart';
+import 'package:soliplex_frontend/src/core/inactivity/inactivity_provider.dart';
 import 'package:soliplex_frontend/src/modules/auth/auth_providers.dart';
 import 'package:soliplex_frontend/src/modules/auth/auth_session.dart';
 import 'package:soliplex_frontend/src/modules/auth/auth_tokens.dart';
@@ -26,6 +28,7 @@ import 'package:soliplex_frontend/version.dart';
 import 'package:soliplex_logging/soliplex_logging.dart';
 
 import '../../../helpers/fakes.dart';
+import '../../../helpers/warned_monitor.dart';
 
 const _testProvider = AuthProviderConfig(
   id: 'keycloak',
@@ -97,6 +100,7 @@ Widget _buildApp({
   String? defaultBackendUrl,
   String? initialLocation,
   ConsentNotice? consentNotice,
+  InactivityMonitor? inactivityMonitor,
 }) {
   final fakeAuthFlow = authFlow ?? FakeAuthFlow();
 
@@ -141,6 +145,8 @@ Widget _buildApp({
       discoverProvidersProvider.overrideWithValue(
         discover ?? _noAuthDiscover,
       ),
+      if (inactivityMonitor != null)
+        inactivityMonitorProvider.overrideWithValue(inactivityMonitor),
       if (consentNotice != null)
         consentNoticeProvider.overrideWithValue(consentNotice),
     ],
@@ -567,6 +573,40 @@ void main() {
 
       // Should navigate to lobby.
       expect(find.text('Lobby placeholder'), findsOneWidget);
+    });
+
+    testWidgets('a completed sign-in restarts the inactivity limit',
+        (tester) async {
+      final serverManager = _createServerManager();
+      _loginEntry(serverManager.addServer(
+        serverId: 'https://other.example.com',
+        serverUrl: Uri.parse('https://other.example.com'),
+      ));
+      final monitor = createWarnedMonitor(serverManager);
+      await tester.pumpWidget(_buildApp(
+        serverManager: serverManager,
+        discover: _singleProviderDiscover,
+        authFlow: FakeAuthFlow()
+          ..nextResult = AuthResult(
+            accessToken: 'access',
+            refreshToken: 'refresh',
+            expiresAt: DateTime.now().add(const Duration(hours: 1)),
+          ),
+        inactivityMonitor: monitor,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+          find.byType(TextFormField), 'https://api.example.com');
+      await tester.tap(find.text('Connect'));
+      await tester.pumpAndSettle();
+
+      expect(
+        serverManager.servers.value['https://api.example.com']!.isConnected,
+        isTrue,
+      );
+      expect(monitor.warningVisible.value, isFalse);
+      monitor.dispose();
     });
 
     testWidgets('saves pre-auth state before web redirect', (tester) async {

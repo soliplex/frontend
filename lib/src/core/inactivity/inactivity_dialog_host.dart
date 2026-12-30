@@ -69,7 +69,15 @@ class _InactivityDialogHostState extends State<InactivityDialogHost> {
 
   void _showDialog() {
     final nav = widget.navigatorKey.currentState;
-    if (nav == null) return;
+    if (nav == null) {
+      // The navigator mounts once the first route has resolved, which can take
+      // several frames. Each one checks again.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _onWarningVisibleChanged(widget.monitor.warningVisible.value);
+      });
+      return;
+    }
     final route = DialogRoute<void>(
       context: nav.context,
       barrierDismissible: false,

@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:soliplex_agent/soliplex_agent.dart' show Signal;
 import 'package:soliplex_frontend/src/core/inactivity/inactivity_config.dart';
 import 'package:soliplex_frontend/src/core/inactivity/inactivity_dialog.dart';
 import 'package:soliplex_frontend/src/core/inactivity/inactivity_dialog_host.dart';
 import 'package:soliplex_frontend/src/core/inactivity/inactivity_monitor.dart';
+import 'package:soliplex_frontend/src/core/inactivity/last_activity.dart';
 import 'package:soliplex_frontend/src/modules/auth/server_inactivity_sessions.dart';
 import 'package:soliplex_frontend/src/modules/auth/auth_tokens.dart';
 import 'package:soliplex_frontend/src/modules/auth/server_entry.dart';
@@ -23,6 +25,8 @@ AuthTokens _tokens() => AuthTokens(
     );
 
 void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
   testWidgets(
     'shows the warning again when something else removes it',
     (tester) async {
@@ -33,6 +37,7 @@ void main() {
           warningDuration: Duration(seconds: 1),
           graceDuration: Duration(minutes: 5),
         ),
+        lastActivity: LastActivity(),
       );
       final entry = createTestServerEntry(serverId: 'server-1')
         ..auth.login(provider: _provider, tokens: _tokens());
@@ -73,6 +78,7 @@ void main() {
           warningDuration: Duration(seconds: 1),
           graceDuration: Duration(minutes: 5),
         ),
+        lastActivity: LastActivity(),
       );
 
       final entry = createTestServerEntry(serverId: 'server-1')

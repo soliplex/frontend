@@ -4,8 +4,8 @@ import 'package:soliplex_logging/soliplex_logging.dart';
 final Logger _logger =
     LogManager.instance.getLogger('soliplex.inactivity_logout_storage');
 
-/// Per-server flag recording that the most recent logout was triggered by
-/// the inactivity monitor.
+/// Per-server flag recording that the inactivity limit caused the most recent
+/// logout.
 ///
 /// On the next sign-in for that server, [ConnectFlow] reads the flag via
 /// [isMarked] and forwards `prompt=login` to the IdP, forcing a
@@ -32,9 +32,9 @@ abstract class InactivityLogoutFlagStorage {
 /// it carries no token material — so it lives in shared_preferences
 /// rather than secure storage.
 ///
-/// Every method degrades gracefully if the storage layer throws: writes
-/// and clears become no-ops and reads default to not-marked, each logged
-/// at error level. Storage is best-effort here precisely because a thrown
+/// Every method degrades gracefully if the storage layer throws or refuses a
+/// write: writes and clears become no-ops and reads default to not-marked,
+/// each logged at error level. Storage is best-effort here precisely because a thrown
 /// `PlatformException` must not wedge the auth flow ([isMarked] runs
 /// before sign-in) or mask a completed sign-in as a failure ([clear]
 /// runs after it). The two write failures fail safe in opposite
@@ -56,7 +56,10 @@ class LocalInactivityLogoutFlagStorage implements InactivityLogoutFlagStorage {
   Future<void> mark(String serverId) async {
     try {
       final prefs = await _prefsFactory();
-      await prefs.setBool(_key(serverId), true);
+      // Android reports a failed commit by returning false, not by throwing.
+      if (!await prefs.setBool(_key(serverId), true)) {
+        _logger.error('Failed to persist inactivity-logout flag for $serverId');
+      }
     } catch (e, st) {
       _logger.error(
         'Failed to persist inactivity-logout flag for $serverId',
@@ -86,7 +89,9 @@ class LocalInactivityLogoutFlagStorage implements InactivityLogoutFlagStorage {
   Future<void> clear(String serverId) async {
     try {
       final prefs = await _prefsFactory();
-      await prefs.remove(_key(serverId));
+      if (!await prefs.remove(_key(serverId))) {
+        _logger.error('Failed to clear inactivity-logout flag for $serverId');
+      }
     } catch (e, st) {
       _logger.error(
         'Failed to clear inactivity-logout flag for $serverId',

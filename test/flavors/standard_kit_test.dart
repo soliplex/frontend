@@ -1,10 +1,16 @@
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:soliplex_agent/soliplex_agent.dart';
 import 'package:soliplex_frontend/soliplex_frontend.dart';
+import 'package:soliplex_frontend/src/core/inactivity/inactivity_provider.dart';
+import 'package:soliplex_frontend/src/core/inactivity/last_activity.dart';
 import 'package:soliplex_frontend/src/core/routes.dart';
+import 'package:soliplex_frontend/src/modules/auth/auth_module.dart';
+import 'package:soliplex_frontend/src/modules/auth/auth_tokens.dart';
 import 'package:soliplex_frontend/src/modules/auth/platform/callback_params.dart';
 import 'package:soliplex_frontend/src/modules/auth/server_storage.dart';
 import 'package:soliplex_frontend/src/modules/lobby/lobby_module.dart';
@@ -139,6 +145,107 @@ void main() {
     final kit = await buildStandardKit(identity: AppIdentity.soliplex);
 
     expect(kit.initialRoute, AppRoutes.lobby);
+  });
+
+  group('a stored session', () {
+    const serverId = 'https://api.example.com';
+    late Map<String, String> stored;
+
+    Future<StandardKit> start({
+      Duration? idle,
+      bool limitEnabled = true,
+      Future<void>? writesHeldUntil,
+    }) async {
+      SharedPreferences.setMockInitialValues({
+        'soliplex_has_launched': true,
+        if (idle != null)
+          LastActivity.storageKey:
+              DateTime.now().subtract(idle).millisecondsSinceEpoch,
+      });
+      stored = {
+        'soliplex_server_$serverId': jsonEncode(
+          AuthenticatedServer(
+            serverUrl: Uri.parse(serverId),
+            provider: const OidcProvider(
+              discoveryUrl:
+                  'https://sso.example.com/.well-known/openid-configuration',
+              clientId: 'soliplex',
+            ),
+            tokens: AuthTokens(
+              accessToken: 'stored-access',
+              refreshToken: 'stored-refresh',
+              // An expired access token is stored like any other.
+              expiresAt: DateTime.now().subtract(const Duration(hours: 1)),
+            ),
+          ).toJson(),
+        ),
+      };
+      seedSecureStorage(stored, writesHeldUntil: writesHeldUntil);
+      return limitEnabled
+          ? buildStandardKit(identity: AppIdentity.soliplex)
+          : buildStandardKit(
+              identity: AppIdentity.soliplex,
+              inactivityWarningDuration: Duration.zero,
+              inactivityGraceDuration: Duration.zero,
+            );
+    }
+
+    Future<void> expectSignedOut(StandardKit kit) async {
+      expect(
+        kit.serverManager.servers.value[serverId]!.auth.session.value,
+        isA<NoSession>(),
+      );
+      expect(kit.initialRoute, AppRoutes.home);
+      expect(stored.keys, ['soliplex_server_$serverId']);
+      expect(stored.values.single, isNot(contains('stored-')));
+      expect(
+        await LocalInactivityLogoutFlagStorage().isMarked(serverId),
+        isTrue,
+      );
+    }
+
+    test('is signed out at startup past the inactivity limit', () async {
+      await expectSignedOut(await start(idle: const Duration(minutes: 15)));
+    });
+
+    test('is signed out at startup with no known activity time', () async {
+      await expectSignedOut(await start());
+    });
+
+    test('holds the start until its tokens are removed', () async {
+      final writes = Completer<void>();
+      var started = false;
+      final starting = start(writesHeldUntil: writes.future)
+          .whenComplete(() => started = true);
+      await pumpEventQueue();
+      expect(started, isFalse);
+
+      writes.complete();
+      await starting;
+      expect(stored.values.single, isNot(contains('stored-')));
+    });
+
+    test('keeps the time that is left after a restart', () async {
+      final kit = await start(idle: const Duration(minutes: 12));
+      final container = ProviderContainer(
+        overrides: [
+          ...kit.modules.whereType<AuthAppModule>().single.build().overrides,
+          inactivityConfigProvider.overrideWithValue(kit.inactivity),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final monitor = container.read(inactivityMonitorProvider)!;
+
+      expect(monitor.warningVisible.value, isTrue);
+    });
+
+    test('is restored at startup when the inactivity limit is off', () async {
+      final kit = await start(limitEnabled: false);
+
+      expect(kit.serverManager.servers.value[serverId]!.isConnected, isTrue);
+      expect(stored.values.single, contains('stored-refresh'));
+    });
   });
 
   test('with the mode stored on, restored servers are looked up at startup',

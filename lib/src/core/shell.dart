@@ -196,8 +196,9 @@ class _SoliplexShellState extends State<SoliplexShell> {
 }
 
 /// Lives inside [ProviderScope] so it can read the [InactivityMonitor]
-/// via Riverpod. Owns the global activity listeners (pointer + keyboard)
-/// and wraps [MaterialApp.router]'s builder slot with the dialog host.
+/// via Riverpod. Owns the global activity listeners (pointer + keyboard),
+/// tells the monitor when the app resumes, and wraps [MaterialApp.router]'s
+/// builder slot with the dialog host.
 class _ShellRoot extends ConsumerStatefulWidget {
   const _ShellRoot({required this.config, required this.router});
 
@@ -208,7 +209,8 @@ class _ShellRoot extends ConsumerStatefulWidget {
   ConsumerState<_ShellRoot> createState() => _ShellRootState();
 }
 
-class _ShellRootState extends ConsumerState<_ShellRoot> {
+class _ShellRootState extends ConsumerState<_ShellRoot>
+    with WidgetsBindingObserver {
   late final InactivityMonitor? _monitor = ref.read(inactivityMonitorProvider);
 
   @override
@@ -219,6 +221,7 @@ class _ShellRootState extends ConsumerState<_ShellRoot> {
       // regardless of which widget owns focus — a root `Focus` widget
       // would miss keys consumed by descendants like `TextField`.
       HardwareKeyboard.instance.addHandler(_onKeyEvent);
+      WidgetsBinding.instance.addObserver(this);
     }
   }
 
@@ -226,8 +229,14 @@ class _ShellRootState extends ConsumerState<_ShellRoot> {
   void dispose() {
     if (_monitor != null) {
       HardwareKeyboard.instance.removeHandler(_onKeyEvent);
+      WidgetsBinding.instance.removeObserver(this);
     }
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _monitor?.reevaluate();
   }
 
   bool _onKeyEvent(KeyEvent event) {

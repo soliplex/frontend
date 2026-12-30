@@ -88,9 +88,11 @@ not a `Flavor` field. Omit any of the six and it fails quietly, with one
 partial exception: whether the config guard catches a missing `modules` or
 `initialRoute` depends on your own module set, since it can only ask whether
 some module registers the initial route. Three of the six are worth spelling
-out; the other two, `inactivity` and `statusMessage`, silently revert to
-defaults, so an auto-logout policy or a status-message endpoint you configured
-on the kit simply does not apply.
+out below. The other two, `inactivity` and `statusMessage`, silently revert to
+defaults. Without `statusMessage`, an endpoint you configured on the kit does
+not apply. Set the auto-logout policy on the kit and forward `inactivity`
+unchanged. The kit applies it at startup, and the shell applies it while the app
+runs. If the two differ, users can be signed out on every launch.
 
 Forget `refreshListenable` and auth-driven redirects stop re-evaluating.
 

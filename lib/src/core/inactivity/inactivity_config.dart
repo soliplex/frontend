@@ -5,8 +5,8 @@
 /// stays open before the app performs a local logout. Defaults: 10
 /// minutes of inactivity, then a 5-minute grace.
 ///
-/// Pass [InactivityConfig.disabled] (or any zero duration) to opt out;
-/// the monitor checks [isEnabled] and never schedules timers when off.
+/// Pass [InactivityConfig.disabled] to opt out. Setting only one duration to
+/// zero trips an assert in the monitor.
 class InactivityConfig {
   const InactivityConfig({
     this.warningDuration = defaultWarningDuration,
@@ -23,6 +23,9 @@ class InactivityConfig {
 
   final Duration warningDuration;
   final Duration graceDuration;
+
+  /// The whole idle interval before the local logout.
+  Duration get limit => warningDuration + graceDuration;
 
   bool get isEnabled =>
       warningDuration > Duration.zero && graceDuration > Duration.zero;

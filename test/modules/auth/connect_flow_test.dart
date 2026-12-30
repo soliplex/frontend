@@ -36,6 +36,7 @@ ConnectFlow _createFlow({
   InactivityLogoutFlagStorage? inactivityLogoutFlags,
   ServerManager? serverManager,
   DiscoverProviders? discover,
+  void Function()? onSignInCompleted,
   void Function(Uri serverUrl)? onServerConnected,
   PreAuthStateStorage? preAuthStateStorage,
   ReturnTarget? returnTarget,
@@ -48,6 +49,7 @@ ConnectFlow _createFlow({
       inactivityLogoutFlags:
           inactivityLogoutFlags ?? InMemoryInactivityLogoutFlagStorage(),
       preAuthStateStorage: preAuthStateStorage ?? InMemoryPreAuthStateStorage(),
+      onSignInCompleted: onSignInCompleted,
       onServerConnected: onServerConnected,
       returnTarget: returnTarget,
     );
@@ -77,6 +79,43 @@ Matcher get _connectError =>
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('onSignInCompleted runs before the new session is stored', () async {
+    SharedPreferences.setMockInitialValues({});
+    const server = 'https://server.example.com';
+    final manager = _createManager();
+    final connectedAtCallback = <bool>[];
+    final flow = _createFlow(
+      authFlow: FakeAuthFlow()..nextResult = _successResult(),
+      serverManager: manager,
+      onSignInCompleted: () => connectedAtCallback
+          .add(manager.servers.value[server]?.isConnected ?? false),
+    );
+
+    await flow.connect(server);
+    await pumpEventQueue();
+
+    expect(manager.servers.value[server]!.isConnected, isTrue);
+    expect(connectedAtCallback, [false]);
+  });
+
+  test('onSignInCompleted does not run for a cancelled sign-in', () async {
+    SharedPreferences.setMockInitialValues({});
+    var completed = false;
+    final flow = _createFlow(
+      authFlow: FakeAuthFlow()
+        ..nextError = const AuthException(
+          'cancelled',
+          kind: AuthFailureKind.cancelled,
+        ),
+      onSignInCompleted: () => completed = true,
+    );
+
+    await flow.connect('https://server.example.com');
+    await pumpEventQueue();
+
+    expect(completed, isFalse);
+  });
 
   group('ConnectFlow — return target', () {
     setUp(() {

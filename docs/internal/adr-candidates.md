@@ -309,11 +309,11 @@ Do these before writing new ADRs. They are small and they set the template.
 - **Today.**
   - A warning after 10 minutes idle, then a local logout after a 5-minute
     grace period (`core/inactivity/`).
+  - Time asleep, frozen or closed counts as idle.
   - Configurable per flavor at compile time; it can be disabled.
 - **Decide.**
   - Whether the logout should also end the IdP session.
   - Whether the policy should come from the backend.
-  - Whether a sleeping tab counts as idle (#409).
 
 ## C. Backend contract and runs
 

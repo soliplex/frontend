@@ -1,12 +1,24 @@
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:soliplex_agent/soliplex_agent.dart' show Signal;
 import 'package:soliplex_design/soliplex_design.dart';
 import 'package:soliplex_frontend/src/core/app_module.dart';
+import 'package:soliplex_frontend/src/core/inactivity/inactivity_dialog.dart';
+import 'package:soliplex_frontend/src/core/inactivity/inactivity_provider.dart';
+import 'package:soliplex_frontend/src/core/inactivity/last_activity.dart';
 import 'package:soliplex_frontend/src/core/shell.dart';
 import 'package:soliplex_frontend/src/core/shell_config.dart';
+import 'package:soliplex_frontend/src/modules/auth/auth_tokens.dart';
+import 'package:soliplex_frontend/src/modules/auth/server_entry.dart';
+import 'package:soliplex_frontend/src/modules/auth/server_inactivity_sessions.dart';
+
+import '../helpers/test_server_entry.dart';
 
 // ---------------------------------------------------------------------------
 // Test helpers
@@ -81,6 +93,91 @@ void main() {
 
       expect(find.text('hello'), findsOneWidget);
       expect(find.text('goodbye'), findsOneWidget);
+    });
+  });
+
+  group('over a signed-in session', () {
+    late ServerEntry entry;
+    late LastActivity lastActivity;
+
+    void recordActivity({required Duration ago}) => withClock(
+          Clock.fixed(clock.now().subtract(ago)),
+          lastActivity.record,
+        );
+
+    Future<void> pumpShell(WidgetTester tester, {required Duration idle}) {
+      SharedPreferences.setMockInitialValues({});
+      entry = createTestServerEntry(auth: authInActiveSession());
+      lastActivity = LastActivity();
+      recordActivity(ago: idle);
+      return tester.pumpWidget(
+        SoliplexShell(
+          config: ShellConfig.fromModules(
+            appName: 'Test',
+            lightTheme: _testTheme(),
+            initialRoute: '/a',
+            modules: [
+              _TestModule(
+                routes: [_route('/a')],
+                // With a redirect, the first route resolves asynchronously.
+                redirect: (_, __) => null,
+                overrides: [
+                  inactivitySessionsProvider.overrideWithValue(
+                    ServerInactivitySessions(
+                      servers: Signal({entry.serverId: entry}),
+                    ),
+                  ),
+                  lastActivityProvider.overrideWithValue(lastActivity),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    testWidgets('starting in the grace period shows the warning',
+        (tester) async {
+      await pumpShell(tester, idle: const Duration(minutes: 12));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.byType(InactivityDialog), findsOneWidget);
+    });
+
+    // Backdating the activity stands in for a sleep: hours have gone by and
+    // no timer has fired.
+    const asleep = Duration(hours: 3);
+
+    testWidgets('resuming past the limit signs out', (tester) async {
+      await pumpShell(tester, idle: Duration.zero);
+      await tester.pumpAndSettle();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      recordActivity(ago: asleep);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+
+      expect(entry.auth.session.value, isA<NoSession>());
+    });
+
+    testWidgets('a tap past the limit signs out', (tester) async {
+      await pumpShell(tester, idle: Duration.zero);
+      await tester.pumpAndSettle();
+      recordActivity(ago: asleep);
+
+      await tester.tapAt(const Offset(10, 10));
+
+      expect(entry.auth.session.value, isA<NoSession>());
+    });
+
+    testWidgets('a key press past the limit signs out', (tester) async {
+      await pumpShell(tester, idle: Duration.zero);
+      await tester.pumpAndSettle();
+      recordActivity(ago: asleep);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+
+      expect(entry.auth.session.value, isA<NoSession>());
     });
   });
 

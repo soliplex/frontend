@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:soliplex_frontend/soliplex_frontend.dart';
 import 'package:soliplex_frontend/src/core/inactivity/inactivity_provider.dart';
+import 'package:soliplex_frontend/src/core/inactivity/last_activity.dart';
 import 'package:soliplex_frontend/src/core/routes.dart';
 import 'package:soliplex_frontend/src/modules/auth/auth_module.dart';
 import 'package:soliplex_frontend/src/modules/auth/auth_session.dart';
@@ -20,13 +21,18 @@ ServerManager _createServerManager() => ServerManager(
       storage: InMemoryServerStorage(),
     );
 
-AuthAppModule _createModule({ServerManager? serverManager}) => AuthAppModule(
-      serverManager: serverManager ?? _createServerManager(),
-      probeClient: FakeHttpClient(),
-      authFlow: FakeAuthFlow(),
-      appName: 'Soliplex',
-      inactivityLogoutFlags: InMemoryInactivityLogoutFlagStorage(),
-    );
+AuthAppModule _createModule({ServerManager? serverManager}) {
+  final manager = serverManager ?? _createServerManager();
+  return AuthAppModule(
+    serverManager: manager,
+    probeClient: FakeHttpClient(),
+    authFlow: FakeAuthFlow(),
+    appName: 'Soliplex',
+    inactivityLogoutFlags: InMemoryInactivityLogoutFlagStorage(),
+    inactivitySessions: ServerInactivitySessions(servers: manager.servers),
+    lastActivity: LastActivity(),
+  );
+}
 
 void main() {
   group('AuthAppModule', () {

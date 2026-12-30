@@ -1,6 +1,17 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:soliplex_frontend/src/modules/auth/inactivity_logout_storage.dart';
+import 'package:soliplex_logging/soliplex_logging.dart';
+
+/// Storage that refuses a write without throwing, as Android does when its
+/// commit fails.
+class _RefusingPreferences extends Fake implements SharedPreferences {
+  @override
+  Future<bool> setBool(String key, bool value) async => false;
+
+  @override
+  Future<bool> remove(String key) async => false;
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -49,6 +60,23 @@ void main() {
 
       expect(await storage.isMarked('server-b'), isFalse);
       expect(await storage.isMarked('server-a'), isTrue);
+    });
+
+    test('logs a write that the platform refuses', () async {
+      final sink = MemorySink();
+      LogManager.instance.addSink(sink);
+      addTearDown(() => LogManager.instance.removeSink(sink));
+      final storage = LocalInactivityLogoutFlagStorage(
+        prefsFactory: () async => _RefusingPreferences(),
+      );
+
+      await storage.mark('server-a');
+      await storage.clear('server-a');
+
+      expect(
+        [for (final record in sink.records) record.level],
+        [LogLevel.error, LogLevel.error],
+      );
     });
 
     group('degrades gracefully when the storage layer throws', () {

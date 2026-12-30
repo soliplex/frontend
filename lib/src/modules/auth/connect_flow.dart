@@ -103,6 +103,7 @@ class ConnectFlow {
     required this.inactivityLogoutFlags,
     required this.preAuthStateStorage,
     this.consentNotice,
+    this.onSignInCompleted,
     this.onServerConnected,
     ReturnTarget? returnTarget,
   }) : _returnTarget = _safeReturnTarget(returnTarget);
@@ -114,6 +115,11 @@ class ConnectFlow {
   final InactivityLogoutFlagStorage inactivityLogoutFlags;
   final PreAuthStateStorage preAuthStateStorage;
   final ConsentNotice? consentNotice;
+
+  /// Fired on native when the identity provider has accepted a sign-in, before
+  /// its session is stored. On web the sign-in completes in
+  /// `AuthCallbackScreen`.
+  final void Function()? onSignInCompleted;
 
   /// Fired when a server establishes a fresh connection — after an OIDC login
   /// or when a no-auth server is added. Lets the app layer react (e.g. reset a
@@ -338,6 +344,8 @@ class ConnectFlow {
       );
 
       if (_isCancelled(gen)) return;
+
+      onSignInCompleted?.call();
 
       final entry = serverManager.addServer(
         serverId: serverId,
