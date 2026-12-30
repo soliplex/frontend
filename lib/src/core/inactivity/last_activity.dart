@@ -21,7 +21,7 @@ class LastActivity {
   static const Duration _saveInterval = Duration(seconds: 30);
 
   static const String _saveFailure =
-      'Failed to save the last activity time; a restart can sign out early';
+      'Failed to save the last activity time; a restart will use an older save';
 
   /// How far in the future a time can be and still count, so a small clock
   /// correction signs nobody out.
@@ -60,8 +60,8 @@ class LastActivity {
     final now = clock.now();
     _at = now;
     final savedAt = _savedAt;
-    // A clock that moved back saves at once, so the saved time is never newer
-    // than the real one.
+    // After the clock moves back, the next activity saves at once and replaces
+    // a saved time that is ahead of the clock.
     if (savedAt != null &&
         !now.isBefore(savedAt) &&
         now.difference(savedAt) < _saveInterval) {

@@ -17,12 +17,14 @@ Versions follow the `version+build` scheme from `pubspec.yaml`, bumped via
   rejected. A web sign-in in progress during the upgrade has to be started
   again.
 - The inactivity limit counts the time a device sleeps, a browser tab is
-  frozen, or the app is closed. Past the limit, the app signs out without
-  a warning as soon as it starts, resumes or receives input. The next
+  frozen, or the app is closed. If the limit passes during that time, the
+  app signs out without a warning as soon as it starts, resumes or receives
+  input. An app that stays open still shows the warning first. The next
   sign-in asks for credentials. Before the limit, a restart keeps the
-  session and the time that is left. The limit covers expired sessions too. A saved activity time that is missing, or
-  over a minute in the future, counts as past the limit. Each signed-in
-  user therefore signs in once more after the upgrade.
+  session and the time that is left. The limit covers expired sessions too.
+  A saved activity time that is missing, or over a minute in the future,
+  counts as past the limit. Each signed-in user therefore signs in once
+  more after the upgrade.
 
 ## [0.125.0+116] - 2026-12-23
 

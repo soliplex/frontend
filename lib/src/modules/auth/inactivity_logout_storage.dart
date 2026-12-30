@@ -32,15 +32,15 @@ abstract class InactivityLogoutFlagStorage {
 /// it carries no token material — so it lives in shared_preferences
 /// rather than secure storage.
 ///
-/// Every method degrades gracefully if the storage layer throws or refuses a
-/// write: writes and clears become no-ops and reads default to not-marked,
-/// each logged at error level. Storage is best-effort here precisely because a thrown
-/// `PlatformException` must not wedge the auth flow ([isMarked] runs
-/// before sign-in) or mask a completed sign-in as a failure ([clear]
-/// runs after it). The two write failures fail safe in opposite
-/// directions: a lost [clear] forces a harmless extra `prompt=login` on
-/// the next sign-in, while a lost [mark] lets the next sign-in proceed
-/// via SSO instead of forcing the intended re-authentication.
+/// No method throws. Each logs a storage failure at error level, and a failed
+/// read counts as not marked. A thrown `PlatformException` must not wedge the
+/// auth flow ([isMarked] runs before sign-in) or mask a completed sign-in as a
+/// failure ([clear] runs after it).
+///
+/// A refused write can still apply until the app restarts, because
+/// [SharedPreferences] updates its cache first. After that, a lost [clear]
+/// forces a harmless extra `prompt=login`, while a lost [mark] lets the next
+/// sign-in proceed via SSO.
 class LocalInactivityLogoutFlagStorage implements InactivityLogoutFlagStorage {
   LocalInactivityLogoutFlagStorage({
     Future<SharedPreferences> Function()? prefsFactory,

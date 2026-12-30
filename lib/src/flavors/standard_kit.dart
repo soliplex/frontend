@@ -129,13 +129,15 @@ Future<StandardKit> buildStandardKit({
     inactivityLogoutFlags: inactivityLogoutFlags,
   );
   final lastActivity = LastActivity();
-  await lastActivity.load();
-  if (inactivity.isEnabled && lastActivity.isPast(inactivity.limit)) {
-    await inactivitySessions.signOutForInactivity(lastActivity);
-    // The stored tokens stay until these writes finish.
-    await Future.wait(
-      serverManager.servers.value.keys.map(serverManager.whenPersisted),
-    );
+  if (inactivity.isEnabled) {
+    await lastActivity.load();
+    if (lastActivity.isPast(inactivity.limit)) {
+      await inactivitySessions.signOutForInactivity(lastActivity);
+      // The stored tokens stay until these writes finish.
+      await Future.wait(
+        serverManager.servers.value.keys.map(serverManager.whenPersisted),
+      );
+    }
   }
 
   final savedUrl = await DefaultBackendUrlStorage.load();

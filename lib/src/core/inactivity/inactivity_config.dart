@@ -6,7 +6,8 @@
 /// minutes of inactivity, then a 5-minute grace.
 ///
 /// Pass [InactivityConfig.disabled] to opt out. Setting only one duration to
-/// zero trips an assert in the monitor.
+/// zero trips an assert in a debug build and turns the limit off in a release
+/// build.
 class InactivityConfig {
   const InactivityConfig({
     this.warningDuration = defaultWarningDuration,
