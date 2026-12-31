@@ -70,8 +70,8 @@ void main() {
     'pushes the dialog when the warning fires and removes it on extend',
     (tester) async {
       final servers = Signal<Map<String, ServerEntry>>({});
-      // Short warning so a pump can fire it; long grace so the logout
-      // timer doesn't fire mid-test.
+      // Short warning so a pump can reach it; long grace so the limit
+      // doesn't pass mid-test.
       final monitor = InactivityMonitor(
         sessions: ServerInactivitySessions(servers: servers),
         config: const InactivityConfig(
@@ -98,7 +98,7 @@ void main() {
       // Nothing before the idle window elapses.
       expect(find.byType(InactivityDialog), findsNothing);
 
-      await tester.pump(const Duration(seconds: 1)); // warning timer fires
+      await tester.pump(const Duration(seconds: 1)); // warning is due
       await tester.pump(); // host's deferred microtask pushes the dialog
       expect(find.byType(InactivityDialog), findsOneWidget);
 
@@ -108,7 +108,7 @@ void main() {
       await tester.pump(); // navigator rebuilds without the dialog
       expect(find.byType(InactivityDialog), findsNothing);
 
-      // Cancel the re-armed warning timer before end-of-test invariants.
+      // Cancel the next check before end-of-test invariants.
       monitor.dispose();
     },
   );

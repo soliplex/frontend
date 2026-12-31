@@ -1,9 +1,9 @@
 /// Compile-time configuration for the inactivity-logout feature.
 ///
 /// `warningDuration` is the idle interval before the "stay signed in?"
-/// dialog appears. `graceDuration` is the additional interval the dialog
-/// stays open before the app performs a local logout. Defaults: 10
-/// minutes of inactivity, then a 5-minute grace.
+/// dialog appears. `graceDuration` is the further idle interval before the
+/// app performs a local logout, and the dialog shows the part that is left.
+/// Defaults: 10 minutes of inactivity, then a 5-minute grace.
 ///
 /// Pass [InactivityConfig.disabled] to opt out. Setting only one duration to
 /// zero trips an assert in a debug build and turns the limit off in a release

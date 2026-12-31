@@ -9,6 +9,7 @@ import 'package:soliplex_frontend/src/core/inactivity/last_activity.dart';
 import 'package:soliplex_frontend/src/modules/auth/server_inactivity_sessions.dart';
 import 'package:soliplex_frontend/src/modules/auth/auth_tokens.dart';
 import 'package:soliplex_frontend/src/modules/auth/server_entry.dart';
+import 'package:soliplex_logging/soliplex_logging.dart';
 
 import '../../helpers/fakes.dart';
 import '../../helpers/test_server_entry.dart';
@@ -99,7 +100,7 @@ void main() {
       });
     });
 
-    test('arms the warning timer when the first active session appears', () {
+    test('warns 10 minutes after the first active session appears', () {
       fakeAsync((async) {
         final servers = Signal<Map<String, ServerEntry>>({});
         final monitor = InactivityMonitor(
@@ -121,7 +122,7 @@ void main() {
       });
     });
 
-    test('bumpActivity restarts the warning timer', () {
+    test('bumpActivity restarts the limit', () {
       fakeAsync((async) {
         final servers = Signal<Map<String, ServerEntry>>({});
         final monitor = InactivityMonitor(
@@ -145,8 +146,7 @@ void main() {
       });
     });
 
-    test('a second active session does not reset the running warning timer',
-        () {
+    test('a second active session does not restart the limit', () {
       fakeAsync((async) {
         final servers = Signal<Map<String, ServerEntry>>({});
         final monitor = InactivityMonitor(
@@ -193,8 +193,7 @@ void main() {
       });
     });
 
-    test('extendSession dismisses the dialog and restarts the warning timer',
-        () {
+    test('extendSession dismisses the dialog and restarts the limit', () {
       fakeAsync((async) {
         final servers = Signal<Map<String, ServerEntry>>({});
         final monitor = InactivityMonitor(
@@ -219,7 +218,7 @@ void main() {
       });
     });
 
-    test('the grace timer signs every active session out locally', () {
+    test('the limit signs every session out locally', () {
       fakeAsync((async) {
         final servers = Signal<Map<String, ServerEntry>>({});
         final monitor = InactivityMonitor(
@@ -262,6 +261,27 @@ void main() {
 
         monitor.dispose();
       });
+    });
+
+    test('the log tells "Sign out now" from the limit', () {
+      final sink = MemorySink();
+      LogManager.instance.addSink(sink);
+      addTearDown(() => LogManager.instance.removeSink(sink));
+      Iterable<LogRecord> choices() =>
+          sink.records.where((r) => r.message.contains('"Sign out now"'));
+
+      _withHarness((h) {
+        h.elapse(const Duration(minutes: 15));
+        expect(h.session, isA<NoSession>());
+      });
+      expect(choices(), isEmpty);
+
+      _withHarness((h) {
+        h.elapse(const Duration(minutes: 12));
+        h.run(h.monitor.logoutNow);
+        expect(h.session, isA<NoSession>());
+      });
+      expect(choices(), hasLength(1));
     });
 
     test(
@@ -481,7 +501,6 @@ void main() {
 
     test('waking past the limit signs out without input or a resume', () {
       _withHarness((h) {
-        h.elapse(const Duration(minutes: 1));
         h.sleep(const Duration(hours: 3));
         h.elapse(const Duration(seconds: 10));
 
@@ -491,8 +510,7 @@ void main() {
 
     test('waking in the grace period warns without input or a resume', () {
       _withHarness((h) {
-        h.elapse(const Duration(minutes: 1));
-        h.sleep(const Duration(minutes: 11));
+        h.sleep(const Duration(minutes: 12));
         h.elapse(const Duration(seconds: 10));
 
         expect(h.monitor.warningVisible.value, isTrue);
@@ -502,7 +520,7 @@ void main() {
 
     test('waking past the grace deadline signs out behind the warning', () {
       _withHarness((h) {
-        h.elapse(const Duration(minutes: 11));
+        h.elapse(const Duration(minutes: 10));
         expect(h.monitor.warningVisible.value, isTrue);
 
         h.sleep(const Duration(hours: 3));

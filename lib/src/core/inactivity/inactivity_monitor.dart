@@ -2,10 +2,14 @@ import 'dart:async';
 
 import 'package:clock/clock.dart';
 import 'package:soliplex_agent/soliplex_agent.dart';
+import 'package:soliplex_logging/soliplex_logging.dart';
 
 import 'inactivity_config.dart';
 import 'inactivity_sessions.dart';
 import 'last_activity.dart';
+
+final Logger _logger =
+    LogManager.instance.getLogger('soliplex.inactivity_monitor');
 
 /// Tracks user activity and drives the "are you still there?" prompt.
 ///
@@ -95,7 +99,7 @@ class InactivityMonitor {
 
   /// Compares the clock with the last activity. Past the limit it signs out.
   /// Otherwise it shows the warning once it is due and schedules the next
-  /// comparison. It never dismisses the warning.
+  /// comparison. It closes the warning only by signing out.
   void reevaluate() {
     if (!_config.isEnabled || !_sessions.hasSession.value) return;
     _nextCheck?.cancel();
@@ -107,9 +111,7 @@ class InactivityMonitor {
     final warningAt = lastActivityAt.add(_config.warningDuration);
     final signOutAt = lastActivityAt.add(_config.limit);
     final now = clock.now();
-    // A clock that moves back keeps the warning, so the press that chooses
-    // "Sign out now" cannot dismiss it first.
-    final warningDue = warningVisible.value || !now.isBefore(warningAt);
+    final warningDue = !now.isBefore(warningAt);
     if (warningDue) _graceDeadline.value = signOutAt;
     final untilDue = (warningDue ? signOutAt : warningAt).difference(now);
     _nextCheck = Timer(
@@ -118,8 +120,11 @@ class InactivityMonitor {
     );
   }
 
-  /// "Sign out now" — equivalent to letting the grace period run out.
-  void logoutNow() => _signOut();
+  /// "Sign out now" — signs out as the limit does, and logs the choice.
+  void logoutNow() {
+    _logger.warning('The user chose "Sign out now" at the inactivity warning');
+    _signOut();
+  }
 
   void dispose() {
     _sessionSubscription?.call();
